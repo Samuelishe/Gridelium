@@ -1,0 +1,900 @@
+#include "profiles.hpp"
+
+#include "file_io.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cerrno>
+#include <iomanip>
+#include <iterator>
+#include <limits>
+#include <locale>
+#include <random>
+#include <sstream>
+#include <unordered_set>
+#include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <objbase.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
+namespace gridelium {
+namespace {
+
+constexpr auto missing = std::errc::no_such_file_or_directory;
+constexpr auto corrupted = std::errc::illegal_byte_sequence;
+constexpr std::string_view imported_profile_id = "00000000000000000000000000000001";
+constexpr std::string_view imported_attempt_id = "00000000000000000000000000000002";
+constexpr std::string_view imported_result_id = "00000000000000000000000000000003";
+
+std::unexpected<std::error_code> failure(std::errc code) {
+    return std::unexpected(std::make_error_code(code));
+}
+
+bool valid_id(std::string_view id) {
+    return id.size() == 32 && std::ranges::all_of(id, [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
+
+std::expected<std::string, std::error_code> new_id() {
+    std::array<unsigned char, 16> bytes{};
+#ifdef _WIN32
+    GUID guid{};
+    if (FAILED(CoCreateGuid(&guid))) {
+        return failure(std::errc::io_error);
+    }
+    static_assert(sizeof(guid) == bytes.size());
+    const auto* first = reinterpret_cast<const unsigned char*>(&guid);
+    std::copy_n(first, bytes.size(), bytes.begin());
+#else
+    std::random_device random;
+    for (auto& value : bytes) {
+        value = static_cast<unsigned char>(random());
+    }
+#endif
+    constexpr std::string_view hex = "0123456789abcdef";
+    std::string output;
+    output.reserve(32);
+    for (const unsigned char byte : bytes) {
+        output += hex[byte >> 4];
+        output += hex[byte & 15];
+    }
+    return output;
+}
+
+bool whitespace(char32_t value) {
+    return value == 0x20 || (value >= 0x09 && value <= 0x0d) || value == 0x85
+        || value == 0xa0 || value == 0x1680 || (value >= 0x2000 && value <= 0x200a)
+        || value == 0x2028 || value == 0x2029 || value == 0x202f || value == 0x205f || value == 0x3000;
+}
+
+std::optional<std::string> profile_name(std::string_view text) {
+    if (text.size() > 4096) {
+        return std::nullopt;
+    }
+    std::size_t first = text.size();
+    std::size_t last = 0;
+    std::size_t characters = 0;
+    std::size_t non_trailing_characters = 0;
+    for (std::size_t index = 0; index < text.size();) {
+        const std::size_t begin = index;
+        const auto lead = static_cast<unsigned char>(text[index++]);
+        unsigned continuation = 0;
+        char32_t value = lead;
+        char32_t min_value = 0;
+        if (lead >= 0xc2 && lead <= 0xdf) {
+            continuation = 1;
+            value = lead & 0x1f;
+            min_value = 0x80;
+        } else if (lead >= 0xe0 && lead <= 0xef) {
+            continuation = 2;
+            value = lead & 0x0f;
+            min_value = 0x800;
+        } else if (lead >= 0xf0 && lead <= 0xf4) {
+            continuation = 3;
+            value = lead & 0x07;
+            min_value = 0x10000;
+        } else if (lead >= 0x80) {
+            return std::nullopt;
+        }
+        for (unsigned offset = 0; offset < continuation; ++offset) {
+            if (index == text.size()) {
+                return std::nullopt;
+            }
+            const auto part = static_cast<unsigned char>(text[index++]);
+            if ((part & 0xc0) != 0x80) {
+                return std::nullopt;
+            }
+            value = (value << 6) | (part & 0x3f);
+        }
+        if (value < min_value || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)
+            || value < 0x20 || (value >= 0x7f && value <= 0x9f) || value == 0x2028 || value == 0x2029) {
+            return std::nullopt;
+        }
+        if (!whitespace(value)) {
+            first = std::min(first, begin);
+            last = index;
+        }
+        if (first != text.size()) {
+            ++characters;
+            if (last == index) {
+                non_trailing_characters = characters;
+            }
+        }
+    }
+    if (last == 0 || non_trailing_characters > 40) {
+        return std::nullopt;
+    }
+    return std::string(text.substr(first, last - first));
+}
+
+bool same_name(std::string_view first, std::string_view second) {
+#ifdef _WIN32
+    const auto to_wide = [](std::string_view value) {
+        const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
+                                               static_cast<int>(value.size()), nullptr, 0);
+        std::wstring result(static_cast<std::size_t>(length), L'\0');
+        if (length > 0) {
+            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()),
+                                result.data(), length);
+        }
+        return result;
+    };
+    const auto a = to_wide(first);
+    const auto b = to_wide(second);
+    return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
+                                static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+#else
+    const auto fold_ascii = [](unsigned char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+    return std::ranges::equal(first, second, {}, fold_ascii, fold_ascii);
+#endif
+}
+
+template<class Number>
+bool number(std::istream& input, Number& result) {
+    std::string token;
+    if (!(input >> token)) {
+        return false;
+    }
+    const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), result);
+    return error == std::errc{} && end == token.data() + token.size();
+}
+
+bool flag(std::istream& input, bool& result) {
+    int value = -1;
+    if (!number(input, value) || (value != 0 && value != 1)) {
+        return false;
+    }
+    result = value == 1;
+    return true;
+}
+
+template<class Enum>
+bool enumeration(std::istream& input, Enum& result, Enum upper) {
+    int value = -1;
+    if (!number(input, value) || value < 0 || value > static_cast<int>(upper)) {
+        return false;
+    }
+    result = static_cast<Enum>(value);
+    return true;
+}
+
+bool valid_global(const GlobalPreferences& value) {
+    return value.display >= DisplayMode::Windowed && value.display <= DisplayMode::Borderless
+        && value.width >= 640 && value.width <= 16384 && value.height >= 480 && value.height <= 16384;
+}
+
+bool valid_assist(const Assist& assist) {
+    return assist.checks >= -1 && assist.reveals >= -1;
+}
+
+bool valid_difficulty(Difficulty value) {
+    return value >= Difficulty::Easy && value <= Difficulty::Hard;
+}
+
+bool valid_preset(AssistPreset value) {
+    return value >= AssistPreset::None && value <= AssistPreset::Custom;
+}
+
+bool valid_player(const PlayerPreferences& value) {
+    return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset);
+}
+
+bool read_assist(std::istream& input, Assist& assist) {
+    return flag(input, assist.block_conflicts) && flag(input, assist.highlight)
+        && number(input, assist.checks) && number(input, assist.reveals) && valid_assist(assist);
+}
+
+void write_assist(std::ostream& output, const Assist& assist) {
+    output << assist.block_conflicts << ' ' << assist.highlight << ' ' << assist.checks << ' ' << assist.reveals;
+}
+
+bool read_preferences(std::istream& input, PlayerPreferences& prefs) {
+    return flag(input, prefs.russian) && flag(input, prefs.sound) && flag(input, prefs.drag_digits)
+        && enumeration(input, prefs.difficulty, Difficulty::Hard)
+        && enumeration(input, prefs.preset, AssistPreset::Custom) && read_assist(input, prefs.assist);
+}
+
+void write_preferences(std::ostream& output, const PlayerPreferences& prefs) {
+    output << prefs.russian << ' ' << prefs.sound << ' ' << prefs.drag_digits << ' '
+           << static_cast<int>(prefs.difficulty) << ' ' << static_cast<int>(prefs.preset) << ' ';
+    write_assist(output, prefs.assist);
+    output << '\n';
+}
+
+bool read_result(std::istream& input, AttemptResult& result) {
+    bool dated = false;
+    if (!(input >> result.attempt_id) || !valid_id(result.attempt_id)
+        || !enumeration(input, result.type, PuzzleType::Classic) || !number(input, result.size) || result.size != 9
+        || !enumeration(input, result.difficulty, Difficulty::Hard)
+        || !enumeration(input, result.preset, AssistPreset::Custom) || !read_assist(input, result.assist)
+        || !number(input, result.checks_used) || result.checks_used < 0
+        || !number(input, result.reveals_used) || result.reveals_used < 0
+        || (result.assist.checks != -1 && result.checks_used > result.assist.checks)
+        || (result.assist.reveals != -1 && result.reveals_used > result.assist.reveals)
+        || !number(input, result.elapsed_ms) || result.elapsed_ms < 0 || !flag(input, dated)) {
+        return false;
+    }
+    if (dated) {
+        std::int64_t elapsed = 0;
+        if (!number(input, elapsed) || elapsed < 0) {
+            return false;
+        }
+        result.completed_unix_ms = elapsed;
+    }
+    return true;
+}
+
+void write_result(std::ostream& output, const AttemptResult& result) {
+    output << result.attempt_id << ' ' << static_cast<int>(result.type) << ' ' << result.size << ' '
+           << static_cast<int>(result.difficulty) << ' ' << static_cast<int>(result.preset) << ' ';
+    write_assist(output, result.assist);
+    output << ' ' << result.checks_used << ' ' << result.reveals_used << ' ' << result.elapsed_ms << ' '
+           << result.completed_unix_ms.has_value();
+    if (result.completed_unix_ms) {
+        output << ' ' << *result.completed_unix_ms;
+    }
+    output << '\n';
+}
+
+struct Registry {
+    std::uint64_t revision = 0;
+    GlobalPreferences preferences;
+    std::string active;
+    std::vector<Profile> entries;
+    std::vector<std::string> deleted;
+};
+
+struct PlayerRecord {
+    std::uint64_t revision = 0;
+    PlayerPreferences preferences;
+    std::optional<ActiveAttempt> attempt;
+    std::vector<AttemptResult> results;
+};
+
+auto find_profile(const Registry& registry, std::string_view id) {
+    return std::ranges::find(registry.entries, id, &Profile::id);
+}
+
+bool known_profile(const Registry& registry, std::string_view id) {
+    return find_profile(registry, id) != registry.entries.end();
+}
+
+std::expected<Registry, std::error_code> read_registry(std::string_view raw) {
+    const auto payload = platform::unpack_record("PROFILES", raw);
+    if (!payload) {
+        return std::unexpected(payload.error());
+    }
+    std::istringstream input{std::string(*payload)};
+    input.imbue(std::locale::classic());
+    Registry registry;
+    std::size_t count = 0;
+    if (!number(input, registry.revision) || registry.revision == 0
+        || !enumeration(input, registry.preferences.display, DisplayMode::Borderless)
+        || !number(input, registry.preferences.width) || !number(input, registry.preferences.height)
+        || !valid_global(registry.preferences) || !(input >> registry.active)
+        || !number(input, count) || count > payload->size() / 32) {
+        return failure(corrupted);
+    }
+    if (registry.active == "-") {
+        registry.active.clear();
+    }
+    std::unordered_set<std::string> ids;
+    for (std::size_t index = 0; index < count; ++index) {
+        Profile profile;
+        if (!(input >> profile.id >> std::quoted(profile.name)) || !valid_id(profile.id)
+            || profile_name(profile.name) != profile.name || !ids.insert(profile.id).second
+            || std::ranges::any_of(registry.entries, [&](const Profile& other) {
+                   return same_name(profile.name, other.name);
+               })) {
+            return failure(corrupted);
+        }
+        registry.entries.push_back(std::move(profile));
+    }
+    if ((!registry.active.empty() && !known_profile(registry, registry.active))
+        || !number(input, count) || count > payload->size() / 32) {
+        return failure(corrupted);
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        std::string id;
+        if (!(input >> id) || !valid_id(id) || !ids.insert(id).second) {
+            return failure(corrupted);
+        }
+        registry.deleted.push_back(std::move(id));
+    }
+    if (!(input >> std::ws).eof()) {
+        return failure(corrupted);
+    }
+    return registry;
+}
+
+std::string write_registry(const Registry& registry) {
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << registry.revision << '\n' << static_cast<int>(registry.preferences.display) << ' '
+           << registry.preferences.width << ' ' << registry.preferences.height << '\n'
+           << (registry.active.empty() ? "-" : registry.active) << '\n' << registry.entries.size() << '\n';
+    for (const auto& profile : registry.entries) {
+        output << profile.id << ' ' << std::quoted(profile.name) << '\n';
+    }
+    output << registry.deleted.size() << '\n';
+    for (const auto& id : registry.deleted) {
+        output << id << '\n';
+    }
+    return platform::pack_record("PROFILES", output.str());
+}
+
+std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
+    const auto payload = platform::unpack_record("PLAYER", raw);
+    if (!payload) {
+        return std::unexpected(payload.error());
+    }
+    std::istringstream input{std::string(*payload)};
+    input.imbue(std::locale::classic());
+    PlayerRecord player;
+    bool active = false;
+    if (!number(input, player.revision) || player.revision == 0 || !read_preferences(input, player.preferences)
+        || !flag(input, active)) {
+        return failure(corrupted);
+    }
+    std::unordered_set<std::string> ids;
+    if (active) {
+        std::string id;
+        std::string encoded;
+        if (!(input >> id >> std::quoted(encoded)) || !valid_id(id)) {
+            return failure(corrupted);
+        }
+        auto session = platform::decode_snapshot(encoded);
+        if (!session) {
+            return std::unexpected(session.error());
+        }
+        ids.insert(id);
+        player.attempt.emplace(ActiveAttempt{std::move(id), std::move(*session)});
+    }
+    std::size_t count = 0;
+    if (!number(input, count) || count > payload->size() / 32) {
+        return failure(corrupted);
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        AttemptResult item{};
+        if (!read_result(input, item) || !ids.insert(item.attempt_id).second) {
+            return failure(corrupted);
+        }
+        player.results.push_back(std::move(item));
+    }
+    if (!(input >> std::ws).eof()) {
+        return failure(corrupted);
+    }
+    return player;
+}
+
+std::string write_player(const PlayerRecord& player) {
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << player.revision << '\n';
+    write_preferences(output, player.preferences);
+    output << player.attempt.has_value() << '\n';
+    if (player.attempt) {
+        output << player.attempt->id << ' '
+               << std::quoted(platform::encode_snapshot(player.attempt->session.state())) << '\n';
+    }
+    output << player.results.size() << '\n';
+    for (const auto& item : player.results) {
+        write_result(output, item);
+    }
+    return platform::pack_record("PLAYER", output.str());
+}
+
+std::filesystem::path backup_path(std::filesystem::path path) {
+    path += ".bak";
+    return path;
+}
+
+template<class Record>
+using Parser = std::expected<Record, std::error_code>(*)(std::string_view);
+
+template<class Record>
+std::expected<Record, std::error_code> latest(const std::filesystem::path& path, Parser<Record> parse) {
+    auto primary = platform::read_record(path).and_then(parse);
+    auto backup = platform::read_record(backup_path(path)).and_then(parse);
+    if (!primary && primary.error() == std::errc::protocol_not_supported) {
+        return primary;
+    }
+    if (!backup && backup.error() == std::errc::protocol_not_supported) {
+        return backup;
+    }
+    if (backup && (!primary || backup->revision > primary->revision)) {
+        return backup;
+    }
+    if (!primary && !backup && primary.error() == missing) {
+        return backup;
+    }
+    return primary;
+}
+
+template<class Record>
+std::expected<void, std::error_code> publish(const std::filesystem::path& path, const Record* previous,
+                                            Record& next, std::string(*serialize)(const Record&), bool mirror) {
+    if (previous && previous->revision == std::numeric_limits<std::uint64_t>::max()) {
+        return failure(std::errc::value_too_large);
+    }
+    next.revision = previous ? previous->revision + 1 : 1;
+    const auto contents = serialize(next);
+    const auto backup = backup_path(path);
+    if (mirror) {
+        // Первая атомарная замена фиксирует всю транзакцию. При прерывании
+        // чтение предпочитает больший номер записи, в том числе из резерва.
+        if (const auto written = platform::atomic_write(backup, contents); !written) {
+            return written;
+        }
+        (void)platform::atomic_write(path, contents);
+        return {};
+    }
+    if (previous) {
+        if (const auto written = platform::atomic_write(backup, serialize(*previous)); !written) {
+            return written;
+        }
+    }
+    return platform::atomic_write(path, contents);
+}
+
+std::filesystem::path player_file(const std::filesystem::path& root, std::string_view id) {
+    return root / "profiles" / id / "player.gsv";
+}
+
+std::expected<PlayerRecord, std::error_code> find_player(const std::filesystem::path& root, const Registry& registry,
+                                                        std::string_view id) {
+    if (!known_profile(registry, id)) {
+        return failure(missing);
+    }
+    return latest(player_file(root, id), read_player);
+}
+
+void clear_deleted(const std::filesystem::path& root, const Registry& registry) {
+    for (const auto& id : registry.deleted) {
+        if (id == imported_profile_id) {
+            // Эти четыре файла были источником данных именно удалённого игрока.
+            for (const auto* name : {"play.gsv", "play.gsv.bak", "settings.gsv", "settings.gsv.bak"}) {
+                const auto legacy = root / name;
+                std::error_code ignored;
+                if (std::filesystem::is_regular_file(std::filesystem::symlink_status(legacy, ignored))) {
+                    std::filesystem::remove(legacy, ignored);
+                }
+            }
+        }
+        const auto directory = player_file(root, id).parent_path();
+        // Папка принадлежит реестру и построена только из проверенного ID.
+        // Стороннее содержимое, если оно было добавлено вручную, не удаляем.
+        std::error_code error;
+        const auto attributes = std::filesystem::symlink_status(directory, error);
+        if (error || !std::filesystem::is_directory(attributes)) {
+            continue;
+        }
+        auto item = std::filesystem::directory_iterator(directory, error);
+        while (!error && item != std::filesystem::directory_iterator{}) {
+            const auto name = item->path().filename().u8string();
+            if (name == u8"player.gsv" || name == u8"player.gsv.bak" || name.starts_with(u8"player.gsv.tmp-")
+                || name.starts_with(u8"player.gsv.bak.tmp-")) {
+                std::error_code ignored;
+                std::filesystem::remove(item->path(), ignored);
+            }
+            item.increment(error);
+        }
+        std::filesystem::remove(directory, error);
+    }
+}
+
+void assign_last_game(PlayerPreferences& preferences, const SessionSnapshot& snapshot) {
+    preferences.difficulty = snapshot.puzzle.difficulty;
+    preferences.preset = snapshot.preset;
+    preferences.assist = snapshot.assist;
+}
+
+std::expected<void, std::error_code> make_directory(const std::filesystem::path& directory) {
+    std::error_code error;
+    std::filesystem::create_directories(directory, error);
+    return error ? std::expected<void, std::error_code>(std::unexpected(error))
+                 : std::expected<void, std::error_code>{};
+}
+
+std::expected<Registry, std::error_code> initialize(const std::filesystem::path& root) {
+    auto legacy = platform::load_legacy(root);
+    if (!legacy) {
+        return std::unexpected(legacy.error());
+    }
+    Registry registry;
+    if (legacy->settings || legacy->session || legacy->result) {
+        PlayerRecord player;
+        if (const auto& saved = legacy->settings) {
+            registry.preferences = {saved->display, saved->width, saved->height};
+            player.preferences.russian = saved->russian;
+            player.preferences.sound = saved->sound;
+            player.preferences.drag_digits = saved->drag_digits;
+        }
+        if (legacy->session) {
+            assign_last_game(player.preferences, legacy->session->state());
+            player.attempt.emplace(ActiveAttempt{std::string(imported_attempt_id), std::move(*legacy->session)});
+        }
+        if (const auto& summary = legacy->result) {
+            if (!player.attempt) {
+                player.preferences.difficulty = summary->difficulty;
+                player.preferences.preset = summary->preset;
+                player.preferences.assist = summary->assist;
+            }
+            player.results.push_back(AttemptResult{std::string(imported_result_id), summary->difficulty,
+                summary->preset, summary->assist, summary->checks_used, summary->reveals_used, summary->elapsed_ms,
+                std::nullopt});
+        }
+        registry.active = imported_profile_id;
+        registry.entries.push_back({registry.active, player.preferences.russian ? "Игрок" : "Player"});
+        const auto path = player_file(root, imported_profile_id);
+        if (const auto created = make_directory(path.parent_path()); !created) {
+            return std::unexpected(created.error());
+        }
+        if (const auto written = publish<PlayerRecord>(path, nullptr, player, write_player, true); !written) {
+            return std::unexpected(written.error());
+        }
+    }
+    // До публикации каталога файлы R1 остаются авторитетными для переноса.
+    if (const auto written = publish<Registry>(root / "profiles.gsv", nullptr, registry, write_registry, true);
+        !written) {
+        return std::unexpected(written.error());
+    }
+    return registry;
+}
+
+std::int64_t saturating_add(std::int64_t current, std::int64_t next) {
+    return current + std::min(next, std::numeric_limits<std::int64_t>::max() - current);
+}
+
+}  // namespace
+
+struct Profiles::State {
+    std::filesystem::path root;
+    Registry registry;
+#ifdef _WIN32
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    ~State() {
+        if (lock != INVALID_HANDLE_VALUE) {
+            CloseHandle(lock);
+        }
+    }
+#else
+    int lock = -1;
+    ~State() {
+        if (lock != -1) {
+            close(lock);
+        }
+    }
+#endif
+
+    std::expected<void, std::error_code> commit(Registry update, bool mirror = false) {
+        auto result = publish(root / "profiles.gsv", &registry, update, write_registry, mirror);
+        if (result) {
+            registry = std::move(update);
+        }
+        return result;
+    }
+};
+
+Profiles::Profiles(std::unique_ptr<State> state) : state_(std::move(state)) {}
+Profiles::~Profiles() = default;
+Profiles::Profiles(Profiles&&) noexcept = default;
+Profiles& Profiles::operator=(Profiles&&) noexcept = default;
+
+std::expected<Profiles, std::error_code> Profiles::open(std::filesystem::path root) {
+    if (auto created = make_directory(root); !created) {
+        return std::unexpected(created.error());
+    }
+    auto state = std::make_unique<State>();
+    state->root = std::move(root);
+    const auto lock_path = state->root / ".storage.lock";
+#ifdef _WIN32
+    state->lock = CreateFileW(lock_path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                             OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
+    if (state->lock == INVALID_HANDLE_VALUE) {
+        const auto code = GetLastError();
+        if (code == ERROR_SHARING_VIOLATION || code == ERROR_LOCK_VIOLATION) {
+            return failure(std::errc::device_or_resource_busy);
+        }
+        return std::unexpected(std::error_code(static_cast<int>(code), std::system_category()));
+    }
+#else
+    state->lock = ::open(lock_path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (state->lock == -1 || flock(state->lock, LOCK_EX | LOCK_NB) == -1) {
+        const int code = errno;
+        if (code == EWOULDBLOCK) {
+            return failure(std::errc::device_or_resource_busy);
+        }
+        return std::unexpected(std::error_code(code, std::generic_category()));
+    }
+#endif
+    auto registry = latest(state->root / "profiles.gsv", read_registry);
+    if (!registry && registry.error() == missing) {
+        registry = initialize(state->root);
+    }
+    if (!registry) {
+        return std::unexpected(registry.error());
+    }
+    state->registry = std::move(*registry);
+    clear_deleted(state->root, state->registry);
+    return Profiles(std::move(state));
+}
+
+const std::filesystem::path& Profiles::root() const { return state_->root; }
+const std::vector<Profile>& Profiles::profiles() const { return state_->registry.entries; }
+const std::string& Profiles::active_id() const { return state_->registry.active; }
+const GlobalPreferences& Profiles::global_preferences() const { return state_->registry.preferences; }
+
+std::expected<void, std::error_code> Profiles::save_global_preferences(const GlobalPreferences& preferences) {
+    if (!valid_global(preferences)) {
+        return failure(std::errc::invalid_argument);
+    }
+    auto changed = state_->registry;
+    changed.preferences = preferences;
+    return state_->commit(std::move(changed));
+}
+
+std::expected<Profile, std::error_code> Profiles::create(std::string_view name) {
+    const auto trimmed = profile_name(name);
+    if (!trimmed) {
+        return failure(std::errc::invalid_argument);
+    }
+    if (std::ranges::any_of(profiles(), [&](const Profile& profile) { return same_name(profile.name, *trimmed); })) {
+        return failure(std::errc::file_exists);
+    }
+    auto id = new_id();
+    if (!id) {
+        return std::unexpected(id.error());
+    }
+    const Profile profile{std::move(*id), *trimmed};
+    const auto path = player_file(root(), profile.id);
+    std::error_code error;
+    if (!std::filesystem::create_directories(path.parent_path(), error)) {
+        return error ? std::unexpected(error) : failure(std::errc::file_exists);
+    }
+    PlayerRecord player;
+    if (const auto written = publish<PlayerRecord>(path, nullptr, player, write_player, true); !written) {
+        return std::unexpected(written.error());
+    }
+    auto changed = state_->registry;
+    changed.entries.push_back(profile);
+    if (changed.active.empty()) {
+        changed.active = profile.id;
+    }
+    if (const auto written = state_->commit(std::move(changed)); !written) {
+        return std::unexpected(written.error());
+    }
+    return profile;
+}
+
+std::expected<void, std::error_code> Profiles::rename(std::string_view id, std::string_view name) {
+    const auto trimmed = profile_name(name);
+    if (!trimmed) {
+        return failure(std::errc::invalid_argument);
+    }
+    if (std::ranges::any_of(profiles(), [&](const Profile& other) {
+            return other.id != id && same_name(other.name, *trimmed);
+        })) {
+        return failure(std::errc::file_exists);
+    }
+    auto changed = state_->registry;
+    const auto profile = std::ranges::find(changed.entries, id, &Profile::id);
+    if (profile == changed.entries.end()) {
+        return failure(missing);
+    }
+    profile->name = *trimmed;
+    return state_->commit(std::move(changed));
+}
+
+std::expected<void, std::error_code> Profiles::activate(std::string_view id) {
+    const auto found = find_player(root(), state_->registry, id);
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    if (id == active_id()) {
+        return {};
+    }
+    auto changed = state_->registry;
+    changed.active = id;
+    return state_->commit(std::move(changed));
+}
+
+std::expected<void, std::error_code> Profiles::erase(std::string_view id) {
+    auto changed = state_->registry;
+    const auto target = std::ranges::find(changed.entries, id, &Profile::id);
+    if (target == changed.entries.end()) {
+        return failure(missing);
+    }
+    changed.deleted.emplace_back(id);
+    changed.entries.erase(target);
+    if (changed.active == id) {
+        changed.active.clear();
+    }
+    auto result = state_->commit(std::move(changed), true);
+    if (result) {
+        clear_deleted(root(), state_->registry);
+    }
+    return result;
+}
+
+std::expected<PlayerPreferences, std::error_code> Profiles::player_preferences() const {
+    return player_preferences(active_id());
+}
+
+std::expected<PlayerPreferences, std::error_code> Profiles::player_preferences(std::string_view id) const {
+    return find_player(root(), state_->registry, id).transform([](const PlayerRecord& player) {
+        return player.preferences;
+    });
+}
+
+std::expected<void, std::error_code> Profiles::save_player_preferences(const PlayerPreferences& preferences) {
+    if (!valid_player(preferences)) {
+        return failure(std::errc::invalid_argument);
+    }
+    const auto previous = find_player(root(), state_->registry, active_id());
+    if (!previous) {
+        return std::unexpected(previous.error());
+    }
+    auto updated = *previous;
+    updated.preferences = preferences;
+    return publish(player_file(root(), active_id()), &*previous, updated, write_player, false);
+}
+
+std::expected<std::optional<ActiveAttempt>, std::error_code> Profiles::load_attempt() const {
+    return load_attempt(active_id());
+}
+
+std::expected<std::optional<ActiveAttempt>, std::error_code> Profiles::load_attempt(std::string_view id) const {
+    auto player = find_player(root(), state_->registry, id);
+    if (!player) {
+        return std::unexpected(player.error());
+    }
+    return std::move(player->attempt);
+}
+
+std::expected<std::string, std::error_code> Profiles::start_attempt(const SessionSnapshot& snapshot) {
+    const auto restored = Session::restore(snapshot);
+    if (!restored || snapshot.history.size() > platform::max_session_history) {
+        return failure(std::errc::invalid_argument);
+    }
+    const auto previous = find_player(root(), state_->registry, active_id());
+    if (!previous) {
+        return std::unexpected(previous.error());
+    }
+    const auto id = new_id();
+    if (!id) {
+        return std::unexpected(id.error());
+    }
+    auto updated = *previous;
+    updated.attempt.emplace(ActiveAttempt{*id, *restored});
+    assign_last_game(updated.preferences, snapshot);
+    if (const auto result = publish(player_file(root(), active_id()), &*previous, updated, write_player, false);
+        !result) {
+        return std::unexpected(result.error());
+    }
+    return *id;
+}
+
+std::expected<void, std::error_code> Profiles::save_attempt(std::string_view id, const SessionSnapshot& snapshot) {
+    auto restored = Session::restore(snapshot);
+    if (!restored || snapshot.history.size() > platform::max_session_history) {
+        return failure(std::errc::invalid_argument);
+    }
+    const auto previous = find_player(root(), state_->registry, active_id());
+    if (!previous) {
+        return std::unexpected(previous.error());
+    }
+    if (!previous->attempt || previous->attempt->id != id
+        || previous->attempt->session.state().puzzle != snapshot.puzzle
+        || previous->attempt->session.state().assist != snapshot.assist
+        || previous->attempt->session.state().preset != snapshot.preset) {
+        return failure(std::errc::invalid_argument);
+    }
+    auto updated = *previous;
+    updated.attempt->session = std::move(*restored);
+    return publish(player_file(root(), active_id()), &*previous, updated, write_player, false);
+}
+
+std::expected<void, std::error_code> Profiles::finish_attempt(std::string_view id, const SessionSnapshot& snapshot,
+                                                            std::int64_t completed_unix_ms) {
+    const auto previous = find_player(root(), state_->registry, active_id());
+    if (!previous) {
+        return std::unexpected(previous.error());
+    }
+    if (std::ranges::find(previous->results, id, &AttemptResult::attempt_id) != previous->results.end()) {
+        return {};
+    }
+    if (!previous->attempt || previous->attempt->id != id || completed_unix_ms < 0
+        || previous->attempt->session.state().puzzle != snapshot.puzzle
+        || previous->attempt->session.state().assist != snapshot.assist
+        || previous->attempt->session.state().preset != snapshot.preset || snapshot.elapsed_ms < 0
+        || snapshot.checks_used < 0 || snapshot.reveals_used < 0
+        || (snapshot.assist.checks != -1 && snapshot.checks_used > snapshot.assist.checks)
+        || (snapshot.assist.reveals != -1 && snapshot.reveals_used > snapshot.assist.reveals)
+        || !std::ranges::equal(snapshot.cells, snapshot.puzzle.solution, {}, &Cell::value)) {
+        return failure(std::errc::invalid_argument);
+    }
+    auto updated = *previous;
+    updated.attempt.reset();
+    updated.results.push_back(AttemptResult{std::string(id), snapshot.puzzle.difficulty, snapshot.preset,
+        snapshot.assist, snapshot.checks_used, snapshot.reveals_used, snapshot.elapsed_ms, completed_unix_ms});
+    return publish(player_file(root(), active_id()), &*previous, updated, write_player, true);
+}
+
+std::expected<std::vector<AttemptResult>, std::error_code> Profiles::history() const {
+    auto player = find_player(root(), state_->registry, active_id());
+    if (!player) {
+        return std::unexpected(player.error());
+    }
+    std::ranges::reverse(player->results);
+    return std::move(player->results);
+}
+
+std::vector<AttemptResult> filter_results(const std::vector<AttemptResult>& results, const ResultsFilter& filter) {
+    std::vector<AttemptResult> filtered;
+    std::ranges::copy_if(results, std::back_inserter(filtered), [&](const AttemptResult& item) {
+        return (!filter.difficulty || item.difficulty == filter.difficulty)
+            && (!filter.preset || item.preset == filter.preset)
+            && (!filter.assist || item.assist == filter.assist);
+    });
+    return filtered;
+}
+
+ResultStatistics summarize_results(const std::vector<AttemptResult>& results) {
+    ResultStatistics summary;
+    summary.solved = results.size();
+    if (results.empty()) {
+        return summary;
+    }
+    const auto& first = results.front();
+    bool comparable = true;
+    auto fastest = first.elapsed_ms;
+    long double exact_time = 0;
+    for (const auto& result : results) {
+        comparable = comparable && result.type == first.type && result.size == first.size
+            && result.difficulty == first.difficulty && result.assist == first.assist;
+        fastest = std::min(fastest, result.elapsed_ms);
+        summary.total_elapsed_ms = saturating_add(summary.total_elapsed_ms, result.elapsed_ms);
+        summary.checks_used = saturating_add(summary.checks_used, result.checks_used);
+        summary.reveals_used = saturating_add(summary.reveals_used, result.reveals_used);
+        exact_time += result.elapsed_ms;
+    }
+    const auto average = exact_time / results.size();
+    const auto maximum = std::numeric_limits<std::int64_t>::max();
+    summary.average_elapsed_ms = average >= static_cast<long double>(maximum)
+        ? maximum : static_cast<std::int64_t>(average);
+    if (comparable) {
+        summary.best_elapsed_ms = fastest;
+    }
+    return summary;
+}
+
+}  // namespace gridelium

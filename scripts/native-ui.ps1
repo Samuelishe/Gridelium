@@ -1,0 +1,254 @@
+# Помощники для нативных проверок. Действия выполняются только в окне тестового процесса.
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+if (-not ('GrideliumNative' -as [type])) {
+    Add-Type -ReferencedAssemblies System.dll, System.Drawing.dll, System.Windows.Forms.dll -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+public static class GrideliumNative {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KeyboardInput {
+        public ushort Vk, Scan;
+        public uint Flags, Time;
+        public UIntPtr Extra;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput {
+        public int X, Y;
+        public uint Data, Flags, Time;
+        public UIntPtr Extra;
+    }
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputValue {
+        [FieldOffset(0)] public KeyboardInput Keyboard;
+        [FieldOffset(0)] public MouseInput Mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)] private struct Input { public uint Type; public InputValue Value; }
+
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
+    private delegate bool WindowVisitor(IntPtr window, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visitor, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(
+        IntPtr window, System.Text.StringBuilder name, int capacity);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint source, uint target, bool attach);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rectangle);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rectangle);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(
+        IntPtr window, IntPtr place, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, UIntPtr key, IntPtr data);
+    [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint key, uint mode);
+    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll", SetLastError=true)] private static extern uint SendInput(uint count, Input[] input, int size);
+
+    public static void Focus(IntPtr window) {
+        uint unused;
+        uint activeThread = GetWindowThreadProcessId(GetForegroundWindow(), out unused);
+        uint currentThread = GetCurrentThreadId();
+        bool attached = activeThread != 0 && currentThread != activeThread &&
+            AttachThreadInput(currentThread, activeThread, true);
+        try {
+            SetForegroundWindow(window);
+        } finally {
+            if (attached) AttachThreadInput(currentThread, activeThread, false);
+        }
+    }
+
+    public static void Mouse(uint flags, uint data) {
+        mouse_event(flags, 0, 0, data, UIntPtr.Zero);
+    }
+
+    public static void Key(byte value, bool release) {
+        uint extended = (value >= 0x21 && value <= 0x2e) ? 1u : 0u;
+        keybd_event(value, (byte)MapVirtualKey(value, 0), extended | (release ? 2u : 0u), UIntPtr.Zero);
+    }
+
+    public static void TypeText(string text) {
+        foreach (char unit in text) {
+            var input = new Input[2];
+            input[0].Type = input[1].Type = 1;
+            input[0].Value.Keyboard.Scan = input[1].Value.Keyboard.Scan = unit;
+            input[0].Value.Keyboard.Flags = 4;
+            input[1].Value.Keyboard.Flags = 6;
+            if (SendInput(2, input, Marshal.SizeOf(typeof(Input))) != 2) {
+                throw new InvalidOperationException("Windows refused keyboard input.");
+            }
+        }
+    }
+
+    public static IntPtr OpenFocusProbe() {
+        var ready = new ManualResetEvent(false);
+        IntPtr handle = IntPtr.Zero;
+        var thread = new Thread(() => {
+            using (var form = new Form()) {
+                form.Text = "Gridelium test focus target";
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new System.Drawing.Point(68, 90);
+                form.Size = new System.Drawing.Size(285, 155);
+                form.Shown += (sender, eventArgs) => {
+                    handle = form.Handle;
+                    ready.Set();
+                };
+                Application.Run(form);
+            }
+        });
+        thread.IsBackground = true;
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        if (ready.WaitOne(6000)) {
+            ready.Dispose();
+            return handle;
+        }
+        throw new InvalidOperationException("The native focus target did not open.");
+    }
+
+    public static IntPtr OwnedDialog(IntPtr main, uint ownerProcess, string title) {
+        IntPtr result = IntPtr.Zero;
+        EnumWindows((window, unused) => {
+            if (window == main || !IsWindowVisible(window)) return true;
+            uint process;
+            GetWindowThreadProcessId(window, out process);
+            if (process != ownerProcess && GetWindow(window, 4) != main) return true;
+            var name = new System.Text.StringBuilder(260);
+            GetWindowText(window, name, name.Capacity);
+            if (title.Length != 0 && !name.ToString().Equals(title, StringComparison.OrdinalIgnoreCase)) return true;
+            if (name.Length == 0) return true;
+            result = window;
+            return false;
+        }, IntPtr.Zero);
+        return result;
+    }
+}
+'@
+}
+
+function Wait-NativeWindow([Diagnostics.Process] $Process) {
+    $limit = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $Process.Refresh()
+        if ($Process.HasExited) { throw "Test process exited with $($Process.ExitCode)." }
+        if ($Process.MainWindowHandle -ne [IntPtr]::Zero) { return $Process.MainWindowHandle }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $limit)
+    throw 'Windows did not expose an interactive test window.'
+}
+
+function Focus-NativeWindow([IntPtr] $Window) {
+    for ($i = 0; $i -lt 12; $i++) {
+        [GrideliumNative]::Focus($Window)
+        if ([GrideliumNative]::GetForegroundWindow() -eq $Window) { return }
+        Start-Sleep -Milliseconds 75
+    }
+    throw 'Could not activate the test window.'
+}
+
+function Assert-NativeForeground([IntPtr] $Window) {
+    $foreground = [GrideliumNative]::GetForegroundWindow()
+    if ($foreground -ne $Window -and [GrideliumNative]::GetWindow($foreground, 4) -ne $Window) {
+        throw 'A test window must be active before sending input.'
+    }
+}
+
+function Get-NativeClient([IntPtr] $Window) {
+    $rectangle = [GrideliumNative+Rect]::new()
+    $origin = [GrideliumNative+Point]::new()
+    if (-not [GrideliumNative]::GetClientRect($Window, [ref] $rectangle) -or
+        -not [GrideliumNative]::ClientToScreen($Window, [ref] $origin)) { throw 'Could not locate test window.' }
+    @{ X=$origin.X; Y=$origin.Y; Width=$rectangle.Right; Height=$rectangle.Bottom }
+}
+
+function Save-NativeImage([IntPtr] $Window, [string] $Path) {
+    Assert-NativeForeground $Window
+    $bounds = Get-NativeClient $Window
+    $bitmap = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bitmap.Size)
+        $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
+}
+
+function Click-NativePoint([IntPtr] $Window, [int] $X, [int] $Y) {
+    if ([GrideliumNative]::GetForegroundWindow() -ne $Window) { Focus-NativeWindow $Window }
+    Assert-NativeForeground $Window
+    [GrideliumNative]::SetCursorPos($X, $Y) | Out-Null
+    [GrideliumNative]::Mouse(2, 0)
+    Start-Sleep -Milliseconds 18
+    [GrideliumNative]::Mouse(4, 0)
+}
+
+function Click-NativeElement([IntPtr] $Window, [Windows.Automation.AutomationElement] $Element) {
+    $rect = $Element.Current.BoundingRectangle
+    if ($rect.Width -le 0 -or $rect.Height -le 0 -or $Element.Current.IsOffscreen) {
+        throw "Element is outside the visible test surface: $($Element.Current.Name)."
+    }
+    Click-NativePoint $Window ([int]($rect.X + $rect.Width / 2)) ([int]($rect.Y + $rect.Height / 2))
+}
+
+function Press-NativeKey([IntPtr] $Window, [byte] $Key, [byte] $Modifier=0) {
+    if ([GrideliumNative]::GetForegroundWindow() -ne $Window) { Focus-NativeWindow $Window }
+    Assert-NativeForeground $Window
+    if ($Modifier) { [GrideliumNative]::Key($Modifier, $false) }
+    try {
+        [GrideliumNative]::Key($Key, $false)
+        Start-Sleep -Milliseconds 18
+        [GrideliumNative]::Key($Key, $true)
+    } finally {
+        if ($Modifier) { [GrideliumNative]::Key($Modifier, $true) }
+    }
+    Start-Sleep -Milliseconds 45
+}
+
+function Find-NativeElement([IntPtr] $Window, [string] $Name, [int] $TimeoutMs=3000, [switch] $Interactive) {
+    $limit = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    $condition = if ($Interactive) {
+        [Windows.Automation.Condition]::TrueCondition
+    } else {
+        [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, $Name)
+    }
+    do {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
+        $matches = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $condition)
+        foreach ($element in $matches) {
+            if ($element.Current.IsOffscreen) { continue }
+            if ($Interactive) {
+                $current = $element.Current
+                $currentName = [string]$current.Name
+                if ($currentName -ne $Name -and -not $currentName.StartsWith($Name + ': ')) { continue }
+                if ($current.ControlType.ProgrammaticName -notmatch
+                    'ControlType\.(Button|CheckBox|ComboBox|Edit|MenuItem|RadioButton|ListItem)$') { continue }
+            }
+            return $element
+        }
+        if ($TimeoutMs -gt 0) { Start-Sleep -Milliseconds 75 }
+    } while ([DateTime]::UtcNow -lt $limit)
+    return $null
+}
+
+function Require-NativeElement([IntPtr] $Window, [string] $Name, [switch] $Interactive) {
+    $element = Find-NativeElement $Window $Name -Interactive:$Interactive
+    if ($null -eq $element) {
+        $root = [Windows.Automation.AutomationElement]::FromHandle($Window)
+        $visible = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { $_.Current.Name } | Where-Object { $_ } | Select-Object -First 25
+        throw "Missing visible element '$Name'. Visible names: $($visible -join ', ')."
+    }
+    return $element
+}

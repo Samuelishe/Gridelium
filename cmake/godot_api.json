@@ -1,10 +1,10 @@
 {
     "enabled_classes": [
-        "AudioStreamPlayer", "AudioStreamWAV", "Button", "CheckButton",
-        "ConfirmationDialog", "Control", "DisplayServer", "FileDialog",
+        "AudioStreamPlayer", "AudioStreamWAV", "Button", "CenterContainer", "CheckButton", "ColorRect",
+        "Control", "DisplayServer", "FileDialog",
         "Font", "HBoxContainer", "Input", "InputEvent", "InputEventKey",
         "InputEventMouseButton", "InputEventMouseMotion", "Label", "LineEdit",
-        "OptionButton", "OS", "ProjectSettings", "SceneTree", "ScrollContainer",
+        "OptionButton", "OS", "PanelContainer", "ProjectSettings", "SceneTree", "ScrollContainer",
         "StyleBoxFlat", "TextServer", "Theme", "ThemeDB", "TranslationServer",
         "VBoxContainer", "Viewport", "Window"
     ]

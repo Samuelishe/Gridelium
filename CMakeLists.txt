@@ -24,6 +24,7 @@ target_include_directories(gridelium_core PUBLIC src)
 
 add_library(gridelium_platform STATIC
     src/platform/printing.cpp
+    src/platform/profiles.cpp
     src/platform/storage.cpp
 )
 gridelium_configure_cpp(gridelium_platform)
@@ -35,7 +36,7 @@ endif()
 
 if(GRIDELIUM_BUILD_GODOT)
     if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-        message(FATAL_ERROR "Gridelium R1 GDExtension requires Windows x64. Set GRIDELIUM_BUILD_GODOT=OFF for core-only builds.")
+        message(FATAL_ERROR "Gridelium GDExtension requires Windows x64. Set GRIDELIUM_BUILD_GODOT=OFF for core-only builds.")
     endif()
     set(godot_cpp_source "${GRIDELIUM_TOOLS_DIR}/godot-cpp-10.0.1-stable")
     if(NOT EXISTS "${godot_cpp_source}/CMakeLists.txt")
@@ -58,6 +59,7 @@ if(GRIDELIUM_BUILD_GODOT)
     add_library(gridelium_extension SHARED
         src/godot/app.cpp
         src/godot/board.cpp
+        src/godot/players.cpp
         src/godot/register_types.cpp
     )
     gridelium_configure_cpp(gridelium_extension)

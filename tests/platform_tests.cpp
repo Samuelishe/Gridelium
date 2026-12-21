@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include "platform/printing.hpp"
+#include "platform/profiles.hpp"
 #include "platform/storage.hpp"
 
 #include <chrono>
@@ -225,6 +226,282 @@ TEST_CASE("A4 layout and vector PDF use the current puzzle and matching optional
     CHECK(pdf.substr(std::stoul(pdf.substr(xref_position)), 4) == "xref");
     CHECK_FALSE(export_pdf({}, file).has_value());
     CHECK(read(file) == pdf);
+}
+
+SessionSnapshot complete_game(Session& session, std::int64_t begin, std::int64_t end) {
+    session.resume(begin);
+    for (int cell = 0; cell < cell_count; ++cell) {
+        const auto& puzzle = session.state().puzzle;
+        if (puzzle.givens[cell] == 0 && session.state().cells[cell].value != puzzle.solution[cell]) {
+            REQUIRE(session.apply({ActionKind::Enter, cell, puzzle.solution[cell]}, end).changed);
+        }
+    }
+    REQUIRE(session.won());
+    return session.snapshot(end);
+}
+
+TEST_CASE("R2 catalog uses stable IDs, Unicode names and isolated preferences and sessions") {
+    const ScratchDirectory scratch;
+    std::string old_id;
+    std::string attempt_id;
+    const GlobalPreferences display{DisplayMode::Fullscreen, 1600, 900};
+    Session first(sample_puzzle(200), preset(AssistPreset::None), AssistPreset::None);
+    Session second(sample_puzzle(201), preset(AssistPreset::High), AssistPreset::High);
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        CHECK(profiles.profiles().empty());
+        CHECK(profiles.active_id().empty());
+        CHECK(profiles.global_preferences() == GlobalPreferences{});
+        CHECK(profiles.create("   ").error() == std::errc::invalid_argument);
+        CHECK(profiles.create("A\nB").error() == std::errc::invalid_argument);
+        CHECK(profiles.create(std::string(41, 'a')).error() == std::errc::invalid_argument);
+        CHECK(profiles.create("\xC0\xAF").error() == std::errc::invalid_argument);
+
+        const auto alice = profiles.create("  Алёна　").value();
+        CHECK(alice.name == "Алёна");
+        old_id = alice.id;
+        CHECK(alice.id.size() == 32);
+        CHECK(profiles.active_id() == alice.id);
+#ifdef _WIN32
+        CHECK(profiles.create("АЛЁНА").error() == std::errc::file_exists);
+#endif
+        const auto bob = profiles.create("仁 👋").value();
+        REQUIRE(bob.id != alice.id);
+        CHECK(profiles.active_id() == alice.id);
+        CHECK(profiles.rename(alice.id, bob.name).error() == std::errc::file_exists);
+        REQUIRE(profiles.rename(alice.id, "Алёна В.").has_value());
+        CHECK(profiles.profiles().front() == Profile{alice.id, "Алёна В."});
+        CHECK_FALSE(profiles.activate("../settings.gsv").has_value());
+        CHECK(profiles.active_id() == alice.id);
+
+        PlayerPreferences prefs;
+        prefs.russian = false;
+        prefs.sound = false;
+        prefs.drag_digits = true;
+        REQUIRE(profiles.save_global_preferences(display).has_value());
+        REQUIRE(profiles.save_player_preferences(prefs).has_value());
+        attempt_id = profiles.start_attempt(first.state()).value();
+        CHECK(profiles.player_preferences().value().assist == first.state().assist);
+
+        CHECK(profiles.player_preferences(bob.id).value() == PlayerPreferences{});
+        CHECK_FALSE(profiles.load_attempt(bob.id).value().has_value());
+        REQUIRE(profiles.activate(bob.id).has_value());
+        const auto bob_attempt = profiles.start_attempt(second.state()).value();
+        REQUIRE(bob_attempt != attempt_id);
+        CHECK(profiles.load_attempt().value()->session.state() == second.state());
+        CHECK(profiles.load_attempt(alice.id).value()->session.state() == first.state());
+        CHECK(profiles.global_preferences() == display);
+        CHECK_FALSE(profiles.save_attempt(attempt_id, first.state()).has_value());
+        REQUIRE(profiles.activate(alice.id).has_value());
+    }
+    auto reopened = Profiles::open(scratch.path).value();
+    CHECK(reopened.active_id() == old_id);
+    CHECK(reopened.load_attempt().value()->id == attempt_id);
+    CHECK(reopened.load_attempt().value()->session.state() == first.state());
+    CHECK(reopened.player_preferences().value().drag_digits);
+    CHECK_FALSE(reopened.player_preferences().value().russian);
+    CHECK_FALSE(reopened.player_preferences().value().sound);
+    CHECK(reopened.global_preferences() == display);
+}
+
+TEST_CASE("R2 writer lock prevents a second handle and releases independently per data root") {
+    const ScratchDirectory first;
+    const ScratchDirectory second;
+    {
+        auto holder = Profiles::open(first.path);
+        REQUIRE(holder.has_value());
+        auto denied = Profiles::open(first.path);
+        REQUIRE_FALSE(denied.has_value());
+        CHECK(denied.error() == std::errc::device_or_resource_busy);
+        auto other = Profiles::open(second.path);
+        CHECK(other.has_value());
+#ifdef _WIN32
+        CHECK_FALSE(Storage(first.path).save_settings(Settings{}).has_value());
+#endif
+    }
+    CHECK(Profiles::open(first.path).has_value());
+}
+
+TEST_CASE("R2 preserves the active player on a failed switch and rejects newer records") {
+    const ScratchDirectory scratch;
+    auto profiles = Profiles::open(scratch.path).value();
+    const auto first = profiles.create("First").value();
+    const auto second = profiles.create("Second").value();
+    const auto target = scratch.path / "profiles" / second.id / "player.gsv";
+    overwrite(target, "GRIDELIUM PLAYER 2 future header\nFuture payload");
+    REQUIRE_FALSE(profiles.activate(second.id).has_value());
+    CHECK(profiles.activate(second.id).error() == std::errc::protocol_not_supported);
+    CHECK(profiles.active_id() == first.id);
+    CHECK(profiles.player_preferences().value() == PlayerPreferences{});
+}
+
+TEST_CASE("R2 migration imports R1 preferences, exactly one prior result and exact paused state") {
+    const ScratchDirectory scratch;
+    const Storage legacy(scratch.path);
+    const Settings old{false, true, false, DisplayMode::Borderless, 1600, 900};
+    REQUIRE(legacy.save_settings(old).has_value());
+
+    const auto low = preset(AssistPreset::Low);
+    Session previous(sample_puzzle(300), low, AssistPreset::Low);
+    const auto previous_finish = complete_game(previous, 100, 5340);
+    REQUIRE(legacy.finish_session(previous_finish).has_value());
+
+    const Assist custom{false, true, 8, 4};
+    const auto puzzle = sample_puzzle(301);
+    Session current(puzzle, custom, AssistPreset::Custom);
+    const auto a = next_blank(puzzle);
+    const auto b = next_blank(puzzle, a + 1);
+    current.resume(100);
+    REQUIRE(current.apply({ActionKind::AddNote, a, 6}, 200).changed);
+    REQUIRE(current.apply({ActionKind::Enter, a, puzzle.solution[a]}, 300).changed);
+    REQUIRE(current.apply({ActionKind::Reveal, b}, 400).changed);
+    REQUIRE(current.apply({ActionKind::Undo}, 500).changed);
+    const auto snapshot = current.snapshot(9436);
+    REQUIRE(legacy.save_session(snapshot).has_value());
+    const auto old_settings = read(scratch.path / "settings.gsv");
+    const auto old_record = read(scratch.path / "play.gsv");
+
+    std::string profile_id;
+    std::string legacy_attempt_id;
+    std::vector<AttemptResult> history;
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        REQUIRE(profiles.profiles().size() == 1);
+        CHECK(profiles.profiles().front().name == "Player");
+        CHECK(profiles.global_preferences() == GlobalPreferences{old.display, old.width, old.height});
+        CHECK(profiles.player_preferences().value()
+            == PlayerPreferences{old.russian, old.sound, old.drag_digits, puzzle.difficulty, AssistPreset::Custom, custom});
+        profile_id = profiles.active_id();
+        const auto attempt = profiles.load_attempt().value();
+        REQUIRE(attempt.has_value());
+        legacy_attempt_id = attempt->id;
+        CHECK(attempt->session.paused());
+        CHECK(attempt->session.state() == snapshot);
+        CHECK(attempt->session.can_redo());
+        history = profiles.history().value();
+        REQUIRE(history.size() == 1);
+        CHECK(history.front().elapsed_ms == 5240);
+        CHECK(history.front().assist == low);
+        CHECK_FALSE(history.front().completed_unix_ms.has_value());
+        CHECK(history.front().attempt_id != legacy_attempt_id);
+    }
+    // Моделируем прерывание до публикации каталога при уже записанном профиле.
+    REQUIRE(std::filesystem::remove(scratch.path / "profiles.gsv"));
+    REQUIRE(std::filesystem::remove(scratch.path / "profiles.gsv.bak"));
+    auto profiles = Profiles::open(scratch.path).value();
+    CHECK(profiles.profiles().size() == 1);
+    CHECK(profiles.active_id() == profile_id);
+    CHECK(profiles.load_attempt().value()->id == legacy_attempt_id);
+    CHECK(profiles.load_attempt().value()->session.state() == snapshot);
+    CHECK(profiles.history().value() == history);
+    CHECK(read(scratch.path / "settings.gsv") == old_settings);
+    CHECK(read(scratch.path / "play.gsv") == old_record);
+    REQUIRE(profiles.erase(profile_id).has_value());
+    for (const auto* name : {"settings.gsv", "settings.gsv.bak", "play.gsv", "play.gsv.bak"}) {
+        CHECK_FALSE(std::filesystem::exists(scratch.path / name));
+    }
+}
+
+TEST_CASE("R2 victory is an idempotent transaction even if the primary update is interrupted") {
+    const ScratchDirectory scratch;
+    const Assist assist{true, true, 3, 2};
+    Session first(sample_puzzle(400), assist, AssistPreset::Custom);
+    const auto low = preset(AssistPreset::Low);
+    Session second(sample_puzzle(401), low, AssistPreset::Low);
+    std::string first_id;
+    std::filesystem::path primary;
+    SessionSnapshot victory;
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        const auto profile = profiles.create("First").value();
+        first_id = profiles.start_attempt(first.state()).value();
+        victory = complete_game(first, 100, 1560);
+        CHECK_FALSE(profiles.finish_attempt("wrong", victory, 1234).has_value());
+        REQUIRE(profiles.load_attempt().value()->id == first_id);
+
+        primary = scratch.path / "profiles" / profile.id / "player.gsv";
+        auto backup = primary;
+        backup += ".bak";
+        overwrite(backup, read(primary));
+        REQUIRE(std::filesystem::remove(primary));
+        REQUIRE(std::filesystem::create_directory(primary));
+        REQUIRE(profiles.finish_attempt(first_id, victory, 1234).has_value());
+        CHECK_FALSE(profiles.load_attempt().value().has_value());
+        CHECK(profiles.history().value().size() == 1);
+        CHECK(read(backup).size() < 250);
+    }
+    auto profiles = Profiles::open(scratch.path).value();
+    CHECK_FALSE(profiles.load_attempt().value().has_value());
+    REQUIRE(std::filesystem::remove(primary));
+    const auto next_id = profiles.start_attempt(second.state()).value();
+    CHECK(next_id != first_id);
+    REQUIRE(profiles.finish_attempt(first_id, victory, 4567).has_value());
+    CHECK(profiles.load_attempt().value()->id == next_id);
+    const auto history = profiles.history().value();
+    REQUIRE(history.size() == 1);
+    CHECK(history.front().attempt_id == first_id);
+    CHECK(history.front().completed_unix_ms == 1234);
+    CHECK(history.front().elapsed_ms == 1460);
+    CHECK(history.front().size == 9);
+    CHECK(history.front().type == PuzzleType::Classic);
+}
+
+TEST_CASE("R2 deletion removes only selected data and a damaged registry cannot resurrect it") {
+    const ScratchDirectory scratch;
+    std::string surviving_id;
+    std::string removed_id;
+    const auto low = preset(AssistPreset::Low);
+    Session first(sample_puzzle(500), low, AssistPreset::Low);
+    Session second(sample_puzzle(501), low, AssistPreset::Low);
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        removed_id = profiles.create("Remove").value().id;
+        const auto first_id = profiles.start_attempt(first.state()).value();
+        REQUIRE(profiles.finish_attempt(first_id, complete_game(first, 100, 200), 999).has_value());
+        surviving_id = profiles.create("Keep").value().id;
+        REQUIRE(profiles.activate(surviving_id).has_value());
+        REQUIRE(profiles.start_attempt(second.state()).has_value());
+        REQUIRE(profiles.erase(removed_id).has_value());
+        CHECK(profiles.active_id() == surviving_id);
+        CHECK_FALSE(profiles.load_attempt(removed_id).has_value());
+        CHECK(profiles.load_attempt().value()->session.state() == second.state());
+    }
+    CHECK_FALSE(std::filesystem::exists(scratch.path / "profiles" / removed_id));
+    overwrite(scratch.path / "profiles.gsv", "damaged registry");
+    auto profiles = Profiles::open(scratch.path).value();
+    REQUIRE(profiles.profiles().size() == 1);
+    CHECK(profiles.active_id() == surviving_id);
+    CHECK(profiles.load_attempt().value()->session.state() == second.state());
+    REQUIRE(profiles.erase(surviving_id).has_value());
+    CHECK(profiles.active_id().empty());
+    CHECK(profiles.profiles().empty());
+}
+
+TEST_CASE("R2 aggregates preserve exact assistance and compare best times only within matched groups") {
+    const Assist low = preset(AssistPreset::Low);
+    const Assist different{false, true, 3, 1};
+    const std::vector<AttemptResult> results{
+        {"three", Difficulty::Easy, AssistPreset::Custom, different, 2, 0, 500, 3000},
+        {"two", Difficulty::Easy, AssistPreset::Low, low, 1, 1, 1200, 2000},
+        {"one", Difficulty::Easy, AssistPreset::Custom, low, 0, 0, 800, 1000},
+        {"old", Difficulty::Hard, AssistPreset::Low, low, 0, 0, 1900, std::nullopt}
+    };
+    const auto all = summarize_results(results);
+    CHECK(all.solved == 4);
+    CHECK(all.total_elapsed_ms == 4400);
+    CHECK(all.average_elapsed_ms == 1100);
+    CHECK(all.checks_used == 3);
+    CHECK(all.reveals_used == 1);
+    CHECK_FALSE(all.best_elapsed_ms.has_value());
+
+    const auto exact = filter_results(results, {Difficulty::Easy, std::nullopt, low});
+    REQUIRE(exact.size() == 2);
+    CHECK(exact.front().attempt_id == "two");
+    CHECK(summarize_results(exact).best_elapsed_ms == 800);
+    CHECK(summarize_results(exact).average_elapsed_ms == 1000);
+    const auto same_preset = filter_results(results, {std::nullopt, AssistPreset::Low, std::nullopt});
+    CHECK_FALSE(summarize_results(same_preset).best_elapsed_ms.has_value());
+    CHECK_FALSE(summarize_results({}).average_elapsed_ms.has_value());
 }
 
 }  // namespace

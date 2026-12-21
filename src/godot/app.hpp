@@ -2,7 +2,7 @@
 
 #include "../core/game.hpp"
 #include "../platform/printing.hpp"
-#include "../platform/storage.hpp"
+#include "../platform/profiles.hpp"
 
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/input_event.hpp>
@@ -13,6 +13,7 @@
 #include <godot_cpp/variant/rect2.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <optional>
 #include <stop_token>
@@ -23,7 +24,6 @@ class AudioStreamPlayer;
 class BaseButton;
 class Button;
 class CheckButton;
-class ConfirmationDialog;
 class FileDialog;
 class InputEventMouseMotion;
 class Label;
@@ -48,16 +48,18 @@ protected:
     void _notification(int what);
 
 private:
-    enum class Screen { Menu, Setup, Game, Pause, Victory, Settings, Workshop, About };
+    enum class Screen { Menu, Setup, Game, Pause, Victory, Settings, Workshop, About, Profiles, Statistics };
     enum class Command {
         Play, Continue, Workshop, Settings, About, Quit, Menu, BackToSetup,
-        Generate, Random, Advanced, Resume, SaveSettings, OpenData, Export, Print
+        Generate, Random, Advanced, Resume, SaveSettings, OpenData, Export, Print,
+        Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
+        ProfileSaveName, ProfileCancelName, CopyCode
     };
-    enum class TargetKind { None, Digit, Check, Reveal, Erase, Pencil, Undo, Redo, Pause };
+    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause };
     struct Target {
         TargetKind kind = TargetKind::None;
         int digit = 0;
-        godot::Rect2 bounds;
+        godot::Rect2 bounds{};
     };
     struct Press {
         Target target;
@@ -69,6 +71,7 @@ private:
     struct GameLayout {
         godot::Rect2 board;
         godot::Rect2 rail;
+        float rail_scale;
     };
     struct Generation {
         bool workshop;
@@ -81,7 +84,11 @@ private:
     void show(Screen next);
     void handle_command(int command);
     void close_requested();
-    void open_confirmation(const godot::String& message, bool display);
+    void open_confirmation(const godot::String& message, bool display,
+                           const godot::String& title = {}, std::function<void()> on_accept = {});
+    void dismiss_confirmation();
+    void handle_confirmation_input(const godot::Ref<godot::InputEvent>& event);
+    void update_confirmation_countdown(std::int64_t now);
     void confirm();
     void decline();
     void request_puzzle(bool random, bool workshop);
@@ -89,8 +96,18 @@ private:
     void start_puzzle();
     bool persist();
     void pause();
+    void present_pause();
     void resume();
     void change_language();
+    void profiles_form();
+    void statistics_form();
+    void select_statistics_filter(int index, bool assistance);
+    void refresh_statistics();
+    void manage_profile(Command command);
+    void submit_profile_name(const godot::String& value);
+    void select_profile(const std::string& id, bool discard_unsaved = false);
+    void apply_profile(PlayerPreferences preferences, std::optional<ActiveAttempt> loaded);
+    bool save_display_settings();
     void apply_display(const Settings& candidate);
     void save_preferences();
     void export_selected(const godot::String& path);
@@ -100,15 +117,21 @@ private:
     void choose_answer(bool checked);
     void refresh_advanced(bool toggled);
     void update_preset(int index);
+    void set_assist_controls(const Assist& policy);
+    void update_limit_fields();
+    void mark_custom_assist();
+    void update_resolution_visibility(int mode);
+    void copy_puzzle_code();
     void notify_message(const char* key);
     void layout_changed();
 
     godot::String text(const char* key) const;
     godot::String assistance_name(AssistPreset preset) const;
     godot::String difficulty_name(Difficulty difficulty) const;
-    godot::VBoxContainer* new_column(float width, bool centered = false);
+    godot::VBoxContainer* new_column(float width, bool centered = false, bool fixed_actions = false);
     godot::Label* label(godot::VBoxContainer* parent, const godot::String& name, int size, bool subdued = false);
-    godot::Button* button(godot::VBoxContainer* parent, const char* key, Command command, bool primary = false);
+    godot::Button* button(godot::Control* parent, const char* key, Command command, bool primary = false);
+    godot::Button* action_button(godot::Control* parent, const char* key, bool primary);
     godot::OptionButton* options(godot::VBoxContainer* parent, const char* caption);
     godot::CheckButton* toggle(godot::VBoxContainer* parent, const char* key, bool checked);
     godot::LineEdit* field(godot::VBoxContainer* parent, const char* caption, const godot::String& value, int max_size);
@@ -120,13 +143,15 @@ private:
     void draw_cover();
     void draw_board();
     void draw_workshop();
-    void draw_target(const Target& target, const godot::String& title, bool enabled, bool active = false);
+    void draw_target(const Target& target, const godot::String& title, float scale, bool active = false);
     void draw_text_at(const godot::String& title, godot::Vector2 point, int size, godot::Color color);
     void draw_centered(const godot::String& title, const godot::Rect2& rect, int size, godot::Color color);
     void fill_panel(const godot::Rect2& rect, godot::Color background, godot::Color rim, int radius = 10);
     GameLayout game_layout() const;
     Target target_at(godot::Vector2 cursor) const;
     godot::Rect2 target_rect(TargetKind kind, int digit = 0) const;
+    bool target_enabled(TargetKind kind) const;
+    bool accepts_drop(Target target, int cell, bool note) const;
     int cell_at(godot::Vector2 cursor) const;
     int note_at(int cell, godot::Vector2 cursor) const;
     int value_at(int cell, godot::Vector2 cursor) const;
@@ -142,9 +167,25 @@ private:
     Settings settings;
     std::optional<Settings> display_restore;
     std::int64_t confirm_until_ms = 0;
-    std::optional<Storage> storage;
+    std::function<void()> confirmation_accept;
+    std::uint64_t confirmation_previous_focus = 0;
+    std::optional<Profiles> player_store;
+    PlayerPreferences player_preferences_data;
+    std::string attempt_id;
+    std::string loaded_profile_id;
+    std::optional<std::int64_t> completion_time_ms;
     std::optional<Session> session;
+    std::string chosen_profile_id;
+    std::optional<Command> profile_name_action;
+    godot::OptionButton* profile_option = nullptr;
+    godot::LineEdit* profile_name = nullptr;
+    godot::VBoxContainer* statistics_body = nullptr;
+    std::vector<AttemptResult> player_results;
+    std::vector<ResultsFilter> assistance_filters;
+    int difficulty_filter = 0;
+    int assistance_filter = 0;
     bool pending_finish = false;
+    bool pause_ui_pending = false;
     bool close_on_confirm = false;
     std::optional<Puzzle> pending_puzzle;
     Assist pending_assist{};
@@ -155,18 +196,24 @@ private:
     std::size_t print_page = 0;
     bool print_answer = false;
     bool print_requested = false;
+    bool workshop_advanced = false;
+    godot::String workshop_code;
 
     godot::Ref<godot::Theme> ui_theme;
     godot::VBoxContainer* column = nullptr;
+    godot::VBoxContainer* form_actions = nullptr;
     godot::Control* form_frame = nullptr;
     float form_width = 0;
     bool form_centered = false;
     godot::VBoxContainer* advanced = nullptr;
+    godot::CheckButton* advanced_toggle = nullptr;
     godot::OptionButton* difficulty_option = nullptr;
     godot::OptionButton* assistance_option = nullptr;
     godot::LineEdit* seed_field = nullptr;
     godot::LineEdit* check_limit = nullptr;
     godot::LineEdit* reveal_limit = nullptr;
+    godot::OptionButton* check_mode_option = nullptr;
+    godot::OptionButton* reveal_mode_option = nullptr;
     godot::CheckButton* block_toggle = nullptr;
     godot::CheckButton* highlight_toggle = nullptr;
     godot::CheckButton* paper_answer = nullptr;
@@ -177,8 +224,13 @@ private:
     godot::OptionButton* panel_option = nullptr;
     godot::OptionButton* display_option = nullptr;
     godot::OptionButton* resolution_option = nullptr;
+    godot::VBoxContainer* resolution_fields = nullptr;
     godot::CheckButton* sound_option = nullptr;
-    godot::ConfirmationDialog* confirmation = nullptr;
+    godot::Control* confirmation = nullptr;
+    godot::Button* confirmation_confirm = nullptr;
+    godot::Button* confirmation_cancel = nullptr;
+    godot::Label* confirmation_countdown = nullptr;
+    std::int64_t confirmation_seconds_shown = -1;
     godot::FileDialog* file_dialog = nullptr;
     godot::AudioStreamPlayer* audio = nullptr;
     godot::Label* status = nullptr;

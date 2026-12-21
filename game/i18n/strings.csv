@@ -22,9 +22,18 @@ NORMAL,Medium,Средняя
 HIGH,High,Высокая
 CUSTOM,Custom,Своя
 ADVANCED,Advanced options,Дополнительные параметры
-SEED,Seed (optional),Seed (необязательно)
-CHECK_LIMIT,Checks (−1 = unlimited),Проверки (−1 = без ограничения)
-REVEAL_LIMIT,Reveals (−1 = unlimited),Раскрытия (−1 = без ограничения)
+PUZZLE_CODE,Puzzle code (optional),Код головоломки (необязателен)
+CODE_HELP,Leave blank for a new puzzle. To reproduce one use the same code and difficulty in a compatible build.,Оставьте поле пустым для новой задачи. Для повтора используйте тот же код и сложность в совместимой сборке.
+CURRENT_CODE,Puzzle code,Код головоломки
+COPY_CODE,Copy puzzle code,Скопировать код
+CODE_COPIED,Puzzle code copied.,Код скопирован.
+CHECKS,Checks,Проверки
+REVEALS,Reveals,Раскрытия
+TOOL_OFF,Off,Выключено
+TOOL_LIMITED,Limited,С ограничением
+TOOL_UNLIMITED,Unlimited,Без ограничений
+CHECK_COUNT,Number of checks,Число проверок
+REVEAL_COUNT,Number of reveals,Число раскрытий
 BLOCK,Block visible conflicts,Блокировать видимые конфликты
 HIGHLIGHT,Highlight matching digits,Подсвечивать одинаковые числа
 START,Start,Играть
@@ -32,8 +41,9 @@ RANDOM,Random,Случайно
 GENERATE,Generate,Сгенерировать
 REGENERATE,Regenerate,Перегенерировать
 GENERATING,Generating puzzle…,Создаём головоломку…
-GENERATION_FAILED,Couldn't generate a puzzle. Try a different seed.,Не удалось создать головоломку. Попробуйте другой seed.
-BAD_PARAMS,Check the seed or tool limits.,Проверьте seed и лимиты инструментов.
+GENERATION_FAILED,Couldn't generate a puzzle. Try a different code.,Не удалось создать головоломку. Попробуйте другой код.
+BAD_CODE,Enter a puzzle code containing only digits.,Введите код из цифр в допустимом диапазоне.
+BAD_LIMIT,Enter a check or reveal limit from 0 to 999.,Введите лимит проверок или раскрытий от 0 до 999.
 REPLACE,Replace the unfinished game?,Заменить незавершённую игру?
 CONFIRM,Confirm,Подтвердить
 CANCEL,Cancel,Отмена
@@ -71,6 +81,8 @@ SOUND,Sound effects,Звуковые эффекты
 SAVE_SETTINGS,Apply settings,Применить настройки
 OPEN_DATA,Open data folder,Открыть папку данных
 KEEP_DISPLAY,Keep these display settings?,Сохранить параметры окна?
+DISPLAY_REVERT_IN,Reverts automatically in,Автоматический возврат через
+SECONDS_SHORT,s,с
 DATA_ERROR,Couldn't open local data.,Не удалось открыть локальные данные.
 SAVE_ERROR,Couldn't save local data.,Не удалось записать локальные данные.
 QUIT_WITHOUT_SAVE,Couldn't save your progress. Quit anyway?,Не удалось сохранить прогресс. Всё равно выйти?
@@ -85,5 +97,36 @@ PDF_ERROR,Couldn't write the PDF.,Не удалось записать PDF.
 PRINT_OK,Document sent to the printer.,Документ отправлен на принтер.
 PRINT_ERROR,Printing is unavailable or failed.,Печать недоступна или завершилась ошибкой.
 PREVIEW_EMPTY,Generate a puzzle to preview the sheet.,Создайте задачу для предпросмотра листа.
-TECH_BUILD,R1 · Preview build,R1 · Техническая сборка
+TECH_BUILD,R2 · Preview build,R2 · Техническая сборка
 LICENSE,Gridelium · 0BSD / Godot · MIT,Gridelium · 0BSD / Godot · MIT
+PROFILES,Players,Игроки
+PROFILE_ACTIVE,Player,Игрок
+PROFILE_CURRENT,Current,Текущий
+PROFILE_CHOOSE,Choose a player,Выберите игрока
+PROFILE_USE,Play as this player,Играть за этого игрока
+PROFILE_CREATE,Create player,Создать игрока
+PROFILE_RENAME,Rename player,Переименовать игрока
+PROFILE_DELETE,Delete player,Удалить игрока
+PROFILE_DELETE_CONFIRM,Delete {name} and their game data?,Удалить игрока «{name}» и его игровые данные?
+PROFILE_SWITCH_WITHOUT_SAVE,Progress could not be saved. Switch player anyway?,Не удалось сохранить прогресс. Всё равно сменить игрока?
+PROFILE_SAVE,Save name,Сохранить имя
+PROFILE_NAME,Player name,Имя игрока
+DEFAULT_PLAYER,Player,Игрок
+PROFILE_NAME_INVALID,Enter a nonempty player name.,Введите допустимое непустое имя игрока.
+PROFILE_NAME_DUPLICATE,That player name is already in use.,Игрок с таким именем уже существует.
+PROFILE_BUSY,Another Gridelium window is using this data.,Данные открыты в другом окне Gridelium.
+STATISTICS,My statistics,Личная статистика
+FILTER_ALL,All,Все
+STATS_EMPTY,Your solved puzzles will appear here.,Здесь появятся ваши решённые головоломки.
+STATS_NO_MATCH,No completed puzzles match these filters.,Нет завершённых головоломок с такими параметрами.
+STATS_SOLVED,Solved,Решено
+STATS_TOTAL,Active time,Активное время
+STATS_AVERAGE,Average time,Среднее время
+STATS_BEST,Best time,Лучшее время
+STATS_COMPARABLE,Choose one difficulty and assistance policy to compare best times.,Выберите одну сложность и один набор помощи для сравнения времени.
+STATS_RECENT,Recent puzzles,Недавние игры
+STATS_IMPORTED,Imported from R1,Импорт из R1
+STATS_BLOCK,Conflicts,Конфликты
+STATS_MATCH,Matching,Совпадения
+YES,On,Вкл.
+NO,Off,Выкл.

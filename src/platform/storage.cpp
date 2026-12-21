@@ -27,7 +27,6 @@ namespace {
 constexpr auto corrupted = std::errc::illegal_byte_sequence;
 constexpr auto missing = std::errc::no_such_file_or_directory;
 constexpr std::uintmax_t max_record_bytes = 8 * 1024 * 1024;
-constexpr std::size_t max_history = 100000;
 
 std::unexpected<std::error_code> failure(std::errc code) {
     return std::unexpected(std::make_error_code(code));
@@ -57,13 +56,15 @@ std::expected<Handle, std::error_code> lock_storage(const std::filesystem::path&
 }
 #endif
 
-std::expected<std::string, std::error_code> read_file(const std::filesystem::path& name) {
+std::expected<std::string, std::error_code> read_file(const std::filesystem::path& name,
+                                                     std::uintmax_t size_limit = max_record_bytes) {
     std::error_code error;
     const auto size = std::filesystem::file_size(name, error);
     if (error) {
         return std::unexpected(error);
     }
-    if (size > max_record_bytes) {
+    if (size > size_limit || size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())
+        || size > std::string{}.max_size()) {
         return failure(std::errc::file_too_large);
     }
     std::ifstream input(name, std::ios::binary);
@@ -151,12 +152,14 @@ std::expected<std::string_view, std::error_code> decode(std::string_view kind, s
     int version = 0;
     std::uint32_t expected_checksum = 0;
     if (!(header >> signature >> file_kind) || signature != "GRIDELIUM" || file_kind != kind
-        || !read_number(header, version) || !read_number(header, expected_checksum)
-        || expected_checksum != checksum(payload)) {
+        || !read_number(header, version)) {
         return failure(corrupted);
     }
     if (version != 1) {
         return failure(std::errc::protocol_not_supported);
+    }
+    if (!read_number(header, expected_checksum) || expected_checksum != checksum(payload)) {
+        return failure(corrupted);
     }
     return payload;
 }
@@ -321,7 +324,7 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
         }
     }
     std::size_t entries = 0;
-    if (!read_number(input, entries) || entries > max_history
+    if (!read_number(input, entries) || entries > platform::max_session_history
         || !read_number(input, snapshot.cursor) || snapshot.cursor > entries) {
         return failure(corrupted);
     }
@@ -408,6 +411,55 @@ std::expected<void, std::error_code> write_record(const std::filesystem::path& p
 }
 
 }  // namespace
+
+std::expected<platform::LegacyData, std::error_code> platform::load_legacy(const std::filesystem::path& root) {
+    LegacyData result;
+    const auto settings = recover(root / "settings.gsv", parse_settings);
+    if (settings) {
+        result.settings = *settings;
+    } else if (settings.error() != missing) {
+        return std::unexpected(settings.error());
+    }
+    auto play = recover(root / "play.gsv", parse_play);
+    if (play) {
+        result.session = std::move(play->session);
+        if (const auto& summary = play->result) {
+            result.result = LegacyResult{summary->difficulty, summary->preset, summary->assist,
+                summary->checks_used, summary->reveals_used, summary->elapsed_ms};
+        }
+    } else if (play.error() != missing) {
+        return std::unexpected(play.error());
+    }
+    return result;
+}
+
+std::string platform::encode_snapshot(const SessionSnapshot& snapshot) {
+    return write_play(std::nullopt, &snapshot);
+}
+
+std::expected<Session, std::error_code> platform::decode_snapshot(std::string_view record) {
+    auto parsed = parse_play(record);
+    if (!parsed) {
+        return std::unexpected(parsed.error());
+    }
+    if (!parsed->session || parsed->result) {
+        return failure(corrupted);
+    }
+    return std::move(*parsed->session);
+}
+
+std::expected<std::string, std::error_code> platform::read_record(const std::filesystem::path& path) {
+    return read_file(path, std::numeric_limits<std::uintmax_t>::max());
+}
+
+std::string platform::pack_record(std::string_view kind, std::string payload) {
+    return encode(kind, std::move(payload));
+}
+
+std::expected<std::string_view, std::error_code> platform::unpack_record(std::string_view kind,
+                                                                         std::string_view record) {
+    return decode(kind, record);
+}
 
 std::expected<void, std::error_code> platform::atomic_write(const std::filesystem::path& path, std::string_view data) {
     static std::atomic<unsigned> revision = 0;
@@ -536,7 +588,7 @@ std::expected<std::optional<Session>, std::error_code> Storage::load_session() c
 }
 
 std::expected<void, std::error_code> Storage::save_session(const SessionSnapshot& snapshot) const {
-    if (snapshot.history.size() > max_history || solved(snapshot) || !Session::restore(snapshot)) {
+    if (snapshot.history.size() > platform::max_session_history || solved(snapshot) || !Session::restore(snapshot)) {
         return failure(std::errc::invalid_argument);
     }
     std::error_code error;
