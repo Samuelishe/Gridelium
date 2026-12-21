@@ -1,0 +1,27 @@
+# Локальное состояние CLion
+/.idea/
+/CMakeUserPresets.json
+
+# Сборка и локальная поставка из выделенных каталогов
+/build/
+/cmake-build-*/
+/out/
+
+# Возможные служебные файлы CMake при конфигурации в корне
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/CTestTestfile.cmake
+/compile_commands.json
+/Testing/
+
+# Генерируемый кэш Godot, в том числе при вложенном Godot-проекте
+.godot/
+
+# Локальные логи, скриншоты, тестовые артефакты и замеры
+/.local/
+
+# Служебные файлы файловых менеджеров
+Thumbs.db
+Desktop.ini
+.DS_Store
