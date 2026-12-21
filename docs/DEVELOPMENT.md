@@ -7,13 +7,29 @@
 
 ## Инструментарий
 
-**Принятое направление.** CLion и CMake — штатный рабочий путь, C++23 — стандарт исходников продукта. MSVC для Windows — предложенный компилятор. В R1 требуется проверить поддержку C++23 компилятором и стандартной библиотекой в выбранной конфигурации GDExtension. До R1 нет проектных команд сборки, запуска или тестов. Соглашения для исходников и целей CMake задают [правила разработки](CODING_GUIDELINES.md).
+**R1.** CLion с MinGW-w64/GCC, CMake и Ninja — штатный путь для двух компьютеров владельца. Проверены CLion 2026.3.2, GCC 15.2.0, Ninja 1.13.2 и CMake 4.4.4. Адаптер печати использует штатные библиотеки Windows через MinGW. MSVC 19.44 и Windows SDK 10.0.22621/26100 обнаружены, MSVC — запасной инструментарий. Ядро отдельно проверено на GCC 13.2. Соглашения для исходников и целей CMake задают [правила разработки](CODING_GUIDELINES.md).
 
-В R1 сверить действующую официальную документацию Godot, GDExtension, godot-cpp и CMake и реальные предпосылки CLion. Выбрать стабильный Godot и зафиксированную совместимую версию или ревизию godot-cpp. Nightly и плавающий latest исключены. CMake предпочтителен. Проверить конкретный путь godot-cpp с учётом приоритетного для него SCons. Закрепить точные версии и параметры в будущих конфигурациях или манифестах. Документировать только работающие команды и условия.
+Движок — Godot 4.8 Standard x86-64 с официальными шаблонами той же версии. GDExtension использует API 4.8 через godot-cpp 10.0.1-stable и генератор привязок на переносимом Python 3.13.17. Для этого пути SCons не требуется. Скачиваемые версии и контрольные суммы фиксируются в [bootstrap.ps1](../scripts/bootstrap.ps1). [Релиз Godot](https://github.com/godotengine/godot-builds/releases/tag/4.8-stable), [релиз godot-cpp](https://github.com/godotengine/godot-cpp/releases/tag/10.0.1-stable).
+
+## Команды Windows
+
+Из корня проекта в PowerShell, при наличии CMake и CLion с комплектным MinGW/Ninja:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Configure
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Build
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Test
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Run
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Export
+& .\out\windows-x64\Gridelium.exe
+```
+
+В CLion открой корневой CMake-проект, выбери комплектный MinGW и профиль `windows`; `core` конфигурирует проверки без Godot. При нестандартной установке скрипт принимает `GRIDELIUM_CLION_HOME`. Локальные инструменты находятся в `.local/tools/` и не меняют глобальную среду. `GRIDELIUM_DEV_DATA_DIR` задаёт изолированный каталог при запуске из редакторского дистрибутива для проверки. Экспортированный продукт использует [обычный корень данных](PLAYER_DATA.md#профили-и-хранение).
 
 ## Платформы и производительность
 
-**Принято.** Начальная цель — Windows x64 на актуальных конфигурациях Windows 10/11, в пределах подтверждённого инструментария и проверок. Проверить прототип на доступном слабом рабочем ПК или согласованной конфигурации. Сравнить Godot Compatibility renderer и подходящие альтернативы. Минимальные графические требования устанавливаются по данным.
+**Принято.** Начальная цель — Windows x64 на актуальных конфигурациях Windows 10/11, в пределах подтверждённого инструментария и проверок. R1 использует Compatibility renderer. Минимальные графические требования и работа на слабом рабочем ПК требуют проверки на соответствующем оборудовании.
 
 Сохраняй переносимые границы без ущерба игре и визуалу. Linux — возможная поздняя сборка без требования перепроверять после каждой правки. Другие платформы получают статус поддержки только после проверки. Windows 7 допустима лишь при практически бесплатной совместимости. При конфликте с современным стеком или функциями приоритет за продуктом. Обещаний поддержки Windows 7 нет.
 

@@ -17,6 +17,9 @@
 
 # Генерируемый кэш Godot, в том числе при вложенном Godot-проекте
 .godot/
+/game/bin/
+/game/i18n/*.translation
+/game/export_credentials.cfg
 
 # Локальные логи, скриншоты, тестовые артефакты и замеры
 /.local/

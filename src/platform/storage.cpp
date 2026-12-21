@@ -1,0 +1,584 @@
+#include "storage.hpp"
+
+#include "file_io.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <fstream>
+#include <limits>
+#include <locale>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <utility>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shlobj.h>
+#endif
+
+namespace gridelium {
+namespace {
+
+constexpr auto corrupted = std::errc::illegal_byte_sequence;
+constexpr auto missing = std::errc::no_such_file_or_directory;
+constexpr std::uintmax_t max_record_bytes = 8 * 1024 * 1024;
+constexpr std::size_t max_history = 100000;
+
+std::unexpected<std::error_code> failure(std::errc code) {
+    return std::unexpected(std::make_error_code(code));
+}
+
+#ifdef _WIN32
+struct HandleCloser {
+    void operator()(void* handle) const { CloseHandle(handle); }
+};
+using Handle = std::unique_ptr<void, HandleCloser>;
+
+std::error_code win_error(DWORD code = GetLastError()) {
+    return code ? std::error_code(static_cast<int>(code), std::system_category())
+                : std::make_error_code(std::errc::io_error);
+}
+
+// Раздельные загрузка предыдущего состояния и запись резерва защищены от
+// одновременных вызовов другого экземпляра программы.
+std::expected<Handle, std::error_code> lock_storage(const std::filesystem::path& root) {
+    const auto file = root / L".storage.lock";
+    const auto lock = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+                                  OPEN_ALWAYS, FILE_ATTRIBUTE_HIDDEN, nullptr);
+    if (lock == INVALID_HANDLE_VALUE) {
+        return std::unexpected(win_error());
+    }
+    return Handle(lock);
+}
+#endif
+
+std::expected<std::string, std::error_code> read_file(const std::filesystem::path& name) {
+    std::error_code error;
+    const auto size = std::filesystem::file_size(name, error);
+    if (error) {
+        return std::unexpected(error);
+    }
+    if (size > max_record_bytes) {
+        return failure(std::errc::file_too_large);
+    }
+    std::ifstream input(name, std::ios::binary);
+    if (!input) {
+        return failure(std::errc::io_error);
+    }
+    std::string contents(static_cast<std::size_t>(size), '\0');
+    input.read(contents.data(), static_cast<std::streamsize>(contents.size()));
+    if (!input || input.peek() != std::char_traits<char>::eof()) {
+        return failure(std::errc::io_error);
+    }
+    return contents;
+}
+
+std::expected<void, std::error_code> validate_storage_root(const std::filesystem::path& root) {
+    std::error_code error;
+    const auto status = std::filesystem::status(root, error);
+    if (error && error != missing) {
+        return std::unexpected(error);
+    }
+    if (std::filesystem::exists(status) && !std::filesystem::is_directory(status)) {
+        return failure(std::errc::not_a_directory);
+    }
+    return {};
+}
+
+std::filesystem::path backup_path(std::filesystem::path path) {
+    path += ".bak";
+    return path;
+}
+
+template<class Number>
+bool read_number(std::istream& input, Number& value) {
+    std::string token;
+    if (!(input >> token)) {
+        return false;
+    }
+    const auto [end, code] = std::from_chars(token.data(), token.data() + token.size(), value);
+    return code == std::errc{} && end == token.data() + token.size();
+}
+
+bool read_bool(std::istream& input, bool& value) {
+    int parsed = 0;
+    if (!read_number(input, parsed) || (parsed != 0 && parsed != 1)) {
+        return false;
+    }
+    value = parsed != 0;
+    return true;
+}
+
+template<class Enum>
+bool read_enum(std::istream& input, Enum& value, Enum upper_bound) {
+    int parsed = 0;
+    if (!read_number(input, parsed) || parsed < 0 || parsed > static_cast<int>(upper_bound)) {
+        return false;
+    }
+    value = static_cast<Enum>(parsed);
+    return true;
+}
+
+std::uint32_t checksum(std::string_view text) {
+    // Контроль случайного повреждения, в том числе замены одного допустимого
+    // числа другим. Это не механизм доверия к пользовательскому файлу.
+    std::uint32_t result = 2166136261u;
+    for (const unsigned char byte : text) {
+        result = (result ^ byte) * 16777619u;
+    }
+    return result;
+}
+
+std::string encode(std::string_view kind, std::string payload) {
+    return "GRIDELIUM " + std::string(kind) + " 1 " + std::to_string(checksum(payload)) + "\n" + payload;
+}
+
+std::expected<std::string_view, std::error_code> decode(std::string_view kind, std::string_view record) {
+    const auto boundary = record.find('\n');
+    if (boundary == std::string_view::npos || boundary > 64) {
+        return failure(corrupted);
+    }
+    const auto payload = record.substr(boundary + 1);
+    std::istringstream header{std::string(record.substr(0, boundary))};
+    header.imbue(std::locale::classic());
+    std::string signature;
+    std::string file_kind;
+    int version = 0;
+    std::uint32_t expected_checksum = 0;
+    if (!(header >> signature >> file_kind) || signature != "GRIDELIUM" || file_kind != kind
+        || !read_number(header, version) || !read_number(header, expected_checksum)
+        || expected_checksum != checksum(payload)) {
+        return failure(corrupted);
+    }
+    if (version != 1) {
+        return failure(std::errc::protocol_not_supported);
+    }
+    return payload;
+}
+
+bool complete(std::istream& input) {
+    return (input >> std::ws).eof();
+}
+
+bool valid_settings(const Settings& settings) {
+    return settings.display >= DisplayMode::Windowed && settings.display <= DisplayMode::Borderless
+        && settings.width >= 640 && settings.width <= 16384
+        && settings.height >= 480 && settings.height <= 16384;
+}
+
+std::expected<Settings, std::error_code> parse_settings(std::string_view record) {
+    const auto payload = decode("SETTINGS", record);
+    if (!payload) {
+        return std::unexpected(payload.error());
+    }
+    std::istringstream input{std::string(*payload)};
+    input.imbue(std::locale::classic());
+    Settings settings;
+    if (!read_bool(input, settings.russian) || !read_bool(input, settings.drag_digits)
+        || !read_bool(input, settings.sound) || !read_enum(input, settings.display, DisplayMode::Borderless)
+        || !read_number(input, settings.width) || !read_number(input, settings.height)
+        || !valid_settings(settings) || !complete(input)) {
+        return failure(corrupted);
+    }
+    return settings;
+}
+
+bool read_cell(std::istream& input, Cell& cell) {
+    int value = 0;
+    if (!read_number(input, value) || value < 0 || value > 9
+        || !read_number(input, cell.notes) || (cell.notes & ~0x03fe) != 0
+        || !read_bool(input, cell.confirmed)) {
+        return false;
+    }
+    cell.value = static_cast<std::uint8_t>(value);
+    return true;
+}
+
+void write_cell(std::ostream& output, const Cell& cell) {
+    output << static_cast<int>(cell.value) << ' ' << cell.notes << ' ' << cell.confirmed << ' ';
+}
+
+bool read_grid(std::istream& input, Grid& grid) {
+    std::string digits;
+    if (!(input >> digits) || digits.size() != grid.size()) {
+        return false;
+    }
+    for (std::size_t position = 0; position < grid.size(); ++position) {
+        if (digits[position] < '0' || digits[position] > '9') {
+            return false;
+        }
+        grid[position] = static_cast<std::uint8_t>(digits[position] - '0');
+    }
+    return true;
+}
+
+void write_grid(std::ostream& output, const Grid& grid) {
+    for (const auto value : grid) {
+        output << static_cast<char>('0' + value);
+    }
+    output << '\n';
+}
+
+struct ResultSummary {
+    Difficulty difficulty;
+    AssistPreset preset;
+    Assist assist;
+    int checks_used;
+    int reveals_used;
+    std::int64_t elapsed_ms;
+};
+
+struct PlayData {
+    std::optional<Session> session;
+    std::optional<ResultSummary> result;
+};
+
+ResultSummary summarize(const SessionSnapshot& snapshot) {
+    return {
+        snapshot.puzzle.difficulty, snapshot.preset, snapshot.assist, snapshot.checks_used,
+        snapshot.reveals_used, snapshot.elapsed_ms
+    };
+}
+
+bool read_summary(std::istream& input, ResultSummary& summary) {
+    return read_enum(input, summary.difficulty, Difficulty::Hard)
+        && read_enum(input, summary.preset, AssistPreset::Custom)
+        && read_bool(input, summary.assist.block_conflicts) && read_bool(input, summary.assist.highlight)
+        && read_number(input, summary.assist.checks) && summary.assist.checks >= -1
+        && read_number(input, summary.assist.reveals) && summary.assist.reveals >= -1
+        && read_number(input, summary.checks_used) && summary.checks_used >= 0
+        && read_number(input, summary.reveals_used) && summary.reveals_used >= 0
+        && (summary.assist.checks == -1 || summary.checks_used <= summary.assist.checks)
+        && (summary.assist.reveals == -1 || summary.reveals_used <= summary.assist.reveals)
+        && read_number(input, summary.elapsed_ms) && summary.elapsed_ms >= 0;
+}
+
+void write_summary(std::ostream& output, const ResultSummary& summary) {
+    output << static_cast<int>(summary.difficulty) << ' ' << static_cast<int>(summary.preset) << ' '
+           << summary.assist.block_conflicts << ' ' << summary.assist.highlight << ' ' << summary.assist.checks
+           << ' ' << summary.assist.reveals << ' ' << summary.checks_used << ' ' << summary.reveals_used
+           << ' ' << summary.elapsed_ms << '\n';
+}
+
+bool solved(const SessionSnapshot& snapshot) {
+    for (std::size_t cell = 0; cell < snapshot.cells.size(); ++cell) {
+        if (snapshot.cells[cell].value != snapshot.puzzle.solution[cell]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
+    const auto payload = decode("PLAY", record);
+    if (!payload) {
+        return std::unexpected(payload.error());
+    }
+    std::istringstream input{std::string(*payload)};
+    input.imbue(std::locale::classic());
+    PlayData data;
+    bool has_result = false;
+    if (!read_bool(input, has_result)) {
+        return failure(corrupted);
+    }
+    if (has_result) {
+        ResultSummary summary{};
+        if (!read_summary(input, summary)) {
+            return failure(corrupted);
+        }
+        data.result = summary;
+    }
+    bool has_session = false;
+    if (!read_bool(input, has_session)) {
+        return failure(corrupted);
+    }
+    if (!has_session) {
+        if (!complete(input)) {
+            return failure(corrupted);
+        }
+        return data;
+    }
+    SessionSnapshot snapshot{};
+    ResultSummary summary{};
+    if (!read_summary(input, summary) || !read_number(input, snapshot.puzzle.seed)
+        || !read_grid(input, snapshot.puzzle.givens) || !read_grid(input, snapshot.puzzle.solution)) {
+        return failure(corrupted);
+    }
+    snapshot.puzzle.difficulty = summary.difficulty;
+    snapshot.preset = summary.preset;
+    snapshot.assist = summary.assist;
+    snapshot.checks_used = summary.checks_used;
+    snapshot.reveals_used = summary.reveals_used;
+    snapshot.elapsed_ms = summary.elapsed_ms;
+    for (auto& cell : snapshot.cells) {
+        if (!read_cell(input, cell)) {
+            return failure(corrupted);
+        }
+    }
+    std::size_t entries = 0;
+    if (!read_number(input, entries) || entries > max_history
+        || !read_number(input, snapshot.cursor) || snapshot.cursor > entries) {
+        return failure(corrupted);
+    }
+    snapshot.history.reserve(entries);
+    for (std::size_t i = 0; i < entries; ++i) {
+        Edit edit{};
+        if (!read_number(input, edit.cell) || edit.cell < 0 || edit.cell >= 81
+            || !read_cell(input, edit.before) || !read_cell(input, edit.after)) {
+            return failure(corrupted);
+        }
+        snapshot.history.push_back(edit);
+    }
+    if (!complete(input) || solved(snapshot)) {
+        return failure(corrupted);
+    }
+    data.session = Session::restore(std::move(snapshot));
+    if (!data.session) {
+        return failure(corrupted);
+    }
+    return data;
+}
+
+std::string write_play(const std::optional<ResultSummary>& result, const SessionSnapshot* snapshot) {
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << result.has_value() << '\n';
+    if (result) {
+        write_summary(output, *result);
+    }
+    output << (snapshot != nullptr) << '\n';
+    if (snapshot) {
+        write_summary(output, summarize(*snapshot));
+        output << snapshot->puzzle.seed << '\n';
+        write_grid(output, snapshot->puzzle.givens);
+        write_grid(output, snapshot->puzzle.solution);
+        for (const auto& cell : snapshot->cells) {
+            write_cell(output, cell);
+        }
+        output << '\n' << snapshot->history.size() << ' ' << snapshot->cursor << '\n';
+        for (const auto& edit : snapshot->history) {
+            output << edit.cell << ' ';
+            write_cell(output, edit.before);
+            write_cell(output, edit.after);
+            output << '\n';
+        }
+    }
+    return encode("PLAY", output.str());
+}
+
+template<class T>
+using Parser = std::expected<T, std::error_code>(*)(std::string_view);
+
+template<class T>
+std::expected<T, std::error_code> recover(const std::filesystem::path& path, Parser<T> parse) {
+    const auto primary = read_file(path).and_then(parse);
+    // При наличии файла будущей версии нельзя откатываться к более старым данным.
+    if (primary || primary.error() == std::errc::protocol_not_supported) {
+        return primary;
+    }
+    const auto backup = read_file(backup_path(path)).and_then(parse);
+    if (backup || backup.error() == std::errc::protocol_not_supported) {
+        return backup;
+    }
+    return primary.error() == missing ? backup : primary;
+}
+
+template<class T>
+std::expected<void, std::error_code> write_record(const std::filesystem::path& path, std::string record,
+                                                  Parser<T> parse, bool discard_old = false) {
+    const auto previous = read_file(path);
+    const auto backup = backup_path(path);
+    if (discard_old) {
+        const auto compact = platform::atomic_write(backup, record);
+        if (!compact) {
+            return compact;
+        }
+    } else if (previous && parse(*previous)) {
+        const auto previous_copy = platform::atomic_write(backup, *previous);
+        if (!previous_copy) {
+            return previous_copy;
+        }
+    }
+    return platform::atomic_write(path, record);
+}
+
+}  // namespace
+
+std::expected<void, std::error_code> platform::atomic_write(const std::filesystem::path& path, std::string_view data) {
+    static std::atomic<unsigned> revision = 0;
+    auto temporary_path = path;
+#ifdef _WIN32
+    temporary_path += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++revision);
+    const auto raw = CreateFileW(temporary_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) {
+        return std::unexpected(win_error());
+    }
+    Handle file(raw);
+    while (!data.empty()) {
+        const auto requested = static_cast<DWORD>(std::min<std::size_t>(data.size(), std::numeric_limits<DWORD>::max()));
+        DWORD written = 0;
+        if (!WriteFile(file.get(), data.data(), requested, &written, nullptr) || written == 0) {
+            const auto error = win_error();
+            file.reset();
+            DeleteFileW(temporary_path.c_str());
+            return std::unexpected(error);
+        }
+        data.remove_prefix(written);
+    }
+    if (!FlushFileBuffers(file.get())) {
+        const auto error = win_error();
+        file.reset();
+        DeleteFileW(temporary_path.c_str());
+        return std::unexpected(error);
+    }
+    file.reset();
+    if (!MoveFileExW(temporary_path.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const auto error = win_error();
+        DeleteFileW(temporary_path.c_str());
+        return std::unexpected(error);
+    }
+#else
+    temporary_path += ".tmp-" + std::to_string(++revision);
+    std::ofstream output(temporary_path, std::ios::binary | std::ios::trunc);
+    output.write(data.data(), static_cast<std::streamsize>(data.size()));
+    output.close();
+    std::error_code error;
+    if (output) {
+        std::filesystem::rename(temporary_path, path, error);
+    } else {
+        error = std::make_error_code(std::errc::io_error);
+    }
+    if (error) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary_path, ignored);
+        return std::unexpected(error);
+    }
+#endif
+    return {};
+}
+
+std::expected<std::filesystem::path, std::error_code> data_root() {
+#ifdef _WIN32
+    PWSTR raw = nullptr;
+    const auto result = SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw);
+    const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> local_app_data(raw, &CoTaskMemFree);
+    if (FAILED(result) || raw == nullptr) {
+        return std::unexpected(win_error(static_cast<DWORD>(HRESULT_CODE(result))));
+    }
+    return std::filesystem::path(local_app_data.get()) / L"Gridelium";
+#else
+    return failure(std::errc::operation_not_supported);
+#endif
+}
+
+Storage::Storage(std::filesystem::path root) : root_(std::move(root)) {}
+
+const std::filesystem::path& Storage::root() const {
+    return root_;
+}
+
+std::expected<Settings, std::error_code> Storage::load_settings() const {
+    if (const auto valid_root = validate_storage_root(root_); !valid_root) {
+        return std::unexpected(valid_root.error());
+    }
+    const auto result = recover(root_ / "settings.gsv", parse_settings);
+    if (!result && result.error() == missing) {
+        return Settings{};
+    }
+    return result;
+}
+
+std::expected<void, std::error_code> Storage::save_settings(const Settings& settings) const {
+    if (!valid_settings(settings)) {
+        return failure(std::errc::invalid_argument);
+    }
+    std::error_code error;
+    std::filesystem::create_directories(root_, error);
+    if (error) {
+        return std::unexpected(error);
+    }
+#ifdef _WIN32
+    const auto lock = lock_storage(root_);
+    if (!lock) {
+        return std::unexpected(lock.error());
+    }
+#endif
+    const auto name = root_ / "settings.gsv";
+    const auto current = recover(name, parse_settings);
+    if (!current && current.error() == std::errc::protocol_not_supported) {
+        return std::unexpected(current.error());
+    }
+    std::ostringstream output;
+    output.imbue(std::locale::classic());
+    output << settings.russian << ' ' << settings.drag_digits << ' ' << settings.sound << ' '
+           << static_cast<int>(settings.display) << ' ' << settings.width << ' ' << settings.height << '\n';
+    return write_record(name, encode("SETTINGS", output.str()), parse_settings);
+}
+
+std::expected<std::optional<Session>, std::error_code> Storage::load_session() const {
+    if (const auto valid_root = validate_storage_root(root_); !valid_root) {
+        return std::unexpected(valid_root.error());
+    }
+    auto result = recover(root_ / "play.gsv", parse_play);
+    if (result) {
+        return std::move(result->session);
+    }
+    if (result.error() == missing) {
+        return std::optional<Session>{};
+    }
+    return std::unexpected(result.error());
+}
+
+std::expected<void, std::error_code> Storage::save_session(const SessionSnapshot& snapshot) const {
+    if (snapshot.history.size() > max_history || solved(snapshot) || !Session::restore(snapshot)) {
+        return failure(std::errc::invalid_argument);
+    }
+    std::error_code error;
+    std::filesystem::create_directories(root_, error);
+    if (error) {
+        return std::unexpected(error);
+    }
+#ifdef _WIN32
+    const auto lock = lock_storage(root_);
+    if (!lock) {
+        return std::unexpected(lock.error());
+    }
+#endif
+    const auto name = root_ / "play.gsv";
+    const auto current = recover(name, parse_play);
+    if (!current && current.error() == std::errc::protocol_not_supported) {
+        return std::unexpected(current.error());
+    }
+    return write_record(name, write_play(current ? current->result : std::nullopt, &snapshot), parse_play);
+}
+
+std::expected<void, std::error_code> Storage::finish_session(const SessionSnapshot& snapshot) const {
+    if (!valid_solution(snapshot.puzzle.solution) || !solved(snapshot)) {
+        return failure(std::errc::invalid_argument);
+    }
+    std::error_code error;
+    std::filesystem::create_directories(root_, error);
+    if (error) {
+        return std::unexpected(error);
+    }
+#ifdef _WIN32
+    const auto lock = lock_storage(root_);
+    if (!lock) {
+        return std::unexpected(lock.error());
+    }
+#endif
+    const auto name = root_ / "play.gsv";
+    const auto current = recover(name, parse_play);
+    if (!current && current.error() == std::errc::protocol_not_supported) {
+        return std::unexpected(current.error());
+    }
+    return write_record(name, write_play(summarize(snapshot), nullptr), parse_play, true);
+}
+
+}  // namespace gridelium

@@ -1,0 +1,89 @@
+keys,en,ru
+PLAY,Free play,Свободная игра
+CONTINUE,Continue,Продолжить
+WORKSHOP,Print workshop,Печатная мастерская
+SETTINGS,Settings,Настройки
+ABOUT,About,Об игре
+QUIT,Quit,Выход
+MENU,Main menu,Главное меню
+BACK,Back,Назад
+GAME_TITLE,Gridelium,Gridelium
+TAGLINE,Classic Sudoku,Классическое судоку
+SETUP_TITLE,New puzzle,Новая головоломка
+DIFFICULTY,Difficulty,Сложность
+EASY,Easy,Легко
+MEDIUM,Medium,Средне
+HARD,Hard,Сложно
+VERY_HARD,Very hard,Очень сложно
+ASSISTANCE,Assistance,Помощь
+NONE,None,Нет
+LOW,Low,Низкая
+NORMAL,Medium,Средняя
+HIGH,High,Высокая
+CUSTOM,Custom,Своя
+ADVANCED,Advanced options,Дополнительные параметры
+SEED,Seed (optional),Seed (необязательно)
+CHECK_LIMIT,Checks (−1 = unlimited),Проверки (−1 = без ограничения)
+REVEAL_LIMIT,Reveals (−1 = unlimited),Раскрытия (−1 = без ограничения)
+BLOCK,Block visible conflicts,Блокировать видимые конфликты
+HIGHLIGHT,Highlight matching digits,Подсвечивать одинаковые числа
+START,Start,Играть
+RANDOM,Random,Случайно
+GENERATE,Generate,Сгенерировать
+REGENERATE,Regenerate,Перегенерировать
+GENERATING,Generating puzzle…,Создаём головоломку…
+GENERATION_FAILED,Couldn't generate a puzzle. Try a different seed.,Не удалось создать головоломку. Попробуйте другой seed.
+BAD_PARAMS,Check the seed or tool limits.,Проверьте seed и лимиты инструментов.
+REPLACE,Replace the unfinished game?,Заменить незавершённую игру?
+CONFIRM,Confirm,Подтвердить
+CANCEL,Cancel,Отмена
+PAUSED,Paused,Пауза
+RESUME,Resume,Продолжить
+GAME_MODE,Free play,Свободная игра
+PAUSE,Pause,Пауза
+PENCIL,Pencil,Карандаш
+DIGIT,Number,Число
+CHECK,Check,Проверка
+REVEAL,Reveal,Раскрытие
+ERASE,Erase,Ластик
+UNDO,Undo,Отмена
+REDO,Redo,Повтор
+KEY_HINT,C check   R reveal   E erase   H match,C проверка   R раскрытие   E ластик   H совпадения
+DRAG_HINT,Drag tools or use a shortcut,Перетащите инструмент или нажмите клавишу
+DRAG_DIGITS_HINT,Drag a digit to a cell,Перетащите число в клетку
+INCORRECT,The grid is not solved yet.,Головоломка пока решена неверно.
+VICTORY,Puzzle solved,Головоломка решена
+TIME,Time,Время
+CHECKS_USED,Checks used,Проверок использовано
+REVEALS_USED,Reveals used,Раскрытий использовано
+LANGUAGE,Language,Язык
+LANG_RU,Русский,Русский
+LANG_EN,English,English
+WINDOW_MODE,Window mode,Режим окна
+WINDOWED,Windowed,Оконный
+FULLSCREEN,Fullscreen,Полноэкранный
+BORDERLESS,Borderless fullscreen,Безрамочный полноэкранный
+RESOLUTION,Window size,Размер окна
+PANEL_MODE,Number panel,Цифровая панель
+PANEL_CLICK,Click to enter,Ввод нажатием
+PANEL_DRAG,Drag to enter,Ввод перетаскиванием
+SOUND,Sound effects,Звуковые эффекты
+SAVE_SETTINGS,Apply settings,Применить настройки
+OPEN_DATA,Open data folder,Открыть папку данных
+KEEP_DISPLAY,Keep these display settings?,Сохранить параметры окна?
+DATA_ERROR,Couldn't open local data.,Не удалось открыть локальные данные.
+SAVE_ERROR,Couldn't save local data.,Не удалось записать локальные данные.
+QUIT_WITHOUT_SAVE,Couldn't save your progress. Quit anyway?,Не удалось сохранить прогресс. Всё равно выйти?
+INCLUDE_ANSWER,Include answer page,Добавить страницу с ответом
+PAGE,Page,Страница
+PUZZLE_PAGE,Puzzle,Головоломка
+ANSWER_PAGE,Answer,Ответ
+EXPORT,Export PDF,Экспорт PDF
+PRINT,Print…,Печать…
+PDF_SAVED,PDF saved.,PDF сохранён.
+PDF_ERROR,Couldn't write the PDF.,Не удалось записать PDF.
+PRINT_OK,Document sent to the printer.,Документ отправлен на принтер.
+PRINT_ERROR,Printing is unavailable or failed.,Печать недоступна или завершилась ошибкой.
+PREVIEW_EMPTY,Generate a puzzle to preview the sheet.,Создайте задачу для предпросмотра листа.
+TECH_BUILD,R1 · Preview build,R1 · Техническая сборка
+LICENSE,Gridelium · 0BSD / Godot · MIT,Gridelium · 0BSD / Godot · MIT

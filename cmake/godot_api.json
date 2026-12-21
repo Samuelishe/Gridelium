@@ -1,0 +1,11 @@
+{
+    "enabled_classes": [
+        "AudioStreamPlayer", "AudioStreamWAV", "Button", "CheckButton",
+        "ConfirmationDialog", "Control", "DisplayServer", "FileDialog",
+        "Font", "HBoxContainer", "Input", "InputEvent", "InputEventKey",
+        "InputEventMouseButton", "InputEventMouseMotion", "Label", "LineEdit",
+        "OptionButton", "OS", "ProjectSettings", "SceneTree", "ScrollContainer",
+        "StyleBoxFlat", "TextServer", "Theme", "ThemeDB", "TranslationServer",
+        "VBoxContainer", "Viewport", "Window"
+    ]
+}

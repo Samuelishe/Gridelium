@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol = "gridelium_library_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+
+windows.x86_64 = "res://bin/gridelium.dll"

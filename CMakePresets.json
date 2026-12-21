@@ -1,0 +1,28 @@
+{
+    "version": 5,
+    "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+    "configurePresets": [
+        {
+            "name": "windows",
+            "displayName": "Gridelium Windows x64",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/windows",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+        },
+        {
+            "name": "core",
+            "displayName": "Gridelium без движка",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build/core",
+            "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "GRIDELIUM_BUILD_GODOT": false }
+        }
+    ],
+    "buildPresets": [
+        { "name": "windows", "configurePreset": "windows" },
+        { "name": "core", "configurePreset": "core" }
+    ],
+    "testPresets": [
+        { "name": "windows", "configurePreset": "windows", "output": { "outputOnFailure": true } },
+        { "name": "core", "configurePreset": "core", "output": { "outputOnFailure": true } }
+    ]
+}
