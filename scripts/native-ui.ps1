@@ -1,7 +1,15 @@
 # Помощники для нативных проверок. Действия выполняются только в окне тестового процесса.
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 if (-not ('GrideliumNative' -as [type])) {
-    Add-Type -ReferencedAssemblies System.dll, System.Drawing.dll, System.Windows.Forms.dll -TypeDefinition @'
+    $nativeReferences = @('System.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll')
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        $nativeReferences += @('System.Windows.Forms.Primitives.dll', 'System.Drawing.Primitives.dll',
+            'System.Threading.dll', 'System.Threading.Thread.dll', 'System.ComponentModel.Primitives.dll',
+            'System.ComponentModel.TypeConverter.dll')
+        $desktopCore = Join-Path $PSHOME 'System.Private.Windows.Core.dll'
+        if (Test-Path -LiteralPath $desktopCore) { $nativeReferences += $desktopCore }
+    }
+    Add-Type -ReferencedAssemblies $nativeReferences -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -31,6 +39,8 @@ public static class GrideliumNative {
 
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
     private delegate bool WindowVisitor(IntPtr window, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowVisitor visitor, IntPtr parameter);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -152,6 +162,30 @@ function Focus-NativeWindow([IntPtr] $Window) {
         if ([GrideliumNative]::GetForegroundWindow() -eq $Window) { return }
         Start-Sleep -Milliseconds 75
     }
+    # Если Windows ограничила программную активацию, можно щёлкнуть
+    # по заголовку предъявленного тестового окна после проверки hit-test.
+    $outer = [GrideliumNative+Rect]::new()
+    $client = Get-NativeClient $Window
+    if ([GrideliumNative]::GetWindowRect($Window, [ref]$outer) -and $client.Y - $outer.Top -ge 16) {
+        $point = [GrideliumNative+Point]::new()
+        $point.X = [int](($outer.Left + $outer.Right) / 2)
+        $point.Y = [int](($outer.Top + $client.Y) / 2)
+        $raised = [GrideliumNative]::SetWindowPos($Window, [IntPtr](-1), 0, 0, 0, 0, 0x13)
+        if ($raised) {
+            try {
+                $hit = [GrideliumNative]::WindowFromPoint($point)
+                if ($hit -eq $Window -or [GrideliumNative]::GetAncestor($hit, 2) -eq $Window) {
+                    [GrideliumNative]::SetCursorPos($point.X, $point.Y) | Out-Null
+                    [GrideliumNative]::Mouse(2, 0)
+                    [GrideliumNative]::Mouse(4, 0)
+                    Start-Sleep -Milliseconds 125
+                }
+            } finally {
+                [GrideliumNative]::SetWindowPos($Window, [IntPtr](-2), 0, 0, 0, 0, 0x13) | Out-Null
+            }
+            if ([GrideliumNative]::GetForegroundWindow() -eq $Window) { return }
+        }
+    }
     throw 'Could not activate the test window.'
 }
 
@@ -188,9 +222,11 @@ function Click-NativePoint([IntPtr] $Window, [int] $X, [int] $Y) {
     if ([GrideliumNative]::GetForegroundWindow() -ne $Window) { Focus-NativeWindow $Window }
     Assert-NativeForeground $Window
     [GrideliumNative]::SetCursorPos($X, $Y) | Out-Null
+    Start-Sleep -Milliseconds 30
     [GrideliumNative]::Mouse(2, 0)
     Start-Sleep -Milliseconds 18
     [GrideliumNative]::Mouse(4, 0)
+    Start-Sleep -Milliseconds 25
 }
 
 function Click-NativeElement([IntPtr] $Window, [Windows.Automation.AutomationElement] $Element) {

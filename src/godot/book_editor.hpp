@@ -62,7 +62,7 @@ private:
         X, Y, Width, Height, Angle, Margin, BackgroundStrength, Caption, Line, Block, Border, DigitScale,
         LineGray, FillGray, AlternateGray, TextSize, TextGray, Opacity, DecorGray, DecorStroke, Fill, Number
     };
-    enum class Choice { Orientation, Background, Style, Typeface, Alignment, DecorKind, NewDifficulty };
+    enum class Choice { Orientation, Background, Style, Typeface, Alignment, DecorKind, NewDifficulty, NewFormat };
     enum class DragMode { Move, Resize, Rotate, Pan };
     struct Drag {
         DragMode mode;
@@ -124,6 +124,7 @@ private:
     book::Id active_page = 0;
     book::Id selection = 0;
     Difficulty new_difficulty = Difficulty::Easy;
+    Format new_format = Format::Classic;
     std::optional<Drag> drag;
     std::optional<Job> job;
     double zoom = 1;

@@ -23,7 +23,7 @@ HIGH,High,Высокая
 CUSTOM,Custom,Своя
 ADVANCED,Advanced options,Дополнительные параметры
 PUZZLE_CODE,Puzzle code (optional),Код головоломки (необязателен)
-CODE_HELP,Leave blank for a new puzzle. To reproduce one use the same code and difficulty in a compatible build.,Оставьте поле пустым для новой задачи. Для повтора используйте тот же код и сложность в совместимой сборке.
+CODE_HELP,Leave blank for a new puzzle. A numeric code uses the selected size and difficulty.,Оставьте поле пустым для новой задачи. Код из цифр использует выбранный размер и сложность.
 CURRENT_CODE,Puzzle code,Код головоломки
 COPY_CODE,Copy puzzle code,Скопировать код
 CODE_COPIED,Puzzle code copied.,Код скопирован.
@@ -42,7 +42,7 @@ GENERATE,Generate,Сгенерировать
 REGENERATE,Regenerate,Перегенерировать
 GENERATING,Generating puzzle…,Создаём головоломку…
 GENERATION_FAILED,Couldn't generate a puzzle. Try a different code.,Не удалось создать головоломку. Попробуйте другой код.
-BAD_CODE,Enter a puzzle code containing only digits.,Введите код из цифр в допустимом диапазоне.
+BAD_CODE,Enter a valid puzzle code.,Введите допустимый код головоломки.
 BAD_LIMIT,Enter a check or reveal limit from 0 to 999.,Введите лимит проверок или раскрытий от 0 до 999.
 REPLACE,Replace the unfinished game?,Заменить незавершённую игру?
 CONFIRM,Confirm,Подтвердить
@@ -97,7 +97,7 @@ PDF_ERROR,Couldn't write the PDF.,Не удалось записать PDF.
 PRINT_OK,Document sent to the printer.,Документ отправлен на принтер.
 PRINT_ERROR,Printing is unavailable or failed.,Печать недоступна или завершилась ошибкой.
 PREVIEW_EMPTY,Generate a puzzle to preview the sheet.,Создайте задачу для предпросмотра листа.
-TECH_BUILD,R4 · Preview build,R4 · Техническая сборка
+TECH_BUILD,R5 · Preview build,R5 · Техническая сборка
 LICENSE,Gridelium · 0BSD / Godot · MIT,Gridelium · 0BSD / Godot · MIT
 PROFILES,Players,Игроки
 PROFILE_ACTIVE,Player,Игрок
@@ -123,7 +123,7 @@ STATS_SOLVED,Solved,Решено
 STATS_TOTAL,Active time,Активное время
 STATS_AVERAGE,Average time,Среднее время
 STATS_BEST,Best time,Лучшее время
-STATS_COMPARABLE,Choose one difficulty and assistance policy to compare best times.,Выберите одну сложность и один набор помощи для сравнения времени.
+STATS_COMPARABLE,Choose one size and difficulty with the same assistance policy to compare best times.,Для сравнения лучших времён выберите один размер и сложность с одинаковой помощью.
 STATS_RECENT,Recent puzzles,Недавние игры
 STATS_IMPORTED,Imported from R1,Импорт из R1
 STATS_BLOCK,Conflicts,Конфликты
@@ -339,3 +339,30 @@ WORK_IMAGE_SIZE,The image exceeds the supported file or pixel size.,Изобра
 WORK_IMAGE_ERROR,Could not decode the PNG or JPEG image.,Не удалось прочитать изображение PNG или JPEG.
 WORK_PRINT_CROP,Some objects lie outside the printable area. Continue at actual size with cropping? Cancel to export a PDF instead.,Часть объектов за пределами печатной области. Напечатать в фактическом размере с обрезкой? Отмените для экспорта в PDF.
 WORK_PRINT_PAPER,This printer did not report the requested A4 orientation. Select an A4 printer or export a PDF.,Принтер не подтвердил нужную ориентацию A4. Выберите принтер с A4 или экспортируйте PDF.
+PUZZLE_FORMAT,Grid size,Размер поля
+STATS_ALL_FORMATS,All sizes,Все размеры
+BOARD_FIT,Fit grid,Вписать
+BOARD_ZOOM_HINT,Ctrl + wheel: zoom · Middle drag: pan,Ctrl + колесо: масштаб · СКМ: сдвиг
+BOARD_ENTER_HINT,Enter · number · Enter,Enter · число · Enter
+BOARD_ENTER_DIGIT,Number,Число
+BOARD_ENTER_NOTE,Pencil,Карандаш
+BOARD_ENTER_REMOVE,Remove note,Убрать заметку
+BOARD_BAD_NUMBER,Number outside the grid range.,Число вне диапазона поля.
+CANCEL_GENERATION,Cancel generation,Отменить генерацию
+WORK_SIDES,Sides,Стороны печати
+WORK_SIMPLEX,One-sided,Односторонняя
+WORK_LONG_EDGE,Two-sided · long edge,Двусторонняя · длинная сторона
+WORK_SHORT_EDGE,Two-sided · short edge,Двусторонняя · короткая сторона
+WORK_PRINT_SCOPE,Print content,Состав печати
+WORK_AS_PREVIEW,As previewed,Как в предпросмотре
+WORK_TASKS_ONLY,Puzzles only,Только задачи
+WORK_ANSWERS_ONLY,Answers only,Только ответы
+WORK_PREVIOUS_PAGE,Previous page,Предыдущая страница
+WORK_NEXT_PAGE,Next page,Следующая страница
+WORK_GO_TO_PAGE,Enter page number,Введите номер страницы
+WORK_FRONT,Front,Лицевая
+WORK_REVERSE,Back,Оборотная
+WORK_BLANK_REVERSE,Blank back,Пустая оборотная сторона
+WORK_PRINT_JOB,"Pages per copy: {pages}. Copies: {copies}. Total sheets: {sheets}. Print?","Страниц в копии: {pages}. Копий: {copies}. Всего листов: {sheets}. Печатать?"
+WORK_DUPLEX_UNSUPPORTED,The driver rejected the requested sides. Choose another mode or printer.,Драйвер отклонил режим печати. Выберите другой режим или принтер.
+WORK_SMALL_LAYOUT,Cells are {size} mm wide. Try 1 or 2 puzzles per page for pencil solving.,Ширина клетки {size} мм. Для решения карандашом попробуйте 1 или 2 задачи на странице.

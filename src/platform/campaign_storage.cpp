@@ -206,6 +206,9 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
     if (!session) {
         return std::unexpected(session.error());
     }
+    if (session->state().puzzle.format != Format::Classic) {
+        return failure(corrupted);
+    }
     return StoredCampaignAttempt{revision, std::move(mission), preset, std::move(*session)};
 }
 
@@ -390,7 +393,8 @@ std::expected<std::string, std::error_code> Profiles::campaign_start(std::string
         return failure(std::errc::invalid_argument);
     }
     const auto setup = campaign::setup(mission->tier, selected);
-    if (snapshot.puzzle.difficulty != setup.difficulty || snapshot.assist != setup.assist
+    if (snapshot.puzzle.format != Format::Classic || snapshot.puzzle.difficulty != setup.difficulty
+        || snapshot.assist != setup.assist
         || snapshot.preset != setup.assistance || classify(snapshot.puzzle.givens) != setup.difficulty
         || snapshot.history.size() > platform::max_session_history) {
         return failure(std::errc::invalid_argument);

@@ -1,3 +1,4 @@
+#Requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidateSet('Configure', 'Build', 'Test', 'Run', 'Export')]
@@ -28,69 +29,184 @@ function Invoke-Checked([string] $Program, [string[]] $Arguments) {
 function Find-ClionHome {
     if ($ClionHome) {
         if (-not (Test-Path -LiteralPath (Join-Path $ClionHome 'bin/mingw/bin/g++.exe'))) {
-            throw 'GRIDELIUM_CLION_HOME does not point to a CLion installation with bundled MinGW.'
+            throw '-ClionHome or GRIDELIUM_CLION_HOME must point to a CLion installation with bundled MinGW.'
         }
         return (Resolve-Path -LiteralPath $ClionHome).Path
     }
-    $clion = Get-Command clion.exe -ErrorAction SilentlyContinue
-    if ($clion) {
-        $homePath = Split-Path -Parent (Split-Path -Parent $clion.Source)
-        if (Test-Path -LiteralPath (Join-Path $homePath 'bin/mingw/bin/g++.exe')) {
-            return $homePath
+
+    $ideRoots = @(
+        (Join-Path $env:ProgramFiles 'JetBrains')
+        (Join-Path $env:LOCALAPPDATA 'Programs')
+        (Join-Path $env:LOCALAPPDATA 'JetBrains/Toolbox/apps')
+    )
+    $candidates = @(
+        foreach ($found in Get-Command clion.exe, clion64.exe -CommandType Application -All -ErrorAction SilentlyContinue) {
+            Split-Path -Parent (Split-Path -Parent $found.Source)
         }
+        foreach ($instance in Get-Process clion, clion64 -ErrorAction SilentlyContinue) {
+            if ($instance.Path) { Split-Path -Parent (Split-Path -Parent $instance.Path) }
+        }
+        $registry = @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        )
+        Get-ItemProperty -Path $registry -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'CLion*' -and $_.InstallLocation } |
+            ForEach-Object InstallLocation
+        Get-ChildItem -LiteralPath $ideRoots -Directory -Filter 'CLion*' -ErrorAction SilentlyContinue |
+            ForEach-Object FullName
+        $legacyToolbox = Join-Path $env:LOCALAPPDATA 'JetBrains/Toolbox/apps/CLion'
+        Get-ChildItem -LiteralPath $legacyToolbox -Filter 'product-info.json' -File -Depth 2 -ErrorAction SilentlyContinue |
+            ForEach-Object DirectoryName
+    )
+    $installations = foreach ($candidate in $candidates | Sort-Object -Unique) {
+        if (-not (Test-Path -LiteralPath (Join-Path $candidate 'bin/mingw/bin/g++.exe'))) { continue }
+        $info = Join-Path $candidate 'product-info.json'
+        if (-not (Test-Path -LiteralPath $info)) { continue }
+        $product = Get-Content -LiteralPath $info -Raw | ConvertFrom-Json
+        $version = [version] '0.0'
+        $build = [version] '0.0'
+        if ($product.version -match '^\d+(?:\.\d+){1,3}') { $version = [version] $Matches[0] }
+        if ($product.buildNumber -match '\d+(?:\.\d+){1,3}') { $build = [version] $Matches[0] }
+        [pscustomobject] @{ Path = $candidate; Version = $version; Build = $build }
     }
-    $candidate = Get-ChildItem -LiteralPath (Join-Path $env:ProgramFiles 'JetBrains') -Directory -Filter 'CLion*' -ErrorAction SilentlyContinue |
-        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'bin/mingw/bin/g++.exe') } |
-        Sort-Object Name -Descending | Select-Object -First 1
-    if ($candidate) {
-        return $candidate.FullName
+    $selected = $installations | Sort-Object -Property Version, Build -Descending | Select-Object -First 1
+    if ($selected) {
+        return $selected.Path
     }
     return $null
+}
+
+function Get-CacheEntries([string] $Cache) {
+    $entries = @{}
+    Get-Content -LiteralPath $Cache | ForEach-Object {
+        if ($_ -match '^([^/#][^:]*):[^=]+=(.*)$') {
+            $entries[$Matches[1]] = $Matches[2]
+        }
+    }
+    return $entries
+}
+
+function Write-ToolVersion([string] $Name, [string] $Program) {
+    $version = & $Program --version
+    if ($LASTEXITCODE -ne 0) {
+        throw "Cannot read the $Name version from $Program."
+    }
+    Write-Host "$Name at $Program ($($version | Select-Object -First 1))"
+}
+
+function Import-GodotResources([string] $Log, [switch] $Recovery) {
+    $importArguments = @('--headless', '--path', $project, '--log-file', $Log, '--editor', '--import')
+    if ($Recovery) { $importArguments += '--recovery-mode' }
+    Invoke-Checked $editor $importArguments
+    if (Select-String -LiteralPath $Log -Pattern 'ERROR:' -Quiet) {
+        throw "Godot reported an import error. See $Log."
+    }
 }
 
 $savedPath = $env:Path
 Push-Location -LiteralPath $root
 try {
+    if ($Action -in @('Run', 'Export') -and $Preset -ne 'windows') {
+        throw 'Run and Export require the windows preset.'
+    }
+    if ($Action -in @('Run', 'Export') -and -not (Test-Path -LiteralPath $editor)) {
+        throw 'Run .\scripts\bootstrap.ps1 -Scope Godot to prepare the editor.'
+    }
+    if ($Action -eq 'Export') {
+        $template = Join-Path $local 'tools/godot/editor_data/export_templates/4.8.stable/windows_release_x86_64.exe'
+        if (-not (Test-Path -LiteralPath $template)) {
+            throw 'Run .\scripts\bootstrap.ps1 -Scope Export to prepare Windows x64 export templates.'
+        }
+    }
     $toolchain = Find-ClionHome
     $mingw = $null
     if ($toolchain) {
+        $metadata = Join-Path $toolchain 'product-info.json'
+        if (Test-Path -LiteralPath $metadata) {
+            $product = Get-Content -LiteralPath $metadata -Raw | ConvertFrom-Json
+            Write-Host "CLion $($product.version) ($($product.buildNumber)) at $toolchain"
+        } else {
+            Write-Host "CLion installation: $toolchain"
+        }
         $mingw = Join-Path $toolchain 'bin/mingw'
         $env:Path = "$(Join-Path $mingw 'bin');$(Join-Path $toolchain 'bin/ninja/win/x64');$savedPath"
         if (-not (Get-Command cmake.exe -ErrorAction SilentlyContinue)) {
             $bundledCmake = Join-Path $toolchain 'plugins/cmake/bin/cmake/win/x64/bin'
             $env:Path = "$bundledCmake;$env:Path"
         }
-    } elseif (Get-Command g++.exe -ErrorAction SilentlyContinue) {
-        $mingw = Split-Path -Parent (Split-Path -Parent (Get-Command g++.exe).Source)
+    } else {
+        $systemCompiler = Get-Command g++.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($systemCompiler) {
+            $mingw = Split-Path -Parent (Split-Path -Parent $systemCompiler.Source)
+        }
     }
 
     if ($Action -in @('Configure', 'Build', 'Test', 'Export')) {
-        $cache = Join-Path $root "build/$Preset/CMakeCache.txt"
-        if ($Action -eq 'Configure' -or -not (Test-Path -LiteralPath $cache)) {
-            if (-not (Get-Command g++.exe -ErrorAction SilentlyContinue) -or
-                -not (Get-Command ninja.exe -ErrorAction SilentlyContinue)) {
-                throw 'Install CLion with bundled MinGW/Ninja, or make an x64 MinGW-w64 and Ninja available in PATH.'
+        $compiler = (Get-Command g++.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        $ninja = (Get-Command ninja.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        $cmake = (Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        if (-not $compiler -or -not $ninja -or -not $cmake) {
+            throw 'Install CLion with bundled MinGW/Ninja/CMake, or make x64 MinGW-w64, Ninja and CMake available in PATH.'
+        }
+        Write-ToolVersion 'CMake' $cmake
+        Write-ToolVersion 'Ninja' $ninja
+        Write-ToolVersion 'GCC' $compiler
+        $expected = @{
+            CMAKE_CACHEFILE_DIR = Join-Path $root "build/$Preset"
+            CMAKE_HOME_DIRECTORY = $root
+            CMAKE_COMMAND = $cmake
+            CMAKE_CXX_COMPILER = $compiler
+            CMAKE_MAKE_PROGRAM = $ninja
+        }
+        $configureArguments = @('--preset', $Preset, "-DCMAKE_CXX_COMPILER=$compiler", "-DCMAKE_MAKE_PROGRAM=$ninja")
+        if ($Preset -eq 'windows') {
+            $python = Join-Path $local 'tools/python/python.exe'
+            if (-not (Test-Path -LiteralPath $python)) {
+                throw 'Run .\scripts\bootstrap.ps1 -Scope Godot to prepare the binding generator.'
             }
-            $compiler = (Get-Command g++.exe).Source
-            $ninja = (Get-Command ninja.exe).Source
-            Invoke-Checked 'cmake.exe' @('--preset', $Preset, "-DCMAKE_CXX_COMPILER=$compiler", "-DCMAKE_MAKE_PROGRAM=$ninja")
+            Write-ToolVersion 'Python' $python
+            if (Test-Path -LiteralPath $editor) {
+                Write-ToolVersion 'Godot' $editor
+            }
+            $expected.Python3_EXECUTABLE = $python
+            $configureArguments += "-DPython3_EXECUTABLE=$python"
+        }
+        $cache = Join-Path $expected.CMAKE_CACHEFILE_DIR 'CMakeCache.txt'
+        $buildFile = Join-Path $expected.CMAKE_CACHEFILE_DIR 'build.ninja'
+        $configure = $Action -eq 'Configure' -or -not (Test-Path -LiteralPath $buildFile)
+        if (Test-Path -LiteralPath $cache) {
+            $previous = Get-CacheEntries $cache
+            # В предыдущих сборках путь Python мог храниться во внутренней записи FindPython3.
+            if (-not $previous.Python3_EXECUTABLE -and $previous._Python3_EXECUTABLE) {
+                $previous.Python3_EXECUTABLE = $previous._Python3_EXECUTABLE
+            }
+            $stale = @($expected.Keys | Where-Object {
+                $expected[$_].Replace('\', '/') -ne ([string] $previous[$_]).Replace('\', '/')
+            })
+            if ($previous.CMAKE_GENERATOR -ne 'Ninja') { $stale += 'CMAKE_GENERATOR' }
+            if ($stale.Count) {
+                Write-Host "Reconfiguring stale $Preset cache ($($stale -join ', '))."
+                $configureArguments += '--fresh'
+                $configure = $true
+            }
+        } else {
+            $configure = $true
+        }
+        if ($configure) {
+            Invoke-Checked $cmake $configureArguments
         }
         if ($Action -in @('Build', 'Test', 'Export')) {
-            Invoke-Checked 'cmake.exe' @('--build', '--preset', $Preset, '--parallel', $Jobs)
+            Invoke-Checked $cmake @('--build', '--preset', $Preset, '--parallel', $Jobs)
         }
     }
 
     if ($Action -eq 'Test') {
-        Invoke-Checked 'ctest.exe' @('--preset', $Preset, '--no-tests=error')
+        Invoke-Checked (Join-Path (Split-Path -Parent $cmake) 'ctest.exe') @('--preset', $Preset, '--no-tests=error')
     }
 
     if ($Action -in @('Run', 'Export')) {
-        if ($Preset -ne 'windows') {
-            throw 'Run and Export require the windows preset.'
-        }
-        if (-not (Test-Path -LiteralPath $editor)) {
-            throw 'Run scripts/bootstrap.ps1 first.'
-        }
         if (-not (Test-Path -LiteralPath (Join-Path $project 'bin/gridelium.dll'))) {
             throw 'Build the Windows GDExtension first.'
         }
@@ -99,18 +215,14 @@ try {
             (Join-Path $project 'i18n/strings.ru.translation')
         )
         if ($translations | Where-Object { -not (Test-Path -LiteralPath $_) }) {
-            # При первом импорте Godot ищет ещё не созданные переводы.
-            # Режим восстановления позволяет отдельно собрать ресурсы без расширения.
-            $bootstrapLog = Join-Path $local 'godot-first-import.log'
-            Invoke-Checked $editor @('--headless', '--path', $project, '--log-file', $bootstrapLog, '--editor', '--import', '--recovery-mode')
-            if ($translations | Where-Object { -not (Test-Path -LiteralPath $_) }) {
-                throw "Godot did not generate both translations. See $bootstrapLog."
-            }
+            # Godot 4.8 на Windows может аварийно завершиться после первого импорта с GDExtension.
+            # Сначала импортируем ресурсы отдельно, затем проверяем полный проект с расширением.
+            Import-GodotResources -Log (Join-Path $local 'godot-first-import.log') -Recovery
         }
         $importLog = Join-Path $local 'godot-import.log'
-        Invoke-Checked $editor @('--headless', '--path', $project, '--log-file', $importLog, '--editor', '--import')
-        if (Select-String -LiteralPath $importLog -Pattern 'ERROR:' -Quiet) {
-            throw "Godot reported an import error. See $importLog."
+        Import-GodotResources -Log $importLog
+        if ($translations | Where-Object { -not (Test-Path -LiteralPath $_) }) {
+            throw "Godot did not generate both translations. See $importLog."
         }
     }
 
@@ -136,7 +248,7 @@ try {
         if ($native.Count -ne 1) {
             throw 'The Windows export must contain exactly one gridelium.dll.'
         }
-        $objdump = Get-Command objdump.exe -ErrorAction SilentlyContinue
+        $objdump = Get-Command objdump.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
         $runtimeNames = @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')
         if ($objdump) {
             $imports = & $objdump.Source -p $native[0].FullName | Select-String 'DLL Name:'

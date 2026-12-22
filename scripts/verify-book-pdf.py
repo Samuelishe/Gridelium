@@ -115,6 +115,7 @@ class Box:
 
 @dataclass(frozen=True)
 class Puzzle:
+    side: int
     givens: str
     solution: str
     border: float
@@ -164,11 +165,13 @@ class Book:
     assets: dict[int, Asset]
 
 
-def read_object(reader):
+def read_object(reader, schema):
     reader.integer()
     box = Box(*(reader.real() for _ in range(5)))
     kind = reader.integer()
     if kind == 0:
+        side = reader.integer() if schema == 2 else 9
+        require(side in (9, 12, 16), "Unsupported Sudoku format")
         for _ in range(3):
             reader.integer()
         givens, solution = reader.word(), reader.word()
@@ -177,7 +180,7 @@ def read_object(reader):
             reader.real()
         reader.integer()
         reader.integer()
-        data = Puzzle(givens, solution, *widths, bool(reader.integer()), reader.text())
+        data = Puzzle(side, givens, solution, *widths, bool(reader.integer()), reader.text())
         validate_solution(data)
     elif kind == 1:
         reader.real()
@@ -196,21 +199,29 @@ def read_object(reader):
 
 
 def validate_solution(puzzle):
-    require(len(puzzle.givens) == len(puzzle.solution) == 81, "Incomplete Sudoku board")
+    side = puzzle.side
+    rows, columns = blocks(side)
+    require(len(puzzle.givens) == len(puzzle.solution) == side**2, "Incomplete Sudoku board")
     require(all(given in ("0", answer) for given, answer in zip(puzzle.givens, puzzle.solution)),
             "A saved given differs from the solution")
-    digits = set("123456789")
-    for index in range(9):
-        row, col = divmod(index, 3)
-        block = [puzzle.solution[(3 * row + y) * 9 + 3 * col + x] for y in range(3) for x in range(3)]
-        require(set(puzzle.solution[index * 9:index * 9 + 9]) == digits
-                and set(puzzle.solution[index::9]) == digits and set(block) == digits,
+    digits = set("123456789abcdefg"[:side])
+    for index in range(side):
+        row, col = divmod(index, side // columns)
+        block = [puzzle.solution[(rows * row + y) * side + columns * col + x]
+                 for y in range(rows) for x in range(columns)]
+        require(set(puzzle.solution[index * side:(index + 1) * side]) == digits
+                and set(puzzle.solution[index::side]) == digits and set(block) == digits,
                 "The stored solution violates row, column or block rules")
+
+
+def blocks(side):
+    return {9: (3, 3), 12: (3, 4), 16: (4, 4)}[side]
 
 
 def read_book(path):
     reader = RecordReader(path)
-    require(reader.integer() == 1 and reader.integer() > 0, "Unknown workbook schema or revision")
+    schema = reader.integer()
+    require(schema in (1, 2) and reader.integer() > 0, "Unknown workbook schema or revision")
     identity = reader.word()
     require(len(identity) == 32 and all(c in "0123456789abcdef" for c in identity), "Invalid workbook identity")
     reader.text()
@@ -229,7 +240,7 @@ def read_book(path):
         reader.real()
         count = reader.integer()
         require(0 <= count <= 46, "Unexpected page object count")
-        pages.append([read_object(reader) for _ in range(count)])
+        pages.append([read_object(reader, schema) for _ in range(count)])
     assets = {}
     asset_count = reader.integer()
     require(0 <= asset_count <= 500, "Unexpected asset count")
@@ -413,11 +424,14 @@ def inside_box(box, points, slack=0.1):
 
 
 def verify_grid(events, box, puzzle, digits, number):
-    step = box.width / 9
+    step = box.width / puzzle.side
     horizontal = lambda axis: (box.to_page(0, axis), box.to_page(box.width, axis))
     vertical = lambda axis: (box.to_page(axis, 0), box.to_page(axis, box.height))
-    inner = [segment for line in range(1, 9) if line % 3 for segment in (horizontal(line * step), vertical(line * step))]
-    block = [segment for line in (3, 6) for segment in (horizontal(line * step), vertical(line * step))]
+    rows, columns = blocks(puzzle.side)
+    inner, block = [], []
+    for line in range(1, puzzle.side):
+        (inner if line % rows else block).append(horizontal(line * step))
+        (inner if line % columns else block).append(vertical(line * step))
     border = [horizontal(0), vertical(box.width), horizontal(box.height), vertical(0)]
     for name, edges, width in [("cell lines", inner, puzzle.line), ("block lines", block, puzzle.block),
                                ("grid border", border, puzzle.border)]:
@@ -427,8 +441,8 @@ def verify_grid(events, box, puzzle, digits, number):
     for cell, digit in enumerate(digits):
         if digit == "0":
             continue
-        row, column = divmod(cell, 9)
-        placed = events.glyph(digit)
+        row, column = divmod(cell, puzzle.side)
+        placed = events.glyph(str("0123456789abcdefg".index(digit)))
         relative = [box.to_local(point) for point in placed.points]
         require(all(column * step - 0.1 <= point.real <= (column + 1) * step + 0.1
                     and row * step - 0.1 <= point.imag <= (row + 1) * step + 0.1 for point in relative),
@@ -472,8 +486,9 @@ def answers(book, puzzle_list):
         margin = max(book.margin, 8)
         gutter = 5
         portrait = book.width < book.height
-        columns = max(1, min(3 if portrait else 4, int((book.width - 2 * margin + gutter) / 47)))
-        rows = max(1, min(4 if portrait else 3, int((book.height - 2 * margin + gutter) / 53)))
+        readable = max(42, max(puzzle.side for puzzle in puzzle_list) * 4)
+        columns = max(1, min(3 if portrait else 4, int((book.width - 2 * margin + gutter) / (readable + gutter))))
+        rows = max(1, min(4 if portrait else 3, int((book.height - 2 * margin + gutter) / (readable + gutter + 6))))
         width = (book.width - 2 * margin - (columns - 1) * gutter) / columns
         height = (book.height - 2 * margin - (rows - 1) * gutter) / rows
         side = min(width, height - 6)
@@ -491,8 +506,9 @@ def answers(book, puzzle_list):
     for sheet in boxes:
         objects = []
         for box in sheet:
-            answer = puzzle_list[count].solution
-            objects.append(Object(box, Puzzle(answer, answer, 0.42, 0.28, 0.13, 0, True, "")))
+            puzzle = puzzle_list[count]
+            answer = puzzle.solution
+            objects.append(Object(box, Puzzle(puzzle.side, answer, answer, 0.42, 0.28, 0.13, 0, True, "")))
             count += 1
         result.append(objects)
     return result

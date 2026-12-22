@@ -129,6 +129,34 @@ TEST_CASE("R4 library round-trips ordered physical objects, exact puzzles and em
     CHECK(loaded->images.front()->gray_alpha == image->gray_alpha);
 }
 
+TEST_CASE("R5 mixed-format books retain exact generators and reopen with their legacy content") {
+    const BookScratchDirectory scratch;
+    auto store = Profiles::open(scratch.root);
+    REQUIRE(store);
+    REQUIRE(store->create("R5 print fixture"));
+    const books::Library library(*store);
+    auto mixed = complex_book();
+    const auto legacy = library.save(mixed);
+    REQUIRE(legacy);
+    mixed.id = *legacy;
+    const auto file = book_path(*store, *legacy);
+    CHECK(read_bytes(file).starts_with("GRIDELIUM BOOK 1 "));
+    REQUIRE(library.load(*legacy));
+    for (const auto format : {Format::Large, Format::ExtraLarge}) {
+        const auto puzzle = generate(format, Difficulty::Easy, 34828);
+        REQUIRE(puzzle);
+        const auto page = book::add_page(mixed);
+        REQUIRE(page);
+        REQUIRE(book::add_object(mixed, *page, {14, 22, 94, 94, -8},
+            book::Sudoku{*puzzle, puzzle->generation, book::style_for(book::Style::Blueprint), "R5"}));
+    }
+    REQUIRE(library.save(mixed));
+    const auto loaded = library.load(*legacy);
+    REQUIRE(loaded);
+    CHECK(*loaded == mixed);
+    CHECK(library.list().value().size() == 1);
+}
+
 TEST_CASE("R4 library recovers last valid copy and refuses a schema it cannot open") {
     const BookScratchDirectory scratch;
     auto store = Profiles::open(scratch.root);

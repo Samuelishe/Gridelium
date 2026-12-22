@@ -98,6 +98,8 @@ void GrideliumApp::apply_profile(PlayerPreferences preferences, std::optional<Ac
     }
     selected = 0;
     pencil = false;
+    board_zoom = 1.0f;
+    board_offset = {};
     effect_until_ms = 0;
     incorrect_until_ms = 0;
     change_language();
@@ -285,13 +287,21 @@ void GrideliumApp::statistics_form() {
         return;
     }
 
+    auto* by_format = options(column, "PUZZLE_FORMAT");
+    by_format->add_item(text("STATS_ALL_FORMATS"));
+    for (const auto format : {Format::Classic, Format::Large, Format::ExtraLarge}) {
+        by_format->add_item(format_name(format));
+    }
+    by_format->select(format_filter);
+    by_format->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(2));
+
     auto* by_difficulty = options(column, "DIFFICULTY");
     by_difficulty->add_item(text("FILTER_ALL"));
     for (const auto difficulty : {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard}) {
         by_difficulty->add_item(difficulty_name(difficulty));
     }
     by_difficulty->select(difficulty_filter);
-    by_difficulty->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(false));
+    by_difficulty->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(0));
 
     auto* by_assist = options(column, "ASSISTANCE");
     by_assist->set_clip_text(true);
@@ -318,7 +328,7 @@ void GrideliumApp::statistics_form() {
         by_assist->add_item(title);
     }
     by_assist->select(assistance_filter);
-    by_assist->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(true));
+    by_assist->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(1));
     statistics_body = memnew(VBoxContainer);
     statistics_body->add_theme_constant_override("separation", 8);
     column->add_child(statistics_body);
@@ -327,11 +337,11 @@ void GrideliumApp::statistics_form() {
     by_difficulty->grab_focus();
 }
 
-void GrideliumApp::select_statistics_filter(int index, bool assistance) {
-    if (assistance) {
-        assistance_filter = index;
-    } else {
-        difficulty_filter = index;
+void GrideliumApp::select_statistics_filter(int index, int filter) {
+    switch (filter) {
+    case 0: difficulty_filter = index; break;
+    case 1: assistance_filter = index; break;
+    case 2: format_filter = index; break;
     }
     refresh_statistics();
 }
@@ -343,6 +353,10 @@ void GrideliumApp::refresh_statistics() {
         old->queue_free();
     }
     auto filters = assistance_filters[static_cast<std::size_t>(assistance_filter)];
+    constexpr std::array formats{Format::Classic, Format::Large, Format::ExtraLarge};
+    if (format_filter > 0 && std::cmp_less_equal(format_filter, formats.size())) {
+        filters.format = formats[format_filter - 1];
+    }
     if (difficulty_filter > 0) {
         filters.difficulty = static_cast<Difficulty>(difficulty_filter - 1);
     }
@@ -393,7 +407,8 @@ void GrideliumApp::refresh_statistics() {
     for (std::size_t row = 0; row < std::min<std::size_t>(6, matched.size()); ++row) {
         const auto& result = matched[row];
         const auto date = result.completed_unix_ms ? date_text(*result.completed_unix_ms) : text("STATS_IMPORTED");
-        label(statistics_body, duration_text(result.elapsed_ms) + String("   /   ") +
+        label(statistics_body, format_name(static_cast<Format>(result.size)) + String("   /   ") +
+            duration_text(result.elapsed_ms) + String("   /   ") +
             difficulty_name(result.difficulty) + String("   /   ") + assistance_name(result.preset) +
             (date.is_empty() ? String{} : String("   /   ") + date), 16, true);
     }

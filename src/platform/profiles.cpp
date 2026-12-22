@@ -171,7 +171,8 @@ bool valid_preset(AssistPreset value) {
 }
 
 bool valid_player(const PlayerPreferences& value) {
-    return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset);
+    return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset)
+        && valid_format(value.format);
 }
 
 bool read_preferences(std::istream& input, PlayerPreferences& prefs) {
@@ -187,10 +188,11 @@ void write_preferences(std::ostream& output, const PlayerPreferences& prefs) {
     output << '\n';
 }
 
-bool read_result(std::istream& input, AttemptResult& result) {
+bool read_result(std::istream& input, AttemptResult& result, int schema) {
     bool dated = false;
     if (!(input >> result.attempt_id) || !valid_id(result.attempt_id)
-        || !enumeration(input, result.type, PuzzleType::Classic) || !number(input, result.size) || result.size != 9
+        || !enumeration(input, result.type, PuzzleType::Classic) || !number(input, result.size)
+        || !valid_format(static_cast<Format>(result.size)) || (schema == 1 && result.size != 9)
         || !enumeration(input, result.difficulty, Difficulty::Hard)
         || !enumeration(input, result.preset, AssistPreset::Custom) || !read_assist(input, result.assist)
         || !number(input, result.checks_used) || result.checks_used < 0
@@ -310,7 +312,8 @@ std::string write_registry(const Registry& registry) {
 }
 
 std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
-    const auto payload = platform::unpack_record("PLAYER", raw);
+    int schema = 0;
+    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 2);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -318,10 +321,13 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
     input.imbue(std::locale::classic());
     PlayerRecord player;
     bool active = false;
+    int format = side(Format::Classic);
     if (!number(input, player.revision) || player.revision == 0 || !read_preferences(input, player.preferences)
-        || !flag(input, active)) {
+        || (schema == 2 && !number(input, format))
+        || !valid_format(static_cast<Format>(format)) || !flag(input, active)) {
         return failure(corrupted);
     }
+    player.preferences.format = static_cast<Format>(format);
     std::unordered_set<std::string> ids;
     if (active) {
         std::string id;
@@ -333,6 +339,9 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
         if (!session) {
             return std::unexpected(session.error());
         }
+        if (schema == 1 && session->state().puzzle.format != Format::Classic) {
+            return failure(corrupted);
+        }
         ids.insert(id);
         player.attempt.emplace(ActiveAttempt{std::move(id), std::move(*session)});
     }
@@ -342,7 +351,7 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
     }
     for (std::size_t index = 0; index < count; ++index) {
         AttemptResult item{};
-        if (!read_result(input, item) || !ids.insert(item.attempt_id).second) {
+        if (!read_result(input, item, schema) || !ids.insert(item.attempt_id).second) {
             return failure(corrupted);
         }
         player.results.push_back(std::move(item));
@@ -354,10 +363,16 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
 }
 
 std::string write_player(const PlayerRecord& player) {
+    const bool extended = player.preferences.format != Format::Classic
+        || (player.attempt && player.attempt->session.state().puzzle.format != Format::Classic)
+        || std::ranges::any_of(player.results, [](const auto& item) { return item.size != side(Format::Classic); });
     std::ostringstream output;
     output.imbue(std::locale::classic());
     output << player.revision << '\n';
     write_preferences(output, player.preferences);
+    if (extended) {
+        output << side(player.preferences.format) << '\n';
+    }
     output << player.attempt.has_value() << '\n';
     if (player.attempt) {
         output << player.attempt->id << ' '
@@ -367,7 +382,7 @@ std::string write_player(const PlayerRecord& player) {
     for (const auto& item : player.results) {
         write_result(output, item);
     }
-    return platform::pack_record("PLAYER", output.str());
+    return platform::pack_record("PLAYER", output.str(), extended ? 2 : 1);
 }
 
 std::filesystem::path player_file(const std::filesystem::path& root, std::string_view id) {
@@ -456,6 +471,7 @@ bool recover_legacy_profiles(const std::filesystem::path& root, Registry& regist
 }
 
 void assign_last_game(PlayerPreferences& preferences, const SessionSnapshot& snapshot) {
+    preferences.format = snapshot.puzzle.format;
     preferences.difficulty = snapshot.puzzle.difficulty;
     preferences.preset = snapshot.preset;
     preferences.assist = snapshot.assist;
@@ -855,7 +871,8 @@ std::expected<void, std::error_code> Profiles::finish_attempt(std::string_view i
     auto updated = *previous;
     updated.attempt.reset();
     updated.results.push_back(AttemptResult{std::string(id), snapshot.puzzle.difficulty, snapshot.preset,
-        snapshot.assist, snapshot.checks_used, snapshot.reveals_used, snapshot.elapsed_ms, completed_unix_ms});
+        snapshot.assist, snapshot.checks_used, snapshot.reveals_used, snapshot.elapsed_ms, completed_unix_ms,
+        PuzzleType::Classic, side(snapshot.puzzle.format)});
     return publish(player_file(root(), active_id()), &*previous, updated, write_player, true);
 }
 
@@ -873,7 +890,8 @@ std::vector<AttemptResult> filter_results(const std::vector<AttemptResult>& resu
     std::ranges::copy_if(results, std::back_inserter(filtered), [&](const AttemptResult& item) {
         return (!filter.difficulty || item.difficulty == filter.difficulty)
             && (!filter.preset || item.preset == filter.preset)
-            && (!filter.assist || item.assist == filter.assist);
+            && (!filter.assist || item.assist == filter.assist)
+            && (!filter.format || item.size == side(*filter.format));
     });
     return filtered;
 }
@@ -886,22 +904,25 @@ ResultStatistics summarize_results(const std::vector<AttemptResult>& results) {
     }
     const auto& first = results.front();
     bool comparable = true;
+    bool same_format = true;
     auto fastest = first.elapsed_ms;
     long double exact_time = 0;
     for (const auto& result : results) {
-        comparable = comparable && result.type == first.type && result.size == first.size
-            && result.difficulty == first.difficulty && result.assist == first.assist;
+        same_format = same_format && result.type == first.type && result.size == first.size;
+        comparable = comparable && result.difficulty == first.difficulty && result.assist == first.assist;
         fastest = std::min(fastest, result.elapsed_ms);
         summary.total_elapsed_ms = saturating_add(summary.total_elapsed_ms, result.elapsed_ms);
         summary.checks_used = saturating_add(summary.checks_used, result.checks_used);
         summary.reveals_used = saturating_add(summary.reveals_used, result.reveals_used);
         exact_time += result.elapsed_ms;
     }
-    const auto average = exact_time / results.size();
-    const auto maximum = std::numeric_limits<std::int64_t>::max();
-    summary.average_elapsed_ms = average >= static_cast<long double>(maximum)
-        ? maximum : static_cast<std::int64_t>(average);
-    if (comparable) {
+    if (same_format) {
+        const auto average = exact_time / results.size();
+        const auto maximum = std::numeric_limits<std::int64_t>::max();
+        summary.average_elapsed_ms = average >= static_cast<long double>(maximum)
+            ? maximum : static_cast<std::int64_t>(average);
+    }
+    if (same_format && comparable) {
         summary.best_elapsed_ms = fastest;
     }
     return summary;

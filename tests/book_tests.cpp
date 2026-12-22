@@ -152,7 +152,7 @@ TEST_CASE("R4 quick templates generate unique feasible colored layouts in both o
             REQUIRE(document);
             REQUIRE(document->pages.size() == 2);
             const auto size = page_size(orientation);
-            std::set<Grid> seen;
+            std::set<std::string> seen;
             for (const auto& page : document->pages) {
                 REQUIRE(page.objects.size() == static_cast<std::size_t>(placements));
                 for (const auto& object : page.objects) {
@@ -160,7 +160,7 @@ TEST_CASE("R4 quick templates generate unique feasible colored layouts in both o
                     CHECK(board.style == style_for(Style::Blueprint));
                     CHECK(object.geometry.width_mm == object.geometry.height_mm);
                     CHECK_FALSE(enters_margin(object.geometry, size, document->margin_mm));
-                    CHECK(seen.insert(board.puzzle.givens).second);
+                    CHECK(seen.emplace(board.puzzle.givens.begin(), board.puzzle.givens.end()).second);
                     CHECK(board.puzzle.difficulty == classify(board.puzzle.givens));
                     CHECK(count_solutions(board.puzzle.givens) == 1);
                 }
@@ -197,7 +197,7 @@ TEST_CASE("R4 regeneration changes only tasks in the selected scope and can abor
     for (auto result : {&*selected, &*only_page, &*all}) {
         const auto after = puzzles(*result);
         REQUIRE(after.size() == before.size());
-        std::set<Grid> unique;
+        std::set<std::string> unique;
         for (const auto& [id, puzzle] : after) {
             const bool requested = id == object_id || result == &*all
                 || (result == &*only_page && id == source->pages[0].objects[1].id);
@@ -205,7 +205,7 @@ TEST_CASE("R4 regeneration changes only tasks in the selected scope and can abor
             if (requested) {
                 CHECK(puzzle.givens != before.at(id).givens);
             }
-            CHECK(unique.insert(puzzle.givens).second);
+            CHECK(unique.emplace(puzzle.givens.begin(), puzzle.givens.end()).second);
             CHECK(puzzle.difficulty == before.at(id).difficulty);
         }
         // Проекции задач сравниваются отдельно от общей редактируемой вёрстки.
@@ -339,6 +339,58 @@ TEST_CASE("R4 bounds reject invalid data and cap editable resources") {
         REQUIRE(add_image(assets, large()));
     }
     CHECK_FALSE(add_image(assets, large()));
+}
+
+TEST_CASE("R5 quick layout preserves puzzle sequence through restyling, reflow and growth") {
+    QuickOptions options{1, 2, Difficulty::Easy, Style::Magazine, Orientation::Portrait, 33221, Format::Large};
+    const auto first = make_quick(options);
+    REQUIRE(first);
+    const auto task = [](const Book& book, std::size_t page, std::size_t slot) -> const Puzzle& {
+        return std::get<Sudoku>(book.pages.at(page).objects.at(slot).data).puzzle;
+    };
+    options.style = Style::Blueprint;
+    options.orientation = Orientation::Landscape;
+    options.pages = 2;
+    options.per_page = 1;
+    const auto reflowed = update_quick(options, *first, true);
+    REQUIRE(reflowed);
+    CHECK(task(*reflowed, 0, 0) == task(*first, 0, 0));
+    CHECK(task(*reflowed, 1, 0) == task(*first, 0, 1));
+    CHECK(reflowed->orientation == Orientation::Landscape);
+    CHECK(std::get<Sudoku>(reflowed->pages[0].objects[0].data).style == style_for(Style::Blueprint));
+    options.pages = 3;
+    const auto extended = update_quick(options, *reflowed, true);
+    REQUIRE(extended);
+    CHECK(task(*extended, 1, 0) == task(*first, 0, 1));
+    CHECK(task(*extended, 2, 0) != task(*extended, 1, 0));
+    const auto replaced = update_quick(options, *extended, false);
+    REQUIRE(replaced);
+    CHECK(task(*replaced, 0, 0) != task(*extended, 0, 0));
+    options.format = Format::ExtraLarge;
+    options.per_page = 6;
+    CHECK(quick_cell_mm(options) < recommended_cell_mm(options.format));
+}
+
+TEST_CASE("R5 print ink uses rectangular blocks and decimal solutions") {
+    for (const auto format : {Format::Large, Format::ExtraLarge}) {
+        CAPTURE(side(format));
+        const auto book = make_quick({2, 1, Difficulty::Easy, Style::Minimal, Orientation::Portrait, 88123, format});
+        REQUIRE(book);
+        const auto& puzzle = std::get<Sudoku>(book->pages[0].objects[0].data).puzzle;
+        const auto output = draw_document(*book, true);
+        REQUIRE(output.pages.size() == 3);
+        const auto& grid = std::get<InkPath>(output.pages[2].drawings[1]);
+        const auto rows = side(format) / block_rows(format) - 1;
+        const auto columns = side(format) / block_columns(format) - 1;
+        REQUIRE(grid.contours.size() == static_cast<std::size_t>(rows + columns));
+        CHECK(std::ranges::count_if(grid.contours, [](const auto& contour) {
+            return contour.points[0].y == contour.points[1].y;
+        }) == rows);
+        for (std::size_t cell = 0; cell < puzzle.solution.size(); ++cell) {
+            CHECK(number_at(output.pages[2], 3 + cell).text == std::to_string(puzzle.solution[cell]));
+        }
+        CHECK(number_at(output.pages[2], 3 + puzzle.solution.size()).text == "1");
+    }
 }
 
 } // namespace

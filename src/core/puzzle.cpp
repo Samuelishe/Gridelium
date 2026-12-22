@@ -5,20 +5,18 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <limits>
 #include <numeric>
 #include <random>
+#include <utility>
 
 namespace gridelium {
 namespace {
 
 using topology::Mask;
-using topology::all_digits;
+using topology::Topology;
 using topology::bit;
-using topology::box;
-using topology::column;
-using topology::row;
-using topology::units;
 
 using Random = std::mt19937_64;
 
@@ -57,13 +55,14 @@ struct SearchBudget {
 
 class Solver {
 public:
-    explicit Solver(Grid grid) : grid_(grid) {
-        for (int cell = 0; cell < cell_count; ++cell) {
-            const int digit = grid[cell];
+    Solver(Grid grid, const Topology& topology)
+        : grid_(std::move(grid)), topology_(topology), all_digits_(topology::all_digits(topology.format())) {
+        for (int cell = 0; cell < topology_.cell_count(); ++cell) {
+            const int digit = grid_[cell];
             if (digit == 0) {
                 continue;
             }
-            if (digit > 9 || (candidates(cell) & bit(digit)) == 0) {
+            if (digit > topology_.size() || (candidates(cell) & bit(digit)) == 0) {
                 valid_ = false;
                 return;
             }
@@ -74,7 +73,9 @@ public:
     [[nodiscard]] bool valid() const { return valid_; }
 
     [[nodiscard]] Mask candidates(int cell) const {
-        return static_cast<Mask>(all_digits & ~(rows_[row(cell)] | columns_[column(cell)] | boxes_[box(cell)]));
+        return all_digits_ & ~(used_[topology_.unit_index(cell, 0)] |
+                               used_[topology_.unit_index(cell, 1)] |
+                               used_[topology_.unit_index(cell, 2)]);
     }
 
     int search(int limit, SearchBudget& budget, Random* random = nullptr, Grid* solution = nullptr) {
@@ -83,9 +84,9 @@ public:
         }
 
         int best_cell = -1;
-        int best_count = 10;
+        int best_count = topology_.size() + 1;
         Mask choices = 0;
-        for (int cell = 0; cell < cell_count; ++cell) {
+        for (int cell = 0; cell < topology_.cell_count(); ++cell) {
             if (grid_[cell] != 0) {
                 continue;
             }
@@ -110,12 +111,10 @@ public:
             return 1;
         }
 
-        std::array<int, 9> digits{};
+        std::array<int, max_side> digits{};
         std::size_t digit_count = 0;
-        for (int digit = 1; digit <= 9; ++digit) {
-            if ((choices & bit(digit)) != 0) {
-                digits[digit_count++] = digit;
-            }
+        for (; choices != 0; choices &= choices - 1) {
+            digits[digit_count++] = std::countr_zero(choices);
         }
         if (random != nullptr) {
             shuffle(digits, digit_count, *random);
@@ -135,37 +134,39 @@ public:
 
 private:
     void mark(int cell, Mask digit) {
-        rows_[row(cell)] ^= digit;
-        columns_[column(cell)] ^= digit;
-        boxes_[box(cell)] ^= digit;
+        for (int group = 0; group < 3; ++group) {
+            used_[topology_.unit_index(cell, group)] ^= digit;
+        }
     }
 
     Grid grid_;
-    std::array<Mask, 9> rows_{};
-    std::array<Mask, 9> columns_{};
-    std::array<Mask, 9> boxes_{};
+    const Topology& topology_;
+    const Mask all_digits_;
+    std::array<Mask, 3 * max_side> used_{};
     bool valid_ = true;
 };
 
 class LogicalSolver {
 public:
-    explicit LogicalSolver(Grid grid) : grid_(grid) {
-        const Solver solver(grid);
+    LogicalSolver(Grid grid, const Topology& topology) : grid_(std::move(grid)), topology_(topology) {
+        const Solver solver(grid_, topology_);
         valid_ = solver.valid();
         if (!valid_) {
             return;
         }
-        for (int cell = 0; cell < cell_count; ++cell) {
+        for (int cell = 0; cell < topology_.cell_count(); ++cell) {
             if (grid_[cell] == 0) {
                 options_[cell] = solver.candidates(cell);
+                ++empty_;
+                valid_ = valid_ && options_[cell] != 0;
             }
         }
     }
 
-    [[nodiscard]] std::optional<Difficulty> solve() {
+    [[nodiscard]] std::optional<Difficulty> solve(std::stop_token stop = {}) {
         Difficulty hardest = Difficulty::Easy;
-        while (valid_) {
-            if (complete()) {
+        while (valid_ && !stop.stop_requested()) {
+            if (empty_ == 0) {
                 return hardest;
             }
             if (naked_single()) {
@@ -185,17 +186,12 @@ public:
     }
 
 private:
-    [[nodiscard]] bool complete() const {
-        return std::ranges::none_of(grid_, [](auto digit) { return digit == 0; });
-    }
-
     void place(int cell, int digit) {
         grid_[cell] = static_cast<std::uint8_t>(digit);
         options_[cell] = 0;
-        for (int peer = 0; peer < cell_count; ++peer) {
-            if (grid_[peer] == 0 && topology::peers(cell, peer)) {
-                remove(peer, bit(digit));
-            }
+        --empty_;
+        for (const int peer : topology_.peers(cell)) {
+            remove(peer, bit(digit));
         }
     }
 
@@ -210,7 +206,7 @@ private:
     }
 
     bool naked_single() {
-        for (int cell = 0; cell < cell_count; ++cell) {
+        for (int cell = 0; cell < topology_.cell_count(); ++cell) {
             if (std::has_single_bit(options_[cell])) {
                 place(cell, std::countr_zero(options_[cell]));
                 return true;
@@ -220,14 +216,15 @@ private:
     }
 
     bool hidden_single() {
-        for (const auto& unit : units) {
+        for (int index = 0; index < 3 * topology_.size(); ++index) {
+            const auto unit = topology_.unit(index);
             Mask present = 0;
             for (const int cell : unit) {
                 if (grid_[cell] != 0) {
                     present |= bit(grid_[cell]);
                 }
             }
-            for (int digit = 1; digit <= 9; ++digit) {
+            for (int digit = 1; digit <= topology_.size(); ++digit) {
                 const Mask digit_bit = bit(digit);
                 if ((present & digit_bit) != 0) {
                     continue;
@@ -253,36 +250,25 @@ private:
         return false;
     }
 
-    static int unit_index(int cell, int group) {
-        switch (group) {
-        case 0:
-            return row(cell);
-        case 1:
-            return 9 + column(cell);
-        default:
-            return 18 + box(cell);
-        }
-    }
-
     bool locked_candidate() {
         if (!valid_) {
             return false;
         }
-        for (int source = 0; source < static_cast<int>(units.size()); ++source) {
-            for (int digit = 1; digit <= 9; ++digit) {
+        for (int source = 0; source < 3 * topology_.size(); ++source) {
+            for (int digit = 1; digit <= topology_.size(); ++digit) {
                 const Mask digit_bit = bit(digit);
                 for (int group = 0; group < 3; ++group) {
                     // Ищем пересечение блока с линией в обоих направлениях.
-                    if ((source < 18) == (group < 2)) {
+                    if ((source < 2 * topology_.size()) == (group < 2)) {
                         continue;
                     }
                     int target = -1;
                     bool shared = true;
-                    for (const int cell : units[source]) {
+                    for (const int cell : topology_.unit(source)) {
                         if ((options_[cell] & digit_bit) == 0) {
                             continue;
                         }
-                        const int candidate_unit = unit_index(cell, group);
+                        const int candidate_unit = topology_.unit_index(cell, group);
                         if (target != -1 && target != candidate_unit) {
                             shared = false;
                             break;
@@ -293,8 +279,8 @@ private:
                         continue;
                     }
                     bool reduced = false;
-                    for (const int cell : units[target]) {
-                        if (unit_index(cell, source / 9) != source) {
+                    for (const int cell : topology_.unit(target)) {
+                        if (topology_.unit_index(cell, source / topology_.size()) != source) {
                             reduced |= remove(cell, digit_bit);
                         }
                     }
@@ -311,7 +297,8 @@ private:
         if (!valid_) {
             return false;
         }
-        for (const auto& unit : units) {
+        for (int index = 0; index < 3 * topology_.size(); ++index) {
+            const auto unit = topology_.unit(index);
             for (const int first : unit) {
                 const Mask pair = options_[first];
                 if (std::popcount(pair) != 2) {
@@ -336,42 +323,37 @@ private:
     }
 
     Grid grid_;
-    std::array<Mask, cell_count> options_{};
+    const Topology& topology_;
+    std::array<Mask, max_side * max_side> options_{};
+    int empty_ = 0;
     bool valid_ = true;
 };
 
-} // namespace
-
-bool valid_solution(const Grid& grid) {
-    return std::ranges::none_of(grid, [](auto digit) { return digit == 0; }) && Solver(grid).valid();
-}
-
-int count_solutions(Grid grid, int limit) {
-    if (limit < 1) {
-        return 0;
+const Topology* grid_topology(const Grid& grid) {
+    for (const auto format : {Format::Classic, Format::Large, Format::ExtraLarge}) {
+        if (grid.size() == static_cast<std::size_t>(cells(format))) {
+            return &topology::for_format(format);
+        }
     }
-    SearchBudget budget{std::numeric_limits<std::uint64_t>::max(), {}};
-    return Solver(grid).search(limit, budget);
+    return nullptr;
 }
 
-std::optional<Difficulty> classify(Grid grid) {
-    return LogicalSolver(grid).solve();
+bool valid_difficulty(Difficulty difficulty) {
+    return difficulty == Difficulty::Easy || difficulty == Difficulty::Medium || difficulty == Difficulty::Hard;
 }
 
-std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
-    if (difficulty != Difficulty::Easy && difficulty != Difficulty::Medium && difficulty != Difficulty::Hard) {
-        return std::nullopt;
-    }
-
+std::optional<Puzzle> generate_classic(Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
+    // Параметры, порядок обхода и расход случайных чисел входят в контракт версии 1.
     constexpr int max_attempts = 120;
     constexpr int min_empty = 42;
+    const auto& topology = topology::for_format(Format::Classic);
     SearchBudget budget{2'500'000, stop};
     Random random(seed);
     for (int attempt = 0; attempt < max_attempts && !budget.interrupted; ++attempt) {
         Puzzle puzzle;
         puzzle.difficulty = difficulty;
         puzzle.seed = seed;
-        if (Solver(Grid{}).search(1, budget, &random, &puzzle.solution) != 1) {
+        if (Solver(Grid(cell_count), topology).search(1, budget, &random, &puzzle.solution) != 1) {
             return std::nullopt;
         }
         puzzle.givens = puzzle.solution;
@@ -383,7 +365,7 @@ std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed, std::s
         for (const int cell : order) {
             const auto given = puzzle.givens[cell];
             puzzle.givens[cell] = 0;
-            if (Solver(puzzle.givens).search(2, budget) != 1 || budget.interrupted) {
+            if (Solver(puzzle.givens, topology).search(2, budget) != 1 || budget.interrupted) {
                 puzzle.givens[cell] = given;
                 if (budget.interrupted) {
                     break;
@@ -391,12 +373,146 @@ std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed, std::s
                 continue;
             }
             ++empty;
-            if (empty >= min_empty && classify(puzzle.givens) == difficulty && !stop.stop_requested()) {
+            if (empty >= min_empty && LogicalSolver(puzzle.givens, topology).solve(stop) == difficulty &&
+                !stop.stop_requested()) {
                 return puzzle;
             }
         }
     }
     return std::nullopt;
+}
+
+std::optional<Puzzle> generate_large(Format format, Difficulty difficulty, std::uint64_t seed,
+                                     std::stop_token stop) {
+    constexpr int max_attempts = 24;
+    constexpr int solution_budget = 40'000;
+    const auto& topology = topology::for_format(format);
+    const int count = topology.cell_count();
+    const int min_empty = count * 55 / 100;
+    Random random(seed);
+    for (int attempt = 0; attempt < max_attempts && !stop.stop_requested(); ++attempt) {
+        Puzzle puzzle;
+        puzzle.format = format;
+        puzzle.generation = generation_for(format);
+        puzzle.difficulty = difficulty;
+        puzzle.seed = seed;
+        SearchBudget budget{solution_budget, stop};
+        if (Solver(Grid(count), topology).search(1, budget, &random, &puzzle.solution) != 1) {
+            continue;
+        }
+        puzzle.givens = puzzle.solution;
+        std::array<int, max_side * max_side> order{};
+        std::iota(order.begin(), order.begin() + count, 0);
+        shuffle(order, count, random);
+
+        int empty = 0;
+        for (int index = 0; index < count && !stop.stop_requested(); ++index) {
+            const int cell = order[index];
+            puzzle.givens[cell] = 0;
+            // Логическое решение состоит из обязательных шагов. Если оно достроило
+            // поле, задача однозначна. Откатываем удаление, если техник уже не хватает.
+            const auto rating = LogicalSolver(puzzle.givens, topology).solve(stop);
+            if (!rating || *rating > difficulty) {
+                puzzle.givens[cell] = puzzle.solution[cell];
+                continue;
+            }
+            if (++empty >= min_empty && rating == difficulty && !stop.stop_requested()) {
+                return puzzle;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+template<typename T>
+bool parse_number(std::string_view token, T& value) {
+    if (token.empty()) {
+        return false;
+    }
+    const auto result = std::from_chars(token.data(), token.data() + token.size(), value);
+    return result.ec == std::errc{} && result.ptr == token.data() + token.size();
+}
+
+} // namespace
+
+std::string puzzle_code(const Puzzle& puzzle) {
+    if (puzzle.format == Format::Classic) {
+        return std::to_string(puzzle.seed);
+    }
+    return std::to_string(puzzle.generation) + "-" + std::to_string(side(puzzle.format)) + "-" +
+           std::to_string(static_cast<int>(puzzle.difficulty)) + "-" + std::to_string(puzzle.seed);
+}
+
+std::optional<PuzzleCode> parse_puzzle_code(std::string_view code) {
+    std::array<int, 3> fields{};
+    for (int& field : fields) {
+        const auto separator = code.find('-');
+        if (separator == std::string_view::npos || !parse_number(code.substr(0, separator), field)) {
+            return std::nullopt;
+        }
+        code.remove_prefix(separator + 1);
+    }
+    const auto format = static_cast<Format>(fields[1]);
+    const auto difficulty = static_cast<Difficulty>(fields[2]);
+    std::uint64_t seed = 0;
+    if (format == Format::Classic || !valid_format(format) || fields[0] != generation_for(format) ||
+        !valid_difficulty(difficulty) || !parse_number(code, seed)) {
+        return std::nullopt;
+    }
+    return PuzzleCode{format, difficulty, seed};
+}
+
+bool valid_solution(const Grid& grid) {
+    const auto* topology = grid_topology(grid);
+    return topology && std::ranges::none_of(grid, [](auto digit) { return digit == 0; }) &&
+           Solver(grid, *topology).valid();
+}
+
+bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness) {
+    if (!valid_format(puzzle.format) || !valid_difficulty(puzzle.difficulty) ||
+        puzzle.generation != generation_for(puzzle.format)) {
+        return false;
+    }
+    const auto size = static_cast<std::size_t>(cells(puzzle.format));
+    if (puzzle.givens.size() != size || puzzle.solution.size() != size || !valid_solution(puzzle.solution) ||
+        !std::ranges::equal(puzzle.givens, puzzle.solution, [](auto given, auto solved) {
+            return given == 0 || given == solved;
+        })) {
+        return false;
+    }
+    if (!verify_uniqueness || classify(puzzle.givens)) {
+        return true;
+    }
+    SearchBudget budget{2'500'000, {}};
+    return Solver(puzzle.givens, topology::for_format(puzzle.format)).search(2, budget) == 1 && !budget.interrupted;
+}
+
+int count_solutions(Grid grid, int limit) {
+    const auto* topology = grid_topology(grid);
+    if (!topology || limit < 1) {
+        return 0;
+    }
+    SearchBudget budget{std::numeric_limits<std::uint64_t>::max(), {}};
+    return Solver(std::move(grid), *topology).search(limit, budget);
+}
+
+std::optional<Difficulty> classify(Grid grid) {
+    const auto* topology = grid_topology(grid);
+    return topology ? LogicalSolver(std::move(grid), *topology).solve() : std::nullopt;
+}
+
+std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
+    return generate(Format::Classic, difficulty, seed, stop);
+}
+
+std::optional<Puzzle> generate(Format format, Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
+    if (!valid_format(format) || !valid_difficulty(difficulty) || stop.stop_requested()) {
+        return std::nullopt;
+    }
+    if (format == Format::Classic) {
+        return generate_classic(difficulty, seed, stop);
+    }
+    return generate_large(format, difficulty, seed, stop);
 }
 
 } // namespace gridelium

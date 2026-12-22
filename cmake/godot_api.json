@@ -4,8 +4,8 @@
         "Control", "DisplayServer", "FileDialog",
         "Font", "HBoxContainer", "Image", "ImageTexture", "Input", "InputEvent", "InputEventKey",
         "InputEventMouseButton", "InputEventMouseMotion", "Label", "LineEdit",
-        "OptionButton", "OS", "PanelContainer", "ProjectSettings", "SceneTree", "ScrollContainer",
-        "StyleBoxFlat", "TextEdit", "TextServer", "Texture2D", "Theme", "ThemeDB", "TranslationServer",
+        "OptionButton", "OS", "PanelContainer", "ProjectSettings", "ResourceLoader", "SceneTree", "ScrollContainer",
+        "StyleBoxFlat", "TextEdit", "TextServer", "Texture2D", "Theme", "ThemeDB", "Translation", "TranslationServer",
         "VBoxContainer", "Viewport", "Window"
     ]
 }

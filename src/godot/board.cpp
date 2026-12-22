@@ -92,6 +92,14 @@ int scaled_font(int size, float scale) {
     return std::max(11, static_cast<int>(std::lround(size * scale)));
 }
 
+void centered_on(CanvasItem& canvas, const String& title, const Rect2& rect, int size, Color color) {
+    const Ref<Font> font = ThemeDB::get_singleton()->get_fallback_font();
+    const Vector2 extents = font->get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, size);
+    const float baseline = (font->get_ascent(size) - font->get_descent(size)) * 0.5f;
+    canvas.draw_string(font, rect.get_center() + Vector2(-extents.x * 0.5f, baseline), title,
+        HORIZONTAL_ALIGNMENT_LEFT, -1, size, color);
+}
+
 } // namespace
 
 void GrideliumApp::fill_panel(const Rect2& rect, Color background, Color rim, int radius) {
@@ -109,11 +117,7 @@ void GrideliumApp::draw_text_at(const String& title, Vector2 point, int size, Co
 }
 
 void GrideliumApp::draw_centered(const String& title, const Rect2& rect, int size, Color color) {
-    const Ref<Font> font = ThemeDB::get_singleton()->get_fallback_font();
-    const Vector2 extents = font->get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, size);
-    const float baseline = (font->get_ascent(size) - font->get_descent(size)) * 0.5f;
-    draw_string(font, rect.get_center() + Vector2(-extents.x * 0.5f, baseline), title,
-        HORIZONTAL_ALIGNMENT_LEFT, -1, size, color);
+    centered_on(*this, title, rect, size, color);
 }
 
 void GrideliumApp::draw_background() {
@@ -216,23 +220,90 @@ void GrideliumApp::_draw() {
     draw_text_at(text(heading), Vector2(left, 82), 44, cream);
 }
 
+Format GrideliumApp::board_format() const {
+    return session ? session->state().puzzle.format : Format::Classic;
+}
+
 GrideliumApp::GameLayout GrideliumApp::game_layout() const {
     const auto window = get_size();
     const float scale = std::clamp(window.y / 720.0f, 0.70f, 1.22f);
     const float rail_width = std::round(306.0f * scale);
     const float gap = std::round(32.0f * scale);
-    const float available_side = std::min({810.0f, window.y - 136.0f * scale,
-        window.x - rail_width - gap - 64.0f * scale});
+    const int size = side(board_format());
+    const float available_space = std::min(window.y - 136.0f * scale,
+                                          window.x - rail_width - gap - 64.0f * scale);
+    const float available_side = size == 9 ? std::min(available_space, 810.0f) : available_space;
     // Целое число пикселей на клетку удерживает все линии сетки на пиксельной сетке.
-    const float board_side = std::max(9.0f, std::floor(available_side / 9.0f) * 9.0f);
+    const float fit_cell = std::max(1.0f, std::floor(available_side / size));
+    const float board_side = fit_cell * size;
     const float height = std::max(board_side, 503.0f * scale);
     const float x = std::round((window.x - board_side - rail_width - gap) * 0.5f);
     const float y = std::round((window.y - height) * 0.5f + 15.0f * scale);
+    const float zoom = size == 9 ? 1.0f : board_zoom;
+    const float step = std::round(fit_cell * zoom);
+    const float zoomed_side = step * size;
+    const float visible_side = std::max(1.0f, std::floor(board_side / step)) * step;
+    const float margin = std::round((board_side - visible_side) * 0.5f);
+    const Vector2 view_origin(x + margin, y + margin);
+    const float overflow = zoomed_side - visible_side;
+    const Vector2 offset(std::clamp(board_offset.x, -overflow, 0.0f),
+                         std::clamp(board_offset.y, -overflow, 0.0f));
     return {
-        Rect2(x, y, board_side, board_side),
+        Rect2(view_origin + (offset / step).round() * step, Vector2(zoomed_side, zoomed_side)),
+        Rect2(view_origin, Vector2(visible_side, visible_side)),
         Rect2(x + board_side + gap, y, rail_width, 503.0f * scale),
         scale
     };
+}
+
+void GrideliumApp::update_grid_view() {
+    if (!board_clip) {
+        board_clip = memnew(Control);
+        board_clip->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+        board_clip->set_clip_contents(true);
+        add_child(board_clip);
+        board_canvas = memnew(Control);
+        board_canvas->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+        board_clip->add_child(board_canvas);
+        board_canvas->connect("draw", callable_mp(this, &GrideliumApp::draw_grid));
+    }
+    const auto layout = game_layout();
+    const float overflow = layout.board.size.x - layout.board_view.size.x;
+    board_offset = {std::clamp(board_offset.x, -overflow, 0.0f), std::clamp(board_offset.y, -overflow, 0.0f)};
+    board_clip->set_position(layout.board_view.position);
+    board_clip->set_size(layout.board_view.size);
+    board_canvas->queue_redraw();
+    queue_redraw();
+}
+
+void GrideliumApp::pan_board(Vector2 by) {
+    board_offset += by;
+    update_grid_view();
+}
+
+void GrideliumApp::zoom_board(Vector2 anchor, float factor) {
+    const auto old = game_layout();
+    board_zoom = std::clamp(board_zoom * factor, 1.0f, 3.0f);
+    const auto next = game_layout();
+    const float ratio = next.board.size.x / old.board.size.x;
+    board_offset = anchor - next.board_view.position - (anchor - old.board.position) * ratio;
+    update_grid_view();
+}
+
+void GrideliumApp::show_selected_cell() {
+    const auto layout = game_layout();
+    const int size = side(board_format());
+    const float step = layout.board.size.x / size;
+    const Vector2 start = layout.board.position + Vector2(selected % size, selected / size) * step;
+    const Vector2 end = start + Vector2(step, step);
+    const auto shift = [](float from, float to, float near, float far) {
+        if (from < near) return near - from;
+        if (to > far) return far - to;
+        return 0.0f;
+    };
+    const auto view = layout.board_view;
+    pan_board({shift(start.x, end.x, view.position.x, view.get_end().x),
+               shift(start.y, end.y, view.position.y, view.get_end().y)});
 }
 
 Rect2 GrideliumApp::target_rect(TargetKind kind, int digit) const {
@@ -241,17 +312,21 @@ Rect2 GrideliumApp::target_rect(TargetKind kind, int digit) const {
     const float w = layout.rail.size.x;
     const float scale = layout.rail_scale;
     const float gap = 8 * scale;
-    const float key = (w - gap * 2) / 3.0f;
+    const int size = side(board_format());
+    const int columns = size == 9 ? 3 : 4;
+    const float key = (w - gap * (columns - 1)) / columns;
     const auto rect = [p, scale](float x, float y, float width, float height) {
         return Rect2(p.x + x, p.y + y * scale, width, height * scale);
     };
-    if (kind == TargetKind::Digit && digit >= 1 && digit <= 9) {
+    if (kind == TargetKind::Digit && digit >= 1 && digit <= size) {
         const int index = digit - 1;
-        return rect((index % 3) * (key + gap), 52 + (index / 3) * 62, key, 54);
+        return rect((index % columns) * (key + gap),
+            52 + (index / columns) * (size == 16 ? 47 : 62), key, size == 16 ? 41 : 54);
     }
     const float half = (w - gap) * 0.5f;
     switch (kind) {
     case TargetKind::Pause: return rect(w - 118 * scale, -55, 118 * scale, 38);
+    case TargetKind::Fit: return size == 9 ? Rect2{} : rect(76 * scale, -55, w - 202 * scale, 38);
     case TargetKind::Number: return rect(0, 0, half, 41);
     case TargetKind::Pencil: return rect(half + gap, 0, half, 41);
     case TargetKind::Check: return rect(0, 251, half, 51);
@@ -264,14 +339,14 @@ Rect2 GrideliumApp::target_rect(TargetKind kind, int digit) const {
 }
 
 GrideliumApp::Target GrideliumApp::target_at(Vector2 cursor) const {
-    for (int digit = 1; digit <= 9; ++digit) {
+    for (int digit = 1; digit <= side(board_format()); ++digit) {
         const auto bounds = target_rect(TargetKind::Digit, digit);
         if (bounds.has_point(cursor)) {
             return {TargetKind::Digit, digit, bounds};
         }
     }
     for (const auto kind : {TargetKind::Check, TargetKind::Reveal, TargetKind::Erase, TargetKind::Number, TargetKind::Pencil,
-            TargetKind::Undo, TargetKind::Redo, TargetKind::Pause}) {
+            TargetKind::Undo, TargetKind::Redo, TargetKind::Pause, TargetKind::Fit}) {
         const auto bounds = target_rect(kind);
         if (bounds.has_point(cursor)) {
             return {kind, 0, bounds};
@@ -326,24 +401,28 @@ void GrideliumApp::draw_target(const Target& target, const String& title, float 
     draw_centered(title, target.bounds, size, color);
 }
 
-void GrideliumApp::draw_board() {
+void GrideliumApp::draw_grid() {
     if (!session || session->paused()) {
         return;
     }
     const auto layout = game_layout();
     const auto& data = session->state();
-    const float step = layout.board.size.x / 9.0f;
+    auto& canvas = *board_canvas;
+    const auto origin = layout.board.position - layout.board_view.position;
+    const int size = side(data.puzzle.format);
+    const int rows = block_rows(data.puzzle.format);
+    const int columns = block_columns(data.puzzle.format);
+    const float step = layout.board.size.x / size;
     const auto now = now_ms();
     const int matching = data.assist.highlight ? (hover_value ? hover_value : keyboard_value) : 0;
     const float pulse = std::clamp(static_cast<float>(effect_until_ms - now) / 660.0f, 0.0f, 1.0f);
     const auto palette = board_colors(board_theme);
 
-    fill_panel(layout.board.grow(9), palette.panel, palette.rim, 13);
-    for (int id = 0; id < 81; ++id) {
-        const auto xy = layout.board.position + Vector2(step * (id % 9), step * (id / 9));
+    for (int id = 0; id < cells(data.puzzle.format); ++id) {
+        const auto xy = origin + Vector2(step * (id % size), step * (id / size));
         const Rect2 square(xy, Vector2(step, step));
         const auto& cell = data.cells[id];
-        const bool alternate = (id / 27 + id % 9 / 3) % 2 != 0;
+        const bool alternate = (id / size / rows + id % size / columns) % 2 != 0;
         Color background = alternate ? palette.alternate : palette.light;
         if (matching > 0 && cell.value == matching) {
             background = palette.match;
@@ -354,31 +433,31 @@ void GrideliumApp::draw_board() {
         if (pulse > 0 && std::find(blockers.begin(), blockers.end(), id) != blockers.end()) {
             background = background.lerp(Color{"e89f83"}, pulse * 0.78f);
         }
-        draw_rect(square, background);
+        canvas.draw_rect(square, background);
         if (cell.value != 0) {
             const Color digit_color = data.puzzle.givens[id] ? Color{"182d2b"} :
                 cell.confirmed ? Color{"176654"} : Color{"36628a"};
-            draw_centered(digit_string(cell.value), square, static_cast<int>(step * 0.60f), digit_color);
+            centered_on(canvas, digit_string(cell.value), square, std::max(1, static_cast<int>(step * (cell.value >= 10 ? 0.54f : 0.60f))), digit_color);
             if (cell.confirmed) {
-                draw_circle(xy + Vector2(step * 0.83f, step * 0.16f), 2.6f, focus);
+                canvas.draw_circle(xy + Vector2(step * 0.83f, step * 0.16f), 2.6f, focus);
             }
         } else {
-            const float sub = step / 3.0f;
-            for (int digit = 1; digit <= 9; ++digit) {
+            const Vector2 sub(step / columns, step / rows);
+            for (int digit = 1; digit <= size; ++digit) {
                 if ((cell.notes & (1u << digit)) == 0) {
                     continue;
                 }
                 const int ix = digit - 1;
-                const Rect2 note(xy + Vector2(sub * (ix % 3), sub * (ix / 3)), Vector2(sub, sub));
+                const Rect2 note(xy + Vector2(sub.x * (ix % columns), sub.y * (ix / columns)), sub);
                 if (digit == matching) {
-                    draw_circle(note.get_center(), sub * 0.43f, Color{"a9d0b4"});
+                    canvas.draw_circle(note.get_center(), std::min(sub.x, sub.y) * 0.43f, Color{"a9d0b4"});
                 }
-                draw_centered(digit_string(digit), note, static_cast<int>(step * 0.26f),
+                centered_on(canvas, digit_string(digit), note, std::max(1, static_cast<int>(std::min(sub.x * (digit >= 10 ? 0.83f : 1.0f), sub.y * 0.78f))),
                     digit == matching ? Color{"205242"} : Color{"53655d"});
             }
         }
         if (id == selected) {
-            draw_rect(square.grow(-2.0f), Color{"3b8e71"}, false, 2.5f);
+            canvas.draw_rect(square.grow(-2.0f), Color{"3b8e71"}, false, 2.5f);
         }
         if (id == effect_cell && pulse > 0 &&
             (effect == Feedback::CheckCorrect || effect == Feedback::CheckWrong || effect == Feedback::Revealed)) {
@@ -386,37 +465,54 @@ void GrideliumApp::draw_board() {
             Color mark = effect == Feedback::CheckWrong ? errors : focus;
             mark.a = pulse;
             if (effect == Feedback::CheckWrong) {
-                draw_line(point + Vector2(-5, -5), point + Vector2(5, 5), mark, 2.5, true);
-                draw_line(point + Vector2(5, -5), point + Vector2(-5, 5), mark, 2.5, true);
+                canvas.draw_line(point + Vector2(-5, -5), point + Vector2(5, 5), mark, 2.5, true);
+                canvas.draw_line(point + Vector2(5, -5), point + Vector2(-5, 5), mark, 2.5, true);
             } else {
-                draw_polyline(PackedVector2Array({point + Vector2(-6, 0), point + Vector2(-1, 5),
+                canvas.draw_polyline(PackedVector2Array({point + Vector2(-6, 0), point + Vector2(-1, 5),
                     point + Vector2(7, -5)}), mark, 2.5, true);
             }
         }
     }
-    const auto draw_grid_lines = [&](bool bold) {
+    for (const bool bold : {false, true}) {
         const Color ink = bold ? palette.bold : palette.fine;
         const float width = bold ? 3.0f : 1.0f;
-        for (int line = 0; line <= 9; ++line) {
-            if ((line % 3 == 0) != bold) {
-                continue;
+        for (int line = 0; line <= size; ++line) {
+            const float edge = std::clamp(step * line - (bold ? 1.0f : 0.0f), 0.0f, layout.board.size.x - width);
+            if ((line % columns == 0) == bold) {
+                canvas.draw_rect(Rect2(origin + Vector2(edge, 0), Vector2(width, layout.board.size.y)), ink);
             }
-            const float edge = step * line - (bold ? 1.0f : 0.0f);
-            draw_rect(Rect2(layout.board.position + Vector2(edge, 0), Vector2(width, layout.board.size.y)), ink);
-            draw_rect(Rect2(layout.board.position + Vector2(0, edge), Vector2(layout.board.size.x, width)), ink);
+            if ((line % rows == 0) == bold) {
+                canvas.draw_rect(Rect2(origin + Vector2(0, edge), Vector2(layout.board.size.x, width)), ink);
+            }
         }
-    };
-    draw_grid_lines(false);
-    draw_grid_lines(true);
+    }
+    if (press && press->dragging) {
+        const int target = cell_at(pointer);
+        if (accepts_drop(press->target, target, press->note)) {
+            const Rect2 square(origin + Vector2(step * (target % size), step * (target / size)), Vector2(step, step));
+            canvas.draw_rect(square.grow(-3), copper, false, 3);
+        }
+    }
+}
 
+void GrideliumApp::draw_board() {
+    if (!session || session->paused()) {
+        return;
+    }
+    const auto layout = game_layout();
+    const auto& data = session->state();
+    const auto now = now_ms();
+    const auto palette = board_colors(board_theme);
+    fill_panel(layout.board_view.grow(9), palette.panel, palette.rim, 13);
     const float scale = layout.rail_scale;
-    const auto top = layout.board.position - Vector2(0, 25 * scale);
+    const auto top = layout.board_view.position - Vector2(0, 25 * scale);
     if (playing_preset) {
         const auto* mission = campaign::find_mission(playing_mission_id);
         draw_text_at(chapter_name(board_theme) + "  /  " + mission_name(mission->number)
             + "  /  " + campaign_preset_name(*playing_preset), top, scaled_font(19, scale), mint);
     } else if (!tutorial_playing) {
-        draw_text_at(difficulty_name(data.puzzle.difficulty) + "  /  " + assistance_name(data.preset),
+        draw_text_at(format_name(data.puzzle.format) + "  /  " + difficulty_name(data.puzzle.difficulty)
+            + "  /  " + assistance_name(data.preset),
             top, scaled_font(19, scale), mint);
     }
     draw_text_at(clock_text(session->elapsed_ms(now)), layout.rail.position - Vector2(0, 23 * scale),
@@ -426,7 +522,7 @@ void GrideliumApp::draw_board() {
     const auto draw_mode = [this, scale](TargetKind kind, const String& title, bool active = false) {
         draw_target({kind, 0, target_rect(kind)}, title, scale, active);
     };
-    for (int digit = 1; digit <= 9; ++digit) {
+    for (int digit = 1; digit <= side(data.puzzle.format); ++digit) {
         draw_target({TargetKind::Digit, digit, target_rect(TargetKind::Digit, digit)}, digit_string(digit), scale);
     }
     const auto chosen = String::utf8("✓  ");
@@ -440,14 +536,29 @@ void GrideliumApp::draw_board() {
     draw_mode(TargetKind::Pause, text("PAUSE"));
     if (tutorial_playing) {
         draw_tutorial_hint();
+    } else if (data.puzzle.format != Format::Classic) {
+        draw_mode(TargetKind::Fit, text("BOARD_FIT"));
+        draw_text_at(text("BOARD_ZOOM_HINT"), layout.rail.position + Vector2(1, 425 * scale),
+            scaled_font(13, scale), subtle);
+        if (decimal_input) {
+            const char* mode = "BOARD_ENTER_DIGIT";
+            if (decimal_input->action == ActionKind::AddNote) mode = "BOARD_ENTER_NOTE";
+            if (decimal_input->action == ActionKind::RemoveNote) mode = "BOARD_ENTER_REMOVE";
+            const auto value = decimal_input->length ? digit_string(decimal_input->value) : String::utf8("…");
+            draw_text_at(text(mode) + "  " + value, layout.rail.position + Vector2(1, 452 * scale),
+                scaled_font(18, scale), mint);
+        } else {
+            draw_text_at(text("BOARD_ENTER_HINT"), layout.rail.position + Vector2(1, 452 * scale),
+                scaled_font(13, scale), subtle);
+        }
     } else {
         draw_text_at(text(settings.drag_digits ? "DRAG_DIGITS_HINT" : "DRAG_HINT"),
             layout.rail.position + Vector2(1, 428 * scale), scaled_font(15, scale), subtle);
         draw_text_at(text("KEY_HINT"), layout.rail.position + Vector2(1, 452 * scale), scaled_font(13, scale), subtle);
     }
     if (incorrect_until_ms > now) {
-        const auto notice = Rect2(layout.board.position + Vector2(0, layout.board.size.y + 16 * scale),
-            Vector2(layout.board.size.x, 34 * scale));
+        const auto notice = Rect2(layout.board_view.position + Vector2(0, layout.board_view.size.y + 16 * scale),
+            Vector2(layout.board_view.size.x, 34 * scale));
         Color transient = copper;
         transient.a = std::min(1.0f, static_cast<float>(incorrect_until_ms - now) / 500.0f);
         draw_centered(text("INCORRECT"), notice, scaled_font(18, scale), transient);
@@ -458,11 +569,6 @@ void GrideliumApp::draw_board() {
     }
     if (press && press->dragging && target_enabled(press->target.kind)) {
         const auto& drag = press->target;
-        const auto target = cell_at(pointer);
-        if (accepts_drop(drag, target, press->note)) {
-            const Rect2 square(layout.board.position + Vector2(step * (target % 9), step * (target / 9)), Vector2(step, step));
-            draw_rect(square.grow(-3), copper, false, 3);
-        }
         String title;
         switch (drag.kind) {
         case TargetKind::Digit: title = digit_string(drag.digit); break;
@@ -472,7 +578,8 @@ void GrideliumApp::draw_board() {
         default: break;
         }
         const auto size = Vector2(130, 38) * scale;
-        const auto position = pointer + Vector2(15, 12) * scale;
+        const auto position = layout.board_view.has_point(pointer)
+            ? layout.rail.position + Vector2(0, 460 * scale) : pointer + Vector2(15, 12) * scale;
         const Rect2 chip(Vector2(std::clamp(position.x, 0.0f, std::max(0.0f, get_size().x - size.x)),
             std::clamp(position.y, 0.0f, std::max(0.0f, get_size().y - size.y))), size);
         fill_panel(chip, Color{"294b49"}, mint, 7);
@@ -480,49 +587,16 @@ void GrideliumApp::draw_board() {
     }
 }
 
-void GrideliumApp::draw_workshop() {
-    const auto window = get_size();
-    const auto form = form_frame ? form_frame->get_rect() : Rect2(48, 112, 420, 0);
-    const float gap = std::clamp(window.x * 0.036f, 24.0f, 46.0f);
-    const float left = form.position.x + form.size.x + gap;
-    const float top = std::max(96.0f, form.position.y + 4.0f);
-    const float region_width = window.x - left - gap;
-    const float available_height = window.y - top - 26.0f;
-    if (region_width <= 0 || available_height <= 0) {
-        return;
-    }
-    const auto* model = print_ink.pages.empty() ? nullptr :
-        &print_ink.pages[std::min(print_page, print_ink.pages.size() - 1)];
-    const auto paper = model ? Vector2(model->size.width_mm, model->size.height_mm) : Vector2(210, 297);
-    const float pixels_per_mm = std::min(region_width / paper.x, available_height / paper.y);
-    const auto size = (paper * pixels_per_mm).round();
-    const Rect2 page(Vector2(std::round(left + (region_width - size.x) * 0.5f), std::round(top)), size);
-    draw_rect(Rect2(page.position + Vector2(7, 8), page.size), Color(0.0, 0.0, 0.0, 0.29f));
-    draw_rect(page, Color{"ffffff"});
-    if (!model) {
-        draw_multiline_string(ThemeDB::get_singleton()->get_fallback_font(),
-            Vector2(page.position.x + 12, page.get_center().y), text("PREVIEW_EMPTY"),
-            HORIZONTAL_ALIGNMENT_CENTER, std::max(1.0f, page.size.x - 24), 14, -1, Color{"4a5c5b"});
-        return;
-    }
-    const int texture_width = static_cast<int>(page.size.x);
-    if (print_texture.is_null() || print_texture_width != texture_width || print_texture_page != print_page) {
-        print_texture = ink_page_texture(*model, texture_width);
-        print_texture_width = texture_width;
-        print_texture_page = print_page;
-    }
-    if (print_texture.is_valid()) draw_texture_rect(print_texture, page, false);
-}
-
 int GrideliumApp::cell_at(Vector2 cursor) const {
-    const auto board = game_layout().board;
-    if (!board.has_point(cursor)) {
+    const auto layout = game_layout();
+    if (!layout.board_view.has_point(cursor)) {
         return -1;
     }
-    const auto relative = (cursor - board.position) / (board.size.x / 9.0f);
-    const int row = std::clamp(static_cast<int>(relative.y), 0, 8);
-    const int column = std::clamp(static_cast<int>(relative.x), 0, 8);
-    return row * 9 + column;
+    const int size = side(board_format());
+    const auto relative = (cursor - layout.board.position) / (layout.board.size.x / size);
+    const int row = std::clamp(static_cast<int>(relative.y), 0, size - 1);
+    const int column = std::clamp(static_cast<int>(relative.x), 0, size - 1);
+    return row * size + column;
 }
 
 int GrideliumApp::note_at(int cell, Vector2 cursor) const {
@@ -530,16 +604,20 @@ int GrideliumApp::note_at(int cell, Vector2 cursor) const {
         return 0;
     }
     const auto board = game_layout().board;
-    const float step = board.size.x / 9.0f;
-    const auto xy = (cursor - board.position) / step - Vector2(cell % 9, cell / 9);
-    const int col = std::clamp(static_cast<int>(xy.x * 3), 0, 2);
-    const int row = std::clamp(static_cast<int>(xy.y * 3), 0, 2);
-    const int digit = row * 3 + col + 1;
+    const Format format = board_format();
+    const int size = side(format);
+    const int columns = block_columns(format);
+    const int rows = block_rows(format);
+    const float step = board.size.x / size;
+    const auto xy = (cursor - board.position) / step - Vector2(cell % size, cell / size);
+    const int col = std::clamp(static_cast<int>(xy.x * columns), 0, columns - 1);
+    const int row = std::clamp(static_cast<int>(xy.y * rows), 0, rows - 1);
+    const int digit = row * columns + col + 1;
     if ((session->state().cells[cell].notes & (1u << digit)) == 0) {
         return 0;
     }
-    const auto center = Vector2((col + 0.5f) / 3, (row + 0.5f) / 3);
-    return std::abs(xy.x - center.x) <= 0.13f && std::abs(xy.y - center.y) <= 0.15f ? digit : 0;
+    const auto center = Vector2((col + 0.5f) / columns, (row + 0.5f) / rows);
+    return std::abs(xy.x - center.x) <= 0.43f / columns && std::abs(xy.y - center.y) <= 0.45f / rows ? digit : 0;
 }
 
 int GrideliumApp::value_at(int cell, Vector2 cursor) const {
@@ -551,9 +629,11 @@ int GrideliumApp::value_at(int cell, Vector2 cursor) const {
         return note_at(cell, cursor);
     }
     const auto board = game_layout().board;
-    const float step = board.size.x / 9.0f;
-    const auto xy = (cursor - board.position) / step - Vector2(cell % 9, cell / 9);
-    return std::abs(xy.x - 0.5f) <= 0.27f && std::abs(xy.y - 0.5f) <= 0.36f ? value : 0;
+    const int size = side(board_format());
+    const float step = board.size.x / size;
+    const auto xy = (cursor - board.position) / step - Vector2(cell % size, cell / size);
+    return std::abs(xy.x - 0.5f) <= (value >= 10 ? 0.37f : 0.27f)
+        && std::abs(xy.y - 0.5f) <= 0.36f ? value : 0;
 }
 
 void GrideliumApp::_input(const Ref<InputEvent>& event) {
@@ -569,6 +649,10 @@ void GrideliumApp::_input(const Ref<InputEvent>& event) {
         return;
     }
     const Ref<InputEventKey> key = event;
+    if (key.is_valid() && handle_preview_key(key)) {
+        get_viewport()->set_input_as_handled();
+        return;
+    }
     if (key.is_valid() && key->is_pressed() && !key->is_echo()) {
         handle_key(key);
     }
@@ -587,6 +671,11 @@ void GrideliumApp::_input(const Ref<InputEvent>& event) {
 
 void GrideliumApp::handle_motion(const Ref<InputEventMouseMotion>& event) {
     pointer = event->get_position();
+    if (board_panning) {
+        pan_board(event->get_relative());
+        get_viewport()->set_input_as_handled();
+        return;
+    }
     const auto over = target_at(pointer);
     hover_value = over.kind == TargetKind::Digit ? over.digit : value_at(cell_at(pointer), pointer);
     if (tutorial_playing && hover_value) {
@@ -605,11 +694,45 @@ void GrideliumApp::handle_motion(const Ref<InputEventMouseMotion>& event) {
 }
 
 void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
-    const bool right = event->get_button_index() == MOUSE_BUTTON_RIGHT;
-    if (event->get_button_index() != MOUSE_BUTTON_LEFT && !right) {
+    pointer = event->get_position();
+    const auto mouse_button = event->get_button_index();
+    if (board_format() != Format::Classic) {
+        const bool on_grid = game_layout().board_view.has_point(pointer);
+        if (mouse_button == MOUSE_BUTTON_MIDDLE && (on_grid || board_panning)) {
+            board_panning = event->is_pressed();
+            press.reset();
+            decimal_input.reset();
+            hover_value = 0;
+            get_viewport()->set_input_as_handled();
+            return;
+        }
+        if (board_panning) {
+            get_viewport()->set_input_as_handled();
+            return;
+        }
+        if (on_grid && event->is_pressed() && (mouse_button == MOUSE_BUTTON_WHEEL_UP
+            || mouse_button == MOUSE_BUTTON_WHEEL_DOWN || mouse_button == MOUSE_BUTTON_WHEEL_LEFT
+            || mouse_button == MOUSE_BUTTON_WHEEL_RIGHT)) {
+            press.reset();
+            hover_value = 0;
+            if (mouse_button == MOUSE_BUTTON_WHEEL_LEFT || mouse_button == MOUSE_BUTTON_WHEEL_RIGHT) {
+                pan_board(Vector2(mouse_button == MOUSE_BUTTON_WHEEL_LEFT ? 48 : -48, 0));
+            } else {
+                const bool up = mouse_button == MOUSE_BUTTON_WHEEL_UP;
+                if (event->is_ctrl_pressed()) {
+                    zoom_board(pointer, up ? 1.25f : 0.8f);
+                } else {
+                    pan_board(event->is_shift_pressed() ? Vector2(up ? 48 : -48, 0) : Vector2(0, up ? 48 : -48));
+                }
+            }
+            get_viewport()->set_input_as_handled();
+            return;
+        }
+    }
+    const bool right = mouse_button == MOUSE_BUTTON_RIGHT;
+    if (mouse_button != MOUSE_BUTTON_LEFT && !right) {
         return;
     }
-    pointer = event->get_position();
     const auto target = target_at(pointer);
     const int cell = cell_at(pointer);
     if (!event->is_pressed()) {
@@ -632,6 +755,7 @@ void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
         get_viewport()->set_input_as_handled();
         return;
     }
+    decimal_input.reset();
     if (target.kind != TargetKind::None && (!right || target.kind == TargetKind::Digit)) {
         if (!press && target_enabled(target.kind)) {
             press = Press{target, pointer, right || pencil || event->is_ctrl_pressed(), right, false};
@@ -671,6 +795,40 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
         return;
     }
     get_viewport()->set_input_as_handled();
+    const int size = side(board_format());
+    const bool enter = key == KEY_ENTER || key == KEY_KP_ENTER;
+    const bool ctrl = event->is_ctrl_pressed();
+    const bool alt = event->is_alt_pressed();
+    if (decimal_input) {
+        auto& input = *decimal_input;
+        const int digit = physical_digit(key);
+        if (enter) {
+            const auto completed = input;
+            decimal_input.reset();
+            if (completed.length > 0 && completed.length <= 2 && completed.value > 0 && completed.value <= size) {
+                dispatch(completed.action, selected, completed.value);
+            } else if (completed.length) {
+                notify_message("BOARD_BAD_NUMBER");
+            }
+        } else if (key == KEY_BACKSPACE) {
+            if (input.length) {
+                input.value /= 10;
+                --input.length;
+            }
+        } else if (digit || key == KEY_0 || key == KEY_KP_0) {
+            if (input.length < 3) {
+                input.value = input.value * 10 + digit;
+                ++input.length;
+            }
+        } else if (key != KEY_CTRL && key != KEY_ALT && key != KEY_SHIFT) {
+            decimal_input.reset();
+            if (key == KEY_SPACE) {
+                pause();
+            }
+        }
+        queue_redraw();
+        return;
+    }
     if (key == KEY_ESCAPE && press) {
         press.reset();
         queue_redraw();
@@ -680,8 +838,13 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
         pause();
         return;
     }
-    const bool ctrl = event->is_ctrl_pressed();
-    const bool alt = event->is_alt_pressed();
+    if (size > 9 && enter) {
+        press.reset();
+        decimal_input = DecimalInput{alt ? ActionKind::RemoveNote :
+            (ctrl || pencil) ? ActionKind::AddNote : ActionKind::Enter};
+        queue_redraw();
+        return;
+    }
     if (alt && physical_digit(key) == 0) {
         return;
     }
@@ -694,7 +857,8 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
         return;
     }
     if (const int digit = physical_digit(key)) {
-        dispatch(alt ? ActionKind::RemoveNote : ctrl ? ActionKind::AddNote : ActionKind::Enter, selected, digit);
+        dispatch(alt ? ActionKind::RemoveNote :
+            (ctrl || (size > 9 && pencil)) ? ActionKind::AddNote : ActionKind::Enter, selected, digit);
         return;
     }
     if (ctrl || alt) {
@@ -702,10 +866,27 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
     }
     int new_cell = selected;
     switch (key) {
-    case KEY_UP: new_cell = selected >= 9 ? selected - 9 : selected; break;
-    case KEY_DOWN: new_cell = selected < 72 ? selected + 9 : selected; break;
-    case KEY_LEFT: new_cell = selected % 9 > 0 ? selected - 1 : selected; break;
-    case KEY_RIGHT: new_cell = selected % 9 < 8 ? selected + 1 : selected; break;
+    case KEY_UP: new_cell = selected >= size ? selected - size : selected; break;
+    case KEY_DOWN: new_cell = selected < size * (size - 1) ? selected + size : selected; break;
+    case KEY_LEFT: new_cell = selected % size > 0 ? selected - 1 : selected; break;
+    case KEY_RIGHT: new_cell = selected % size < size - 1 ? selected + 1 : selected; break;
+    case KEY_F:
+        if (size > 9) perform_target(Target{TargetKind::Fit}, selected, false);
+        break;
+    case KEY_EQUAL:
+    case KEY_KP_ADD:
+        if (size > 9) {
+            zoom_board(game_layout().board_view.get_center(), 1.25f);
+            show_selected_cell();
+        }
+        break;
+    case KEY_MINUS:
+    case KEY_KP_SUBTRACT:
+        if (size > 9) {
+            zoom_board(game_layout().board_view.get_center(), 0.8f);
+            show_selected_cell();
+        }
+        break;
     case KEY_BACKSPACE:
     case KEY_DELETE:
     case KEY_E: dispatch(ActionKind::Erase, selected); break;
@@ -729,6 +910,7 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
     }
     if (new_cell != selected) {
         selected = new_cell;
+        show_selected_cell();
         hover_value = 0;
         keyboard_value = 0;
     }
@@ -756,6 +938,11 @@ void GrideliumApp::perform_target(Target target, int cell, bool note) {
     case TargetKind::Undo: dispatch(ActionKind::Undo); break;
     case TargetKind::Redo: dispatch(ActionKind::Redo); break;
     case TargetKind::Pause: pause(); break;
+    case TargetKind::Fit:
+        board_zoom = 1.0f;
+        board_offset = {};
+        update_grid_view();
+        break;
     default: break;
     }
 }

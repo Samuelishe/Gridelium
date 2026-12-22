@@ -135,11 +135,13 @@ std::uint32_t checksum(std::string_view text) {
     return result;
 }
 
-std::string encode(std::string_view kind, std::string payload) {
-    return "GRIDELIUM " + std::string(kind) + " 1 " + std::to_string(checksum(payload)) + "\n" + payload;
+std::string encode(std::string_view kind, std::string payload, int version = 1) {
+    return "GRIDELIUM " + std::string(kind) + " " + std::to_string(version) + " "
+        + std::to_string(checksum(payload)) + "\n" + payload;
 }
 
-std::expected<std::string_view, std::error_code> decode(std::string_view kind, std::string_view record) {
+std::expected<std::string_view, std::error_code> decode(std::string_view kind, std::string_view record,
+                                                       int* read_version = nullptr, int max_version = 1) {
     const auto boundary = record.find('\n');
     if (boundary == std::string_view::npos || boundary > 64) {
         return failure(corrupted);
@@ -155,11 +157,14 @@ std::expected<std::string_view, std::error_code> decode(std::string_view kind, s
         || !read_number(header, version)) {
         return failure(corrupted);
     }
-    if (version != 1) {
+    if (version < 1 || version > max_version) {
         return failure(std::errc::protocol_not_supported);
     }
     if (!read_number(header, expected_checksum) || expected_checksum != checksum(payload)) {
         return failure(corrupted);
+    }
+    if (read_version) {
+        *read_version = version;
     }
     return payload;
 }
@@ -191,10 +196,11 @@ std::expected<Settings, std::error_code> parse_settings(std::string_view record)
     return settings;
 }
 
-bool read_cell(std::istream& input, Cell& cell) {
+bool read_cell(std::istream& input, Cell& cell, int side_length) {
     int value = 0;
-    if (!read_number(input, value) || value < 0 || value > 9
-        || !read_number(input, cell.notes) || (cell.notes & ~0x03fe) != 0
+    const auto notes_mask = (std::uint32_t{1} << (side_length + 1)) - 2;
+    if (!read_number(input, value) || value < 0 || value > side_length
+        || !read_number(input, cell.notes) || (cell.notes & ~notes_mask) != 0
         || !read_bool(input, cell.confirmed)) {
         return false;
     }
@@ -206,7 +212,17 @@ void write_cell(std::ostream& output, const Cell& cell) {
     output << static_cast<int>(cell.value) << ' ' << cell.notes << ' ' << cell.confirmed << ' ';
 }
 
-bool read_grid(std::istream& input, Grid& grid) {
+bool read_grid(std::istream& input, Grid& grid, int side_length, bool decimal) {
+    if (decimal) {
+        for (auto& digit : grid) {
+            int value = 0;
+            if (!read_number(input, value) || value < 0 || value > side_length) {
+                return false;
+            }
+            digit = static_cast<std::uint8_t>(value);
+        }
+        return true;
+    }
     std::string digits;
     if (!(input >> digits) || digits.size() != grid.size()) {
         return false;
@@ -220,9 +236,13 @@ bool read_grid(std::istream& input, Grid& grid) {
     return true;
 }
 
-void write_grid(std::ostream& output, const Grid& grid) {
+void write_grid(std::ostream& output, const Grid& grid, bool decimal) {
     for (const auto value : grid) {
-        output << static_cast<char>('0' + value);
+        if (decimal) {
+            output << static_cast<int>(value) << ' ';
+        } else {
+            output << static_cast<char>('0' + value);
+        }
     }
     output << '\n';
 }
@@ -269,6 +289,9 @@ void write_summary(std::ostream& output, const ResultSummary& summary) {
 }
 
 bool solved(const SessionSnapshot& snapshot) {
+    if (snapshot.cells.size() != snapshot.puzzle.solution.size() || snapshot.cells.empty()) {
+        return false;
+    }
     for (std::size_t cell = 0; cell < snapshot.cells.size(); ++cell) {
         if (snapshot.cells[cell].value != snapshot.puzzle.solution[cell]) {
             return false;
@@ -278,7 +301,8 @@ bool solved(const SessionSnapshot& snapshot) {
 }
 
 std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
-    const auto payload = decode("PLAY", record);
+    int version = 0;
+    const auto payload = decode("PLAY", record, &version, 2);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -308,8 +332,27 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     }
     SessionSnapshot snapshot{};
     ResultSummary summary{};
-    if (!read_summary(input, summary) || !read_number(input, snapshot.puzzle.seed)
-        || !read_grid(input, snapshot.puzzle.givens) || !read_grid(input, snapshot.puzzle.solution)) {
+    if (!read_summary(input, summary) || !read_number(input, snapshot.puzzle.seed)) {
+        return failure(corrupted);
+    }
+    if (version == 2) {
+        int format = 0;
+        if (!read_number(input, format) || !valid_format(static_cast<Format>(format))
+            || !read_number(input, snapshot.puzzle.generation)) {
+            return failure(corrupted);
+        }
+        snapshot.puzzle.format = static_cast<Format>(format);
+        if (snapshot.puzzle.generation != generation_for(snapshot.puzzle.format)) {
+            return failure(std::errc::protocol_not_supported);
+        }
+    }
+    const auto size = cells(snapshot.puzzle.format);
+    const auto side_length = side(snapshot.puzzle.format);
+    snapshot.cells.resize(size);
+    snapshot.puzzle.givens.resize(size);
+    snapshot.puzzle.solution.resize(size);
+    if (!read_grid(input, snapshot.puzzle.givens, side_length, version == 2)
+        || !read_grid(input, snapshot.puzzle.solution, side_length, version == 2)) {
         return failure(corrupted);
     }
     snapshot.puzzle.difficulty = summary.difficulty;
@@ -319,7 +362,7 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     snapshot.reveals_used = summary.reveals_used;
     snapshot.elapsed_ms = summary.elapsed_ms;
     for (auto& cell : snapshot.cells) {
-        if (!read_cell(input, cell)) {
+        if (!read_cell(input, cell, side_length)) {
             return failure(corrupted);
         }
     }
@@ -331,8 +374,8 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     snapshot.history.reserve(entries);
     for (std::size_t i = 0; i < entries; ++i) {
         Edit edit{};
-        if (!read_number(input, edit.cell) || edit.cell < 0 || edit.cell >= 81
-            || !read_cell(input, edit.before) || !read_cell(input, edit.after)) {
+        if (!read_number(input, edit.cell) || edit.cell < 0 || edit.cell >= size
+            || !read_cell(input, edit.before, side_length) || !read_cell(input, edit.after, side_length)) {
             return failure(corrupted);
         }
         snapshot.history.push_back(edit);
@@ -348,6 +391,7 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
 }
 
 std::string write_play(const std::optional<ResultSummary>& result, const SessionSnapshot* snapshot) {
+    const bool extended = snapshot && snapshot->puzzle.format != Format::Classic;
     std::ostringstream output;
     output.imbue(std::locale::classic());
     output << result.has_value() << '\n';
@@ -358,8 +402,11 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
     if (snapshot) {
         write_summary(output, summarize(*snapshot));
         output << snapshot->puzzle.seed << '\n';
-        write_grid(output, snapshot->puzzle.givens);
-        write_grid(output, snapshot->puzzle.solution);
+        if (extended) {
+            output << side(snapshot->puzzle.format) << ' ' << snapshot->puzzle.generation << '\n';
+        }
+        write_grid(output, snapshot->puzzle.givens, extended);
+        write_grid(output, snapshot->puzzle.solution, extended);
         for (const auto& cell : snapshot->cells) {
             write_cell(output, cell);
         }
@@ -371,7 +418,7 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
             output << '\n';
         }
     }
-    return encode("PLAY", output.str());
+    return encode("PLAY", output.str(), extended ? 2 : 1);
 }
 
 template<class T>
@@ -457,13 +504,13 @@ std::expected<std::string, std::error_code> platform::read_record(const std::fil
     return read_file(path, size_limit);
 }
 
-std::string platform::pack_record(std::string_view kind, std::string payload) {
-    return encode(kind, std::move(payload));
+std::string platform::pack_record(std::string_view kind, std::string payload, int version) {
+    return encode(kind, std::move(payload), version);
 }
 
 std::expected<std::string_view, std::error_code> platform::unpack_record(std::string_view kind,
-                                                                         std::string_view record) {
-    return decode(kind, record);
+    std::string_view record, int* version, int max_version) {
+    return decode(kind, record, version, max_version);
 }
 
 std::expected<void, std::error_code> platform::atomic_write(const std::filesystem::path& path, std::string_view data) {
@@ -608,7 +655,8 @@ std::expected<std::optional<Session>, std::error_code> Storage::load_session() c
 }
 
 std::expected<void, std::error_code> Storage::save_session(const SessionSnapshot& snapshot) const {
-    if (snapshot.history.size() > platform::max_session_history || solved(snapshot) || !Session::restore(snapshot)) {
+    if (snapshot.puzzle.format != Format::Classic || snapshot.history.size() > platform::max_session_history
+        || solved(snapshot) || !Session::restore(snapshot)) {
         return failure(std::errc::invalid_argument);
     }
     std::error_code error;
@@ -631,7 +679,7 @@ std::expected<void, std::error_code> Storage::save_session(const SessionSnapshot
 }
 
 std::expected<void, std::error_code> Storage::finish_session(const SessionSnapshot& snapshot) const {
-    if (!valid_solution(snapshot.puzzle.solution) || !solved(snapshot)) {
+    if (snapshot.puzzle.format != Format::Classic || !valid_solution(snapshot.puzzle.solution) || !solved(snapshot)) {
         return failure(std::errc::invalid_argument);
     }
     std::error_code error;

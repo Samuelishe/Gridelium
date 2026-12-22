@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'Workshop', 'All')]
+    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'Workshop', 'WorkshopR5', 'LargeBoards', 'All')]
     [string] $Scenario = 'All',
     [switch] $UsePackage
 )
@@ -15,6 +15,8 @@ $package = Join-Path $project 'out/windows-x64/Gridelium.exe'
 $nativeArtifactFolder = switch ($Scenario) {
     'Workshop' { '.local/r4-native/' }
     'Campaign' { '.local/r3-native/' }
+    'LargeBoards' { '.local/r5-native/' }
+    'WorkshopR5' { '.local/r5-native/' }
     default { '.local/r2-native/' }
 }
 $artifact = Join-Path $project ($nativeArtifactFolder + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + "-$PID")
@@ -95,10 +97,18 @@ function Click-Name([string] $Name) {
 function Click-Key([string] $Key) { Click-Name (T $Key) }
 
 function Field-Text([string] $Key, [string] $Value) {
-    Click-Key $Key
+    $control = Require-NativeElement $script:window (T $Key) -Interactive
+    Click-NativeElement $script:window $control
+    Wait-Until { $control.Current.HasKeyboardFocus } "The field $Key did not receive keyboard focus."
     Press-NativeKey $script:window 65 17
     if ($Value.Length -eq 0) { Press-NativeKey $script:window 8 }
     else { [GrideliumNative]::TypeText($Value) }
+    $pattern = $null
+    if ($control.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+        Wait-Until { $pattern.Current.Value -ceq $Value } "The field $Key did not receive the requested text."
+    } else {
+        Start-Sleep -Milliseconds 150
+    }
 }
 function Choose([string] $Field, [string] $Value) {
     Click-Key $Field
@@ -124,48 +134,72 @@ function Player-File([string] $Id) { Join-Path $data "profiles/$Id/player.gsv" }
 
 function Read-Player([string] $Id) {
     $lines = Read-TestDataLines (Player-File $Id)
-    if ($lines[3] -eq '0') {
-        return @{ Preferences = $lines[2]; Active = $false; Results = [int]$lines[4] }
+    $extra = [int]($lines[0] -like 'GRIDELIUM PLAYER 2 *')
+    if ($lines[3 + $extra] -eq '0') {
+        return @{ Preferences = $lines[2]; Active = $false; Results = [int]$lines[4 + $extra] }
     }
     $end = [array]::IndexOf($lines, '"')
-    if ($lines[3] -ne '1' -or $end -lt 13) { throw 'Unexpected player snapshot record.' }
+    if ($lines[3 + $extra] -ne '1' -or $end -lt (13 + $extra)) { throw 'Unexpected player snapshot record.' }
+    $extended = $lines[4 + $extra] -like '*"GRIDELIUM PLAY 2 *'
+    $grid = 9 + $extra + [int]$extended
     @{
         Preferences = $lines[2]
         Active = $true
-        Attempt = $lines[4].Split(' ')[0]
-        Policy = $lines[7]
-        Code = $lines[8]
-        Givens = $lines[9]
-        Solution = $lines[10]
-        Cells = (-split $lines[11].Trim())
-        History = $lines[12..($end-1)] -join '|'
+        Attempt = $lines[4 + $extra].Split(' ')[0]
+        Policy = $lines[7 + $extra]
+        Code = $lines[8 + $extra]
+        Format = if ($extended) { [int]$lines[$grid - 1].Split(' ')[0] } else { 9 }
+        Givens = if ($extended) { @((-split $lines[$grid].Trim()) | ForEach-Object { [int]$_ }) } else { $lines[$grid] }
+        Solution = if ($extended) { @((-split $lines[$grid + 1].Trim()) | ForEach-Object { [int]$_ }) } else { $lines[$grid + 1] }
+        Cells = (-split $lines[$grid + 2].Trim())
+        History = $lines[($grid + 3)..($end-1)] -join '|'
         Results = [int]$lines[$end+1]
     }
 }
 
-function Game-Geometry {
+function Game-Geometry([int] $Size = 9) {
     $client = Get-NativeClient $script:window
     $scale = [Math]::Max(0.70, [Math]::Min(1.22, $client.Height / 720.0))
     $rail = [Math]::Round(306 * $scale)
     $gap = [Math]::Round(32 * $scale)
-    $available = [Math]::Min(810, [Math]::Min(
-        $client.Height - 136*$scale, $client.Width - $rail - $gap - 64*$scale))
-    $side = [Math]::Floor($available/9)*9
+    $available = [Math]::Min($client.Height - 136*$scale, $client.Width - $rail - $gap - 64*$scale)
+    if ($Size -eq 9) { $available = [Math]::Min(810, $available) }
+    $side = [Math]::Floor($available/$Size)*$Size
     @{
         X = $client.X + [Math]::Round(($client.Width-$side-$rail-$gap)*0.5)
         Y = $client.Y + [Math]::Round(($client.Height-[Math]::Max($side,503*$scale))*0.5+15*$scale)
-        Step = $side/9
+        Step = $side/$Size
+        Scale = $scale
+        Side = $side
+        Rail = $rail
+        RailX = $client.X + [Math]::Round(($client.Width-$side-$rail-$gap)*0.5) + $side + $gap
         ToolX = [Math]::Round(($client.Width-$side-$rail-$gap)*0.5) + $side + $gap + [Math]::Round(72*$scale)
         ToolY = [Math]::Round(($client.Height-[Math]::Max($side,503*$scale))*0.5+15*$scale) + [Math]::Round(266*$scale)
     }
 }
-function Cell([int] $Index) {
-    $board = Game-Geometry
-    Click-NativePoint $script:window (
-        $board.X + ($Index%9+0.5)*$board.Step
-    ) (
-        $board.Y + ([Math]::Floor($Index/9)+0.5)*$board.Step
-    )
+function Cell([int] $Index, [int] $Size = 9) {
+    $board = Game-Geometry $Size
+    $left = $board.X + ($Index % $Size) * $board.Step
+    $top = $board.Y + [Math]::Floor($Index / $Size) * $board.Step
+    $sample = [Drawing.Bitmap]::new(1, 1)
+    $graphics = [Drawing.Graphics]::FromImage($sample)
+    try {
+        for ($attempt = 0; $attempt -lt 3; $attempt++) {
+            Click-NativePoint $script:window ([int]($left + $board.Step / 2)) ([int]($top + $board.Step / 2))
+            for ($frame = 0; $frame -lt 6; $frame++) {
+                $graphics.CopyFromScreen([int]($left + $board.Step * 0.15),
+                    [int]($top + $board.Step * 0.16), 0, 0, $sample.Size)
+                $color = $sample.GetPixel(0, 0)
+                $rgb = '{0:x2}{1:x2}{2:x2}' -f $color.R, $color.G, $color.B
+                if ($rgb -in @('bbd9c2', 'a9c8ed', 'eaaed4', 'e7c9a5')) { return }
+                Start-Sleep -Milliseconds 25
+            }
+        }
+        throw "The board did not select cell $Index at the expected position."
+    } finally {
+        $graphics.Dispose()
+        $sample.Dispose()
+    }
 }
 
 function Open-Player([string] $Current, [string] $Next) {
@@ -182,6 +216,7 @@ function Create-First([string] $Name) {
 function New-Game {
     Click-Key 'PLAY'
     Click-Key 'START'
+    Wait-FittedBoard 9
 }
 function Pause-Game {
     Press-NativeKey $script:window 32
@@ -207,6 +242,7 @@ function Test-Profiles {
     $aBlank = @(0..80 | Where-Object {$aStart.Givens[$_] -eq '0'})
     Cell $aBlank[0]
     Press-NativeKey $script:window 49 17
+    Wait-Until { (Read-Player $a).Cells[3*$aBlank[0]+1] -eq '2' } 'Player A candidate was not saved.'
     Cell $aBlank[1]
     Press-NativeKey $script:window (48 + [int]([string]$aStart.Solution[$aBlank[1]]))
     Cell $aBlank[2]
@@ -420,17 +456,28 @@ function Assert-A4Grid([string] $Image, [double] $GridMm) {
     try {
         $paperLeft = -1
         $paperRight = -1
-        for ($x = [int]($bitmap.Width / 2); $x -lt $bitmap.Width; $x++) {
-            $pixel = $bitmap.GetPixel($x, 132)
-            if ($pixel.R -gt 242 -and $pixel.G -gt 242 -and $pixel.B -gt 242) {
-                if ($paperLeft -lt 0) { $paperLeft = $x }
-                $paperRight = $x
+        $paperTop = -1
+        for ($y = 112; $y -lt 200 -and $paperTop -lt 0; $y++) {
+            $start = -1
+            for ($x = [int]($bitmap.Width / 2); $x -lt $bitmap.Width; $x++) {
+                $pixel = $bitmap.GetPixel($x, $y)
+                if ($pixel.R -gt 242 -and $pixel.G -gt 242 -and $pixel.B -gt 242) {
+                    if ($start -lt 0) { $start = $x }
+                } else {
+                    if ($start -ge 0 -and $x - $start -ge 100) {
+                        $paperLeft = $start
+                        $paperRight = $x - 1
+                        $paperTop = $y
+                        break
+                    }
+                    $start = -1
+                }
             }
         }
         Assert ($paperLeft -ge 0 -and $paperRight -gt $paperLeft) "A4 page is absent from $Image."
         $scale = ($paperRight - $paperLeft + 1) / 210.0
         $left = $paperLeft + (210.0 - $GridMm) / 2 * $scale
-        $top = 116.0 + 57.0 * $scale
+        $top = $paperTop + 57.0 * $scale
         $step = $GridMm * $scale / 9.0
         foreach ($vertical in @($false,$true)) {
             for ($edge = 0; $edge -le 9; $edge++) {
@@ -451,6 +498,19 @@ function Assert-A4Grid([string] $Image, [double] $GridMm) {
     } finally {
         $bitmap.Dispose()
     }
+}
+
+function Set-QuickPreviewDisplay([string] $Mode) {
+    Click-Key 'WORK_BACK'
+    Click-Key 'MENU'
+    Click-Key 'SETTINGS'
+    Choose 'WINDOW_MODE' (T $Mode)
+    Click-Key 'SAVE_SETTINGS'
+    Click-Key 'CONFIRM'
+    Click-Key 'MENU'
+    Click-Key 'WORKSHOP'
+    Click-Key 'WORK_QUICK'
+    Wait-QuickOutput
 }
 
 function Test-Presentation {
@@ -499,26 +559,32 @@ function Test-Presentation {
     Click-Key 'MENU'
     Click-Key 'WORKSHOP'
     Click-Key 'WORK_QUICK'
-    Click-Key 'ADVANCED'
+    Click-NativeElement $script:window (Get-QuickFormControl 'ADVANCED')
     Set-QuickPuzzleCode '91823'
-    Click-Key 'GENERATE'
-    Require-NativeElement $script:window (T 'COPY_CODE') | Out-Null
-    Click-Key 'ADVANCED'
-    Click-Key 'INCLUDE_ANSWER'
+    Wait-QuickOutput
+    Click-NativeElement $script:window (Get-QuickFormControl 'ADVANCED')
+    Click-NativeElement $script:window (Get-QuickFormControl 'INCLUDE_ANSWER')
     Photo '12-a4-puzzle'
-    Choose-QuickPrintPage (T 'ANSWER_PAGE')
+    Go-PreviewPage 2
     Photo '13-a4-answer'
-    foreach ($size in @(@(964,541), @(1280,720), @(1366,768), @(1440,900), @(1920,1080))) {
+    foreach ($size in @(@(964,541), @(1280,720), @(1366,768), @(1440,900))) {
         Resize-Game $size[0] $size[1]
         Require-NativeElement $script:window (T 'EXPORT') -Interactive | Out-Null
         Photo "a4-$($size[0])x$($size[1])-answer"
         Assert-A4Grid "a4-$($size[0])x$($size[1])-answer" 90
-        Choose-QuickPrintPage (T 'PUZZLE_PAGE')
+        Go-PreviewPage 1
         Photo "a4-$($size[0])x$($size[1])-puzzle"
         Assert-A4Grid "a4-$($size[0])x$($size[1])-puzzle" 162
-        Choose-QuickPrintPage (T 'ANSWER_PAGE')
+        Go-PreviewPage 2
     }
-    Resize-Game 1280 720
+    Set-QuickPreviewDisplay 'FULLSCREEN'
+    Go-PreviewPage 2
+    Photo 'a4-fullscreen-answer'
+    Assert-A4Grid 'a4-fullscreen-answer' 90
+    Go-PreviewPage 1
+    Photo 'a4-fullscreen-puzzle'
+    Assert-A4Grid 'a4-fullscreen-puzzle' 162
+    Set-QuickPreviewDisplay 'WINDOWED'
     Click-Key 'EXPORT'
     Wait-Until {
         [GrideliumNative]::OwnedDialog($script:window, [uint32]$script:process.Id, (T 'EXPORT')) -ne [IntPtr]::Zero
@@ -689,6 +755,7 @@ function Start-Mission([string] $Player, [string] $Mission, [string] $Preset, [s
 }
 
 function Win-Mission([string] $Player, [hashtable] $Attempt, [int] $ExpectedPoints) {
+    Wait-FittedBoard 9
     for ($pass = 0; $pass -lt 3; $pass++) {
         if ((Read-Campaign $Player).Active[$Attempt.Mission] -ne $Attempt.Id) { break }
         try { $current = if ($pass -eq 0) { $Attempt } else { Read-CampaignAttempt $Player $Attempt.Id } }
@@ -758,6 +825,7 @@ function Test-Campaign {
     $blanks = @(0..80 | Where-Object { $third.Givens[$_] -eq '0' })
     Cell $blanks[0]
     Press-NativeKey $script:window 49 17
+    Wait-Until { (Read-CampaignAttempt $a $third.Id).Cells[3*$blanks[0]+1] -eq '2' } 'The mission note was not saved.'
     Cell $blanks[1]
     Press-NativeKey $script:window (48 + [int]([string]$third.Solution[$blanks[1]]))
     Press-NativeKey $script:window 90 17
@@ -915,8 +983,7 @@ function Test-Campaign {
     Click-Key 'MENU'
     Click-Key 'WORKSHOP'
     Click-Key 'WORK_QUICK'
-    Click-Key 'GENERATE'
-    Require-NativeElement $script:window (T 'COPY_CODE') -Interactive | Out-Null
+    Wait-QuickOutput
     Photo '16-workshop-after-campaign'
     Click-Key 'EXPORT'
     Wait-Until {
@@ -928,6 +995,128 @@ function Test-Campaign {
     Wait-Until { (Test-Path -LiteralPath $pdf) -and [IO.File]::ReadAllText($pdf).Contains('/Count 1') } `
         'The workshop did not emit a one-page PDF after campaign play.'
     Write-Host 'PASS two native players, skipped and completed tutorial, separate attempts and restored Redo, replay and records, chapter thresholds, rewards, all local ranking scopes, free play and A4 export'
+}
+
+function Enter-BoardNumber([int] $Value, [byte] $Modifier = 0) {
+    Press-NativeKey $script:window 13 $Modifier
+    foreach ($digit in "$Value".ToCharArray()) {
+        Press-NativeKey $script:window ([byte]$digit)
+    }
+    Press-NativeKey $script:window 13
+}
+
+function Wait-FittedBoard([int] $Size) {
+    $pixel = [Drawing.Bitmap]::new(1, 1)
+    $graphics = [Drawing.Graphics]::FromImage($pixel)
+    try {
+        Wait-Until {
+            $board = Game-Geometry $Size
+            $visible = $true
+            foreach ($corner in @(@(0.15, 0.15), @(($Size - 0.15), ($Size - 0.15)))) {
+                $graphics.CopyFromScreen([int]($board.X + $corner[0] * $board.Step),
+                    [int]($board.Y + $corner[1] * $board.Step), 0, 0, $pixel.Size)
+                $ink = $pixel.GetPixel(0, 0)
+                $visible = $visible -and $ink.R -gt 145 -and $ink.G -gt 155 -and $ink.B -gt 130
+            }
+            $visible
+        } "The fitted $Size grid was not rendered at both expected viewport corners." 8500
+    } finally {
+        $graphics.Dispose()
+        $pixel.Dispose()
+    }
+}
+
+function Test-LargeBoards {
+    $player = Create-First 'R5'
+    Click-Key 'SETTINGS'
+    Choose 'PANEL_MODE' (T 'PANEL_DRAG')
+    Click-Key 'SAVE_SETTINGS'
+    Click-Key 'MENU'
+    Require-NativeElement $script:window (T 'PLAY') | Out-Null
+    foreach ($size in @(12, 16)) {
+        Click-Key 'PLAY'
+        Choose 'PUZZLE_FORMAT' "${size}×${size}"
+        Click-Key 'START'
+        if ($size -eq 16) { Click-Key 'CONFIRM' }
+        Wait-Until { (Read-Player $player).Format -eq $size } "The $size grid did not start."
+        $attempt = Read-Player $player
+        $cell = 0..($attempt.Givens.Count - 1) | Where-Object {
+            $attempt.Givens[$_] -eq 0 -and $attempt.Solution[$_] -ge 10
+        } | Select-Object -First 1
+        Assert ($null -ne $cell) 'The generated puzzle had no editable double-digit cell.'
+        $solution = $attempt.Solution[$cell]
+        Cell $cell $size
+        Enter-BoardNumber $solution 17
+        $note = 1 -shl $solution
+        Wait-Until { (Read-Player $player).Cells[$cell * 3 + 1] -eq $note } 'Double-digit note was not recorded.'
+        Photo "r5-$size-note"
+
+        $before_pan = (Read-Player $player).Cells -join ' '
+        $board = Game-Geometry $size
+        $middleX = [int]($board.X + $board.Side / 2)
+        $middleY = [int]($board.Y + $board.Side / 2)
+        [GrideliumNative]::Key(17, $false)
+        try {
+            Scroll-NativeAt $script:window $middleX $middleY 2
+            Start-Sleep -Milliseconds 120
+        } finally {
+            [GrideliumNative]::Key(17, $true)
+        }
+        Drag-NativeAt $script:window $middleX $middleY ($middleX + 64) ($middleY + 48) -Pan
+        Assert (((Read-Player $player).Cells -join ' ') -eq $before_pan) 'Pan or zoom changed the grid.'
+        Photo "r5-$size-zoom"
+        Press-NativeKey $script:window 70
+        Wait-FittedBoard $size
+        Cell $cell $size
+        Press-NativeKey $script:window 13
+        Press-NativeKey $script:window 49
+        Press-NativeKey $script:window 27
+        Assert ((Read-Player $player).Cells[$cell * 3] -eq 0) 'Cancelling decimal entry changed the cell.'
+
+        $gap = 8 * $board.Scale
+        $key = ($board.Rail - 3 * $gap) / 4
+        $digitX = [int]($board.RailX + (($solution - 1) % 4) * ($key + $gap) + $key / 2)
+        $pitch = if ($size -eq 16) { 47 } else { 62 }
+        $digitY = [int]($board.Y + (70 + [Math]::Floor(($solution - 1)/4) * $pitch) * $board.Scale)
+        $cellX = [int]($board.X + ($cell % $size + 0.5) * $board.Step)
+        $cellY = [int]($board.Y + ([Math]::Floor($cell / $size) + 0.5) * $board.Step)
+        Drag-NativeAt $script:window $digitX $digitY $cellX $cellY
+        Wait-Until { (Read-Player $player).Cells[$cell * 3] -eq $solution } 'Dragging a double-digit value failed.'
+        Press-NativeKey $script:window 69
+        Wait-Until { (Read-Player $player).Cells[$cell * 3] -eq 0 } 'Erase did not remove the double-digit value.'
+        Press-NativeKey $script:window 90 17
+        Wait-Until { (Read-Player $player).Cells[$cell * 3] -eq $solution } 'Undo did not restore the double-digit value.'
+        Press-NativeKey $script:window 67
+        Wait-Until { (Read-Player $player).Cells[$cell * 3 + 2] -eq 1 } 'Check did not confirm the double-digit value.'
+        Photo "r5-$size-confirmed"
+        Pause-Game
+        if ($size -eq 12) { Click-Key 'MENU' }
+    }
+    $before = Read-Player $player
+    Stop-Game
+    Start-Game
+    Click-Key 'CONTINUE'
+    $after = Read-Player $player
+    $restored = $after.Attempt -eq $before.Attempt -and ($after.Cells -join ' ') -eq ($before.Cells -join ' ')
+    Assert $restored 'The 16×16 attempt did not survive restart.'
+    Resize-Game 964 541
+    Wait-FittedBoard 16
+    Photo 'r5-16-compact'
+    Pause-Game
+    Click-Key 'MENU'
+    Click-Key 'SETTINGS'
+    Choose 'LANGUAGE' (T 'LANG_EN')
+    Choose 'WINDOW_MODE' (T 'FULLSCREEN')
+    Click-Key 'SAVE_SETTINGS'
+    $script:language = 'en'
+    Require-NativeElement $script:window (T 'KEEP_DISPLAY') | Out-Null
+    Click-Key 'CONFIRM'
+    Click-Key 'MENU'
+    Require-NativeElement $script:window (T 'CONTINUE') -Interactive | Out-Null
+    Press-NativeKey $script:window 13
+    Wait-FittedBoard 16
+    Photo 'r5-16-fullscreen-en'
+    Write-Host 'PASS 12x12 and 16x16 native notes, pan and zoom, drag, erase, undo, check, restart, compact and English fullscreen layout'
 }
 
 try {
@@ -942,6 +1131,8 @@ try {
         if ($Scenario -eq 'CustomHelp') { Test-CustomHelp }
         if ($Scenario -eq 'Campaign') { Test-Campaign }
         if ($Scenario -eq 'Workshop') { Test-Workshop }
+        if ($Scenario -eq 'WorkshopR5') { Test-WorkshopR5 }
+        if ($Scenario -eq 'LargeBoards') { Test-LargeBoards }
     }
     Stop-Game
     $errors = Get-ChildItem -LiteralPath $artifact -Filter 'game-*.log' | Select-String -Pattern 'ERROR:'
@@ -954,7 +1145,7 @@ try {
     Write-Host "Artifacts: $artifact"
 } catch {
     Write-Host "Failure artifacts: $artifact"
-    if ($Scenario -in @('Campaign','Workshop') -and $script:process -and -not $script:process.HasExited) {
+    if ($Scenario -in @('Campaign','Workshop','WorkshopR5','LargeBoards') -and $script:process -and -not $script:process.HasExited) {
         $dialog = [GrideliumNative]::OwnedDialog($script:window, [uint32]$script:process.Id, '')
         if ($dialog -ne [IntPtr]::Zero) {
             try {

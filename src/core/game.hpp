@@ -1,33 +1,60 @@
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <stop_token>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace gridelium {
 
 inline constexpr int cell_count = 81;
 inline constexpr int generator_version = 1;
-using Grid = std::array<std::uint8_t, cell_count>;
+inline constexpr int max_side = 16;
+using Grid = std::vector<std::uint8_t>;
+
+enum class Format { Classic = 9, Large = 12, ExtraLarge = 16 };
+
+constexpr bool valid_format(Format format) {
+    return format == Format::Classic || format == Format::Large || format == Format::ExtraLarge;
+}
+
+constexpr int side(Format format) { return static_cast<int>(format); }
+constexpr int cells(Format format) { return side(format) * side(format); }
+constexpr int block_rows(Format format) { return format == Format::ExtraLarge ? 4 : 3; }
+constexpr int block_columns(Format format) { return format == Format::Classic ? 3 : 4; }
+constexpr int generation_for(Format format) { return format == Format::Classic ? generator_version : 2; }
 
 enum class Difficulty { Easy, Medium, Hard };
 
 struct Puzzle {
-    Grid givens{};
-    Grid solution{};
+    Grid givens = Grid(cell_count);
+    Grid solution = Grid(cell_count);
     Difficulty difficulty = Difficulty::Easy;
     std::uint64_t seed = 0;
+    Format format = Format::Classic;
+    int generation = generator_version;
 
     bool operator==(const Puzzle&) const = default;
 };
 
+struct PuzzleCode {
+    Format format;
+    Difficulty difficulty;
+    std::uint64_t seed;
+};
+
+[[nodiscard]] std::string puzzle_code(const Puzzle& puzzle);
+[[nodiscard]] std::optional<PuzzleCode> parse_puzzle_code(std::string_view code);
 [[nodiscard]] bool valid_solution(const Grid& grid);
+[[nodiscard]] bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness = true);
 [[nodiscard]] int count_solutions(Grid grid, int limit = 2);
 [[nodiscard]] std::optional<Difficulty> classify(Grid grid);
 [[nodiscard]] std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed,
+                                             std::stop_token stop = {});
+[[nodiscard]] std::optional<Puzzle> generate(Format format, Difficulty difficulty, std::uint64_t seed,
                                              std::stop_token stop = {});
 
 struct Assist {
@@ -45,7 +72,7 @@ enum class AssistPreset { None, Low, Medium, High, Custom };
 
 struct Cell {
     std::uint8_t value = 0;
-    std::uint16_t notes = 0;
+    std::uint32_t notes = 0;
     bool confirmed = false;
 
     bool operator==(const Cell&) const = default;
@@ -63,7 +90,7 @@ struct SessionSnapshot {
     Puzzle puzzle{};
     Assist assist{};
     AssistPreset preset = AssistPreset::None;
-    std::array<Cell, cell_count> cells{};
+    std::vector<Cell> cells = std::vector<Cell>(cell_count);
     std::vector<Edit> history;
     std::size_t cursor = 0;
     int checks_used = 0;

@@ -62,11 +62,11 @@ private:
         Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
         ProfileSaveName, ProfileCancelName, CopyCode,
         Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignChapters, CampaignMap,
-        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRankingBack, CampaignRetrySave,
+        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRankingBack, CampaignRetrySave, CancelGeneration,
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
         BookDuplicate, BookDelete, BookQuickEdit, BookPreviewBack, BookQuickCancel
     };
-    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause };
+    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause, Fit };
     struct Target {
         TargetKind kind = TargetKind::None;
         int digit = 0;
@@ -81,6 +81,7 @@ private:
     };
     struct GameLayout {
         godot::Rect2 board;
+        godot::Rect2 board_view;
         godot::Rect2 rail;
         float rail_scale;
     };
@@ -100,6 +101,7 @@ private:
         std::atomic<std::size_t> total{0};
     };
     struct QuickJob {
+        book::QuickOptions options;
         std::shared_ptr<WorkshopProgress> progress;
         std::future<std::optional<book::Book>> result;
         std::jthread worker;
@@ -122,7 +124,8 @@ private:
     void request_mission(bool continue_existing);
     void generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset,
                          std::optional<MissionRequest> mission = {},
-                         std::optional<std::uint64_t> previous_puzzle = {});
+                         std::optional<std::uint64_t> previous_puzzle = {}, Format format = Format::Classic);
+    void cancel_generation();
     void collect_generation();
     void start_puzzle();
     void start_mission(const MissionRequest& request, Puzzle puzzle);
@@ -138,7 +141,7 @@ private:
     void change_language();
     void profiles_form();
     void statistics_form();
-    void select_statistics_filter(int index, bool assistance);
+    void select_statistics_filter(int index, int filter);
     void refresh_statistics();
     void manage_profile(Command command);
     bool handle_campaign_command(Command command);
@@ -180,6 +183,12 @@ private:
     void update_print_preview();
     void print_preview();
     void select_print_page(int page);
+    void move_print_page(int direction);
+    void enter_print_page(const godot::String& value);
+    void build_print_preview_controls();
+    void layout_print_preview();
+    bool handle_preview_key(const godot::Ref<godot::InputEventKey>& key);
+    void change_print_sides(int index);
     void choose_answer(bool checked);
     void refresh_advanced(bool toggled);
     void update_preset(int index);
@@ -193,8 +202,11 @@ private:
     void quick_print_form();
     void book_library_form();
     void book_preview_form();
-    void request_quick_book();
+    void request_quick_book(bool replace);
+    void queue_quick_book();
+    void start_quick_book();
     void collect_quick_book();
+    [[nodiscard]] bool quick_book_current() const;
     void select_saved_book(int index);
     void handle_library_action(Command command);
     void open_book(book::Book book, bool dirty);
@@ -215,6 +227,7 @@ private:
     godot::String text(const char* key) const;
     godot::String assistance_name(AssistPreset preset) const;
     godot::String difficulty_name(Difficulty difficulty) const;
+    godot::String format_name(Format format) const;
     godot::VBoxContainer* new_column(float width, bool centered = false, bool fixed_actions = false);
     godot::Label* label(godot::VBoxContainer* parent, const godot::String& name, int size, bool subdued = false);
     godot::Button* button(godot::Control* parent, const char* key, Command command, bool primary = false);
@@ -229,6 +242,12 @@ private:
     void draw_background();
     void draw_cover();
     void draw_board();
+    void draw_grid();
+    void update_grid_view();
+    void pan_board(godot::Vector2 by);
+    void zoom_board(godot::Vector2 anchor, float factor);
+    void show_selected_cell();
+    [[nodiscard]] Format board_format() const;
     void draw_workshop();
     void draw_target(const Target& target, const godot::String& title, float scale, bool active = false);
     void draw_text_at(const godot::String& title, godot::Vector2 point, int size, godot::Color color);
@@ -303,6 +322,7 @@ private:
     std::vector<ResultsFilter> assistance_filters;
     int difficulty_filter = 0;
     int assistance_filter = 0;
+    int format_filter = 0;
     bool pending_finish = false;
     bool pause_ui_pending = false;
     bool close_on_confirm = false;
@@ -313,11 +333,16 @@ private:
     BookEditor book_editor{*this};
     std::optional<book::Book> quick_book;
     book::QuickOptions quick_options;
+    std::optional<book::QuickOptions> applied_quick_options;
+    std::optional<std::int64_t> quick_update_due;
+    bool quick_replace = false;
+    bool valid_quick_input = false;
     std::optional<QuickJob> quick_job;
     book::InkDocument print_ink;
     godot::Ref<godot::ImageTexture> print_texture;
     int print_texture_width = 0;
     std::size_t print_texture_page = 0;
+    godot::Ref<godot::ImageTexture> reverse_texture;
     std::vector<books::SavedBook> book_entries;
     std::string selected_book_id;
     bool renaming_book = false;
@@ -326,6 +351,7 @@ private:
     bool print_answer = false;
     bool quick_answers = false;
     bool print_requested = false;
+    int print_sides = 0;
     bool workshop_advanced = false;
     godot::String workshop_code;
 
@@ -338,6 +364,8 @@ private:
     godot::VBoxContainer* advanced = nullptr;
     godot::CheckButton* advanced_toggle = nullptr;
     godot::OptionButton* difficulty_option = nullptr;
+    godot::OptionButton* free_format_option = nullptr;
+    godot::Button* generation_cancel_button = nullptr;
     godot::OptionButton* assistance_option = nullptr;
     godot::LineEdit* seed_field = nullptr;
     godot::LineEdit* check_limit = nullptr;
@@ -347,11 +375,22 @@ private:
     godot::CheckButton* block_toggle = nullptr;
     godot::CheckButton* highlight_toggle = nullptr;
     godot::CheckButton* paper_answer = nullptr;
-    godot::OptionButton* paper_page_option = nullptr;
+    godot::Control* print_preview_controls = nullptr;
+    godot::Button* previous_page_button = nullptr;
+    godot::Button* next_page_button = nullptr;
+    godot::LineEdit* print_page_field = nullptr;
+    godot::Label* print_page_count = nullptr;
+    godot::Label* print_side_label = nullptr;
+    godot::OptionButton* print_scope_option = nullptr;
     godot::OptionButton* quick_count_option = nullptr;
+    godot::OptionButton* quick_format_option = nullptr;
     godot::OptionButton* quick_style_option = nullptr;
     godot::OptionButton* quick_orientation_option = nullptr;
     godot::LineEdit* quick_pages_field = nullptr;
+    godot::Button* quick_generate_button = nullptr;
+    godot::Button* quick_edit_button = nullptr;
+    godot::Button* quick_copy_button = nullptr;
+    godot::Label* quick_layout_warning = nullptr;
     godot::LineEdit* book_name_field = nullptr;
     godot::Button* export_button = nullptr;
     godot::Button* print_button = nullptr;
@@ -376,6 +415,17 @@ private:
 
     int selected = 0;
     bool pencil = false;
+    struct DecimalInput {
+        ActionKind action;
+        int value = 0;
+        int length = 0;
+    };
+    std::optional<DecimalInput> decimal_input;
+    godot::Control* board_clip = nullptr;
+    godot::Control* board_canvas = nullptr;
+    float board_zoom = 1.0f;
+    godot::Vector2 board_offset{};
+    bool board_panning = false;
     godot::Vector2 pointer{-1, -1};
     std::optional<Press> press;
     int hover_value = 0;

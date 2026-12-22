@@ -7,25 +7,38 @@
 
 ## Инструментарий
 
-**R1.** CLion с MinGW-w64/GCC, CMake и Ninja — штатный путь для двух компьютеров владельца. Проверены CLion 2026.3.2, GCC 15.2.0, Ninja 1.13.2 и CMake 4.4.4. Адаптер печати использует штатные библиотеки Windows через MinGW. MSVC 19.44 и Windows SDK 10.0.22621/26100 обнаружены, MSVC — запасной инструментарий. Ядро отдельно проверено на GCC 13.2. Соглашения для исходников и целей CMake задают [правила разработки](CODING_GUIDELINES.md).
+CLion с MinGW-w64/GCC, CMake и Ninja — штатный путь для двух компьютеров владельца. На рабочем ПК использованы PowerShell 7.7.1, CLion 2026.3.2 (сборка 263.9005.81 установлена в прежнем каталоге `CLion 2026.2.4`), GCC 15.2.0, Ninja 1.13.2 и системный CMake 4.5.2. Ранее использовался CMake 4.4.4. Минимальная версия CMake — 3.24. Адаптер печати использует штатные библиотеки Windows через MinGW. Ядро ранее проверено на GCC 13.2. [Правила разработки](CODING_GUIDELINES.md)
 
 Движок — Godot 4.8 Standard x86-64 с официальными шаблонами той же версии. GDExtension использует API 4.8 через godot-cpp 10.0.1-stable и генератор привязок на переносимом Python 3.13.17. Для этого пути SCons не требуется. Скачиваемые версии и контрольные суммы фиксируются в [bootstrap.ps1](../scripts/bootstrap.ps1). [Релиз Godot](https://github.com/godotengine/godot-builds/releases/tag/4.8-stable), [релиз godot-cpp](https://github.com/godotengine/godot-cpp/releases/tag/10.0.1-stable).
 
 ## Команды Windows
 
-Из корня проекта в PowerShell, при наличии CMake и CLion с комплектным MinGW/Ninja:
+Сначала подготовь зависимости из корня проекта в PowerShell 7. При запуске из другой оболочки используй `pwsh -NoProfile -File`.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Configure
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Build
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Test
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Run
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\gridelium.ps1 Export
+.\scripts\bootstrap.ps1 -Scope Core
+.\scripts\gridelium.ps1 Test -Preset core
+
+.\scripts\bootstrap.ps1 -Scope Godot
+.\scripts\gridelium.ps1 Configure
+.\scripts\gridelium.ps1 Build
+.\scripts\gridelium.ps1 Test
+.\scripts\gridelium.ps1 Run
+
+.\scripts\bootstrap.ps1 -Scope Export
+.\scripts\gridelium.ps1 Export -Jobs 8
 & .\out\windows-x64\Gridelium.exe
 ```
 
-В CLion открой корневой CMake-проект, выбери комплектный MinGW и профиль `windows`. Профиль `core` конфигурирует проверки без Godot. При нестандартной установке скрипт принимает `GRIDELIUM_CLION_HOME`. Локальные инструменты находятся в `.local/tools/` и не меняют глобальную среду. Обычный запуск использует [корень приложения](PLAYER_DATA.md#профили-и-хранение). Изоляцию данных для нативной проверки задаёт [сценарий проверки](TEST_EXECUTION.md#доказательства-r2).
+`Core` подготавливает doctest. `Godot` добавляет godot-cpp, переносимый Python и редактор. Это область по умолчанию. `Export` дополнительно подготавливает шаблоны Windows x64 и тексты лицензий. Официальный выпуск публикует общий архив шаблонов; редактор Godot 4.8 также умеет скачивать отдельные записи этого архива. Сценарий CLI проверяет полную контрольную сумму архива, извлекает из него только файлы Windows x64 и использует уже доступные в локальном редакторе шаблоны той же версии. [Релиз Godot 4.8](https://github.com/godotengine/godot-builds/releases/expanded_assets/4.8-stable), [скачивание отдельных шаблонов в Godot](https://github.com/godotengine/godot/pull/117072).
+
+Bootstrap продолжает загрузки из `.local/downloads/*.partial` и публикует полные пакеты после SHA-512. Повторная подготовка использует уже установленные инструменты и проверенные архивы. `-Offline` запрещает сетевые запросы и указывает пакет, если локальной копии для выбранной области недостаёт. Инструменты находятся в `.local/tools/`. CMake Configure проходит без сетевых запросов. Команда `python .\scripts\test-package-cache.py` проверяет докачку, игнорирование запроса Range, устаревший частичный файл, проверку суммы и офлайн-повтор на локальном HTTP-сервере.
+
+Перед первым открытием CLion выполни bootstrap для `Godot` или `Core`. В IDE открой корневой CMake-проект, выбери комплектный MinGW и соответствующий профиль `windows` или `core`. После подготовки зависимостей заново загрузи CMake-проект, если IDE уже показала ошибку конфигурации. При отсутствии переводов `Run` и `Export` сначала импортируют ресурсы в режиме восстановления, после чего повторяют импорт с GDExtension и проверяют оба журнала. Игра регистрирует готовые переводы при запуске сцены.
+
+При нескольких найденных установках скрипт сравнивает числовые версии и номера сборок из `product-info.json`. Установку можно задать параметром `-ClionHome` или переменной `GRIDELIUM_CLION_HOME`. Скрипт выводит пути и версии инструментов и обновляет CMake-кэш при несовпадении путей исходников, каталога сборки, компилятора, Ninja, CMake или Python. При наличии системного CMake используется он, иначе комплектный CMake из CLion.
+
+Обычный запуск использует [корень приложения](PLAYER_DATA.md#профили-и-хранение). Изоляцию данных для нативной проверки задаёт [сценарий проверки](TEST_EXECUTION.md#доказательства-r2).
 
 ## Платформы и производительность
 

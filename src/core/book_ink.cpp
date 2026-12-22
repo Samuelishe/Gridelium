@@ -91,18 +91,21 @@ void page_background(InkPage& page, Background background, double strength) {
     page.drawings.emplace_back(InkPath{std::move(marks), std::nullopt, ink, 0.15});
 }
 
-void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& style, const Grid& cells,
+void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& style, Format format, const Grid& cells,
                  std::string caption, std::size_t number) {
     const auto side = geometry.width_mm;
-    const auto step = side / 9;
+    const int dimension = gridelium::side(format);
+    const int rows = block_rows(format);
+    const int columns = block_columns(format);
+    const auto step = side / dimension;
     if (style.fill) {
         add_path(page, geometry, {rectangle(0, 0, side, side)}, style.fill_gray, std::nullopt, 0);
         if (style.alternate_gray != style.fill_gray) {
             std::vector<InkContour> blocks;
-            for (int row = 0; row < 3; ++row) {
-                for (int column = 0; column < 3; ++column) {
-                    if ((row + column) % 2 != 0) {
-                        blocks.push_back(rectangle(column * 3 * step, row * 3 * step, step * 3, step * 3));
+            for (int row = 0; row < dimension; row += rows) {
+                for (int column = 0; column < dimension; column += columns) {
+                    if ((row / rows + column / columns) % 2 != 0) {
+                        blocks.push_back(rectangle(column * step, row * step, step * columns, step * rows));
                     }
                 }
             }
@@ -111,11 +114,10 @@ void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& sty
     }
     std::vector<InkContour> inner;
     std::vector<InkContour> divisions;
-    for (int offset = 1; offset < 9; ++offset) {
+    for (int offset = 1; offset < dimension; ++offset) {
         const auto axis = offset * step;
-        auto& target = offset % 3 == 0 ? divisions : inner;
-        target.push_back(line({0, axis}, {side, axis}));
-        target.push_back(line({axis, 0}, {axis, side}));
+        (offset % rows == 0 ? divisions : inner).push_back(line({0, axis}, {side, axis}));
+        (offset % columns == 0 ? divisions : inner).push_back(line({axis, 0}, {axis, side}));
     }
     add_path(page, geometry, std::move(inner), std::nullopt, style.line_gray, style.line_mm);
     add_path(page, geometry, std::move(divisions), std::nullopt, style.line_gray, style.block_mm);
@@ -123,9 +125,9 @@ void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& sty
 
     for (std::size_t cell = 0; cell < cells.size(); ++cell) {
         if (cells[cell] > 0) {
-            const auto x = static_cast<double>(cell % 9) * step;
-            const auto y = static_cast<double>(cell / 9) * step;
-            const auto text_size = step * style.digit_scale;
+            const auto x = static_cast<double>(cell % dimension) * step;
+            const auto y = static_cast<double>(cell / dimension) * step;
+            const auto text_size = step * (cells[cell] < 10 ? style.digit_scale : std::min(style.digit_scale, 0.65));
             add_text(page, geometry, {x, y + (step - text_size) / 2}, step, text_size * 1.12,
                      Text{std::to_string(cells[cell]), text_size, 0, style.typeface, Alignment::Center});
         }
@@ -138,49 +140,164 @@ void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& sty
              Text{std::move(caption), 3.1, style.line_gray, Typeface::Sans, Alignment::Center});
 }
 
+// Короткие отрезки аппроксимируют авторские кривые Безье одинаково во всех выходных форматах.
+InkContour curve(std::initializer_list<Point> controls, bool closed = false) {
+    auto point = controls.begin();
+    InkContour contour{{*point}, closed};
+    while (controls.end() - point >= 4) {
+        const auto a = point[0], b = point[1], c = point[2], d = point[3];
+        for (int step = 1; step <= 10; ++step) {
+            const double t = step / 10.0;
+            const double u = 1 - t;
+            contour.points.push_back({
+                a.x*u*u*u + 3*b.x*u*u*t + 3*c.x*u*t*t + d.x*t*t*t,
+                a.y*u*u*u + 3*b.y*u*u*t + 3*c.y*u*t*t + d.y*t*t*t
+            });
+        }
+        point += 3;
+    }
+    return contour;
+}
+
+InkContour tilted(InkContour contour, Point center, double radians) {
+    for (auto& point : contour.points) {
+        const double x = point.x;
+        const double y = point.y;
+        point = {center.x + x * std::cos(radians) - y * std::sin(radians),
+                 center.y + x * std::sin(radians) + y * std::cos(radians)};
+    }
+    return contour;
+}
+
+InkContour spark(Point center, double size) {
+    return tilted(polygon({{0, -size}, {size/5, -size/5}, {size, 0}, {size/5, size/5},
+                           {0, size}, {-size/5, size/5}, {-size, 0}, {-size/5, -size/5}}), center, 0);
+}
+
+InkContour arc(Point center, double radius, double start_degrees, double end_degrees) {
+    InkContour result{{}, false};
+    const auto segments = static_cast<int>(std::ceil((end_degrees - start_degrees) / 5));
+    for (int index = 0; index <= segments; ++index) {
+        const auto angle = (start_degrees + (end_degrees - start_degrees) * index / segments) * std::numbers::pi / 180;
+        result.points.push_back({center.x + radius * std::cos(angle), center.y + radius * std::sin(angle)});
+    }
+    return result;
+}
+
 std::vector<InkContour> decorative_contours(Decor kind) {
     switch (kind) {
-    case Decor::Frame:
-        return {rectangle(0.03, 0.03, 0.94, 0.94), rectangle(0.08, 0.08, 0.84, 0.84)};
-    case Decor::Star: {
-        constexpr int tips = 10;
-        InkContour star{{}, true};
-        for (int index = 0; index < tips; ++index) {
-            const auto radian = 2 * std::numbers::pi * index / tips - std::numbers::pi / 2;
-            const auto radius = index % 2 == 0 ? 0.48 : 0.21;
-            star.points.push_back({0.5 + radius * std::cos(radian), 0.5 + radius * std::sin(radian)});
+    case Decor::Frame: {
+        // Гравированный угол повторяется зеркально на рамке.
+        const auto stem = curve({{.05,.29},{.16,.27},{.25,.15},{.18,.11},
+                                 {.12,.07},{.09,.16},{.14,.16},{.17,.16},{.17,.13},{.15,.13}});
+        const auto leaf = curve({{.08,.22},{.08,.12},{.20,.05},{.30,.06},{.25,.11},{.17,.15},{.08,.22}}, true);
+        std::vector<InkContour> result{
+            polygon({{.34,.06},{.66,.06},{.94,.34},{.94,.66},{.66,.94},{.34,.94},{.06,.66},{.06,.34}}),
+            rectangle(.12,.12,.76,.76)
+        };
+        for (int index = 0; index < 4; ++index) {
+            const auto angle = index * std::numbers::pi / 2;
+            for (auto detail : {stem, leaf}) {
+                for (auto& point : detail.points) {
+                    point.x -= .5;
+                    point.y -= .5;
+                }
+                result.push_back(tilted(std::move(detail), {.5,.5}, angle));
+            }
         }
-        return {std::move(star)};
+        return result;
+    }
+    case Decor::Star: {
+        std::vector<InkContour> result{ellipse({.5,.5},.38,.38,64), ellipse({.5,.5},.31,.31,56),
+            spark({.5,.5},.43), spark({.5,.5},.29), ellipse({.5,.5},.07,.07)};
+        for (int index = 0; index < 4; ++index) {
+            result.push_back(tilted(line({.13,.13},{.265,.265}), {.5,.5}, index * std::numbers::pi / 2));
+        }
+        return result;
     }
     case Decor::Moon:
-        return {polygon({{0.76, 0.09}, {0.56, 0.16}, {0.43, 0.32}, {0.41, 0.52}, {0.48, 0.69},
-                    {0.64, 0.82}, {0.83, 0.85}, {0.69, 0.94}, {0.46, 0.95}, {0.25, 0.86},
-                    {0.11, 0.68}, {0.07, 0.47}, {0.13, 0.27}, {0.29, 0.11}, {0.51, 0.05}})};
+        return {curve({{.68,.09},{.42,.08},{.17,.15},{.12,.42},
+                       {.06,.66},{.26,.9},{.49,.91},{.63,.92},{.77,.84},{.83,.76},
+                       {.61,.85},{.42,.67},{.4,.49},{.37,.33},{.49,.15},{.68,.09}}, true),
+                curve({{.22,.4},{.14,.62},{.34,.86},{.56,.84}}),
+                ellipse({.29,.52},.053,.038), ellipse({.37,.67},.039,.025),
+                ellipse({.32,.31},.025,.032), spark({.69,.42},.13), spark({.84,.25},.056),
+                spark({.87,.58},.044)};
     case Decor::Planet:
-        return {ellipse({0.5, 0.47}, 0.34, 0.34), open({{0.18, 0.52}, {0.05, 0.63}, {0.03, 0.71},
-                    {0.16, 0.75}, {0.41, 0.71}, {0.69, 0.59}, {0.93, 0.42}, {0.98, 0.32}, {0.84, 0.29}})};
+        // Передний край кольца закрывает два участка контура планеты.
+        return {arc({.51,.45},.31,3,125), arc({.51,.45},.31,138,351),
+                curve({{.201,.47},{.08,.57},{.018,.68},{.12,.713},
+                       {.30,.78},{.79,.53},{.93,.37},{1.00,.28},{.9,.256},{.773,.286}}),
+                curve({{.204,.50},{.108,.592},{.065,.661},{.137,.669},
+                       {.31,.697},{.71,.498},{.88,.35},{.924,.308},{.869,.300},{.791,.32}}),
+                curve({{.229,.357},{.34,.36},{.55,.26},{.67,.187}}),
+                curve({{.202,.443},{.35,.43},{.58,.317},{.725,.227}}),
+                curve({{.431,.749},{.534,.753},{.701,.672},{.799,.561}}),
+                spark({.18,.155},.056), spark({.83,.79},.085), spark({.59,.86},.042)};
     case Decor::Pumpkin:
-        return {ellipse({0.5, 0.55}, 0.47, 0.35), ellipse({0.5, 0.55}, 0.25, 0.35),
-                open({{0.48, 0.20}, {0.46, 0.10}, {0.56, 0.05}, {0.60, 0.11}, {0.56, 0.20}})};
+        return {curve({{.49,.30},{.28,.16},{.07,.34},{.078,.54},
+                       {.09,.77},{.25,.92},{.47,.838},{.678,.95},{.9,.75},{.922,.55},
+                       {.95,.34},{.72,.16},{.49,.30}}, true),
+                curve({{.36,.267},{.19,.33},{.21,.76},{.39,.855}}),
+                curve({{.45,.285},{.343,.44},{.346,.74},{.46,.835}}),
+                curve({{.57,.282},{.68,.46},{.64,.74},{.52,.847}}),
+                curve({{.68,.263},{.83,.37},{.815,.739},{.642,.87}}),
+                curve({{.44,.273},{.45,.158},{.47,.095},{.55,.08},
+                       {.579,.1},{.59,.123},{.566,.152},{.515,.178},{.512,.227},{.52,.279}}),
+                curve({{.50,.172},{.40,.154},{.347,.206},{.266,.155},
+                       {.215,.104},{.334,.087},{.339,.127}})};
     case Decor::Ghost:
-        return {polygon({{0.08, 0.88}, {0.12, 0.30}, {0.20, 0.16}, {0.34, 0.08}, {0.50, 0.05},
-                    {0.66, 0.08}, {0.80, 0.16}, {0.88, 0.30}, {0.92, 0.88}, {0.73, 0.73},
-                    {0.58, 0.92}, {0.45, 0.73}, {0.30, 0.92}, {0.20, 0.75}}),
-                ellipse({0.37, 0.39}, 0.04, 0.06), ellipse({0.63, 0.39}, 0.04, 0.06)};
-    case Decor::Palm:
-        return {open({{0.33, 0.95}, {0.46, 0.74}, {0.54, 0.50}, {0.54, 0.27}, {0.45, 0.14}}),
-                open({{0.44, 0.95}, {0.53, 0.74}, {0.60, 0.49}, {0.59, 0.26}, {0.50, 0.17}}),
-                open({{0.55, 0.26}, {0.37, 0.09}, {0.16, 0.12}, {0.06, 0.25}, {0.27, 0.18}, {0.55, 0.26},
-                      {0.72, 0.08}, {0.89, 0.10}, {0.97, 0.19}, {0.77, 0.19}, {0.55, 0.26},
-                      {0.81, 0.25}, {0.94, 0.39}, {0.76, 0.33}, {0.55, 0.26}, {0.37, 0.30}, {0.21, 0.44}})};
-    case Decor::Circuit:
-        return {open({{0.04, 0.14}, {0.42, 0.14}, {0.62, 0.35}, {0.89, 0.35}}),
-                open({{0.04, 0.48}, {0.35, 0.48}, {0.58, 0.70}, {0.89, 0.70}}),
-                open({{0.04, 0.81}, {0.34, 0.81}, {0.46, 0.93}, {0.89, 0.93}}),
-                ellipse({0.92, 0.35}, 0.04, 0.04), ellipse({0.92, 0.70}, 0.04, 0.04),
-                ellipse({0.92, 0.93}, 0.04, 0.04)};
+        return {curve({{.13,.82},{.23,.66},{.182,.4},{.24,.247},
+                       {.315,.04},{.629,.04},{.729,.213},{.817,.333},{.757,.549},{.86,.643},
+                       {.903,.694},{.936,.722},{.938,.788},{.855,.832},{.814,.757},{.758,.774},
+                       {.70,.79},{.696,.9},{.593,.876},{.527,.859},{.522,.781},{.467,.795},
+                       {.412,.809},{.393,.905},{.315,.879},{.263,.861},{.219,.782},{.13,.82}}, true),
+                curve({{.308,.278},{.257,.441},{.311,.593},{.208,.766}}),
+                curve({{.728,.495},{.727,.623},{.766,.704},{.82,.744}}),
+                tilted(ellipse({0,0},.026,.053),{.44,.402},-.15),
+                tilted(ellipse({0,0},.025,.058),{.61,.395},-.25),
+                ellipse({.557,.568},.029,.044), spark({.86,.302},.083), spark({.14,.175},.045)};
+    case Decor::Palm: {
+        std::vector<InkContour> result{curve({{.48,.93},{.53,.70},{.543,.5},{.462,.40},
+            {.583,.48},{.626,.67},{.575,.934}}, true), line({.34,.93},{.72,.93})};
+        for (const double angle : {-1.15, -.58, 0.0, .58, 1.15}) {
+            auto frond = curve({{0,0},{-.060,-.085},{-.096,-.29},{-.023,-.385},
+                {.058,-.311},{.065,-.132},{0,0}}, true);
+            result.push_back(tilted(std::move(frond), {.48,.42}, angle));
+            result.push_back(tilted(curve({{0,0},{.019,-.14},{-.012,-.30},{-.023,-.385}}), {.48,.42}, angle));
+            for (const double y : {-.30,-.24,-.18}) {
+                result.push_back(tilted(open({{-.039,y-.017},{-.006,y+.014},{.022,y-.011}}), {.48,.42}, angle));
+            }
+        }
+        for (const double y : {.55,.63,.71,.79,.87}) {
+            result.push_back(line({.541 - (y-.7)*(y-.7),y},{.586,y+.022}));
+        }
+        return result;
+    }
+    case Decor::Circuit: {
+        std::vector<InkContour> result{
+            polygon({{.32,.28},{.65,.28},{.72,.35},{.72,.65},{.65,.72},{.35,.72},{.28,.65},{.28,.35}}),
+            rectangle(.37,.37,.26,.26), rectangle(.42,.42,.16,.16)
+        };
+        for (int index = 0; index < 4; ++index) {
+            const auto angle = index * std::numbers::pi / 2;
+            for (const auto& track : {open({{-.14,-.22},{-.14,-.31},{-.29,-.31},{-.36,-.38}}),
+                                       open({{-.044,-.22},{-.044,-.35},{-.09,-.40}}),
+                                       open({{.058,-.22},{.058,-.32},{.15,-.32},{.21,-.39}}),
+                                       open({{.14,-.22},{.14,-.26},{.30,-.26},{.35,-.31}})}) {
+                result.push_back(tilted(track,{.5,.5},angle));
+                result.push_back(tilted(ellipse(track.points.back(),.019,.019,16),{.5,.5},angle));
+            }
+        }
+        return result;
+    }
     }
     return {};
+}
+
+void draw_decoration(InkPage& page, const Geometry& geometry, const Decoration& decoration) {
+    add_path(page, geometry, decorative_contours(decoration.kind), std::nullopt, decoration.gray,
+             decoration.stroke_mm, true);
 }
 
 std::size_t puzzle_count(const Page& page) {
@@ -195,7 +312,8 @@ InkPage render_page(const Book& book, const Page& source, std::size_t& current) 
     for (const auto& object : source.objects) {
         const auto& geometry = object.geometry;
         if (const auto* sudoku = std::get_if<Sudoku>(&object.data)) {
-            draw_sudoku(page, geometry, sudoku->style, sudoku->puzzle.givens, sudoku->caption, ++current);
+            draw_sudoku(page, geometry, sudoku->style, sudoku->puzzle.format, sudoku->puzzle.givens,
+                        sudoku->caption, ++current);
         } else if (const auto* text = std::get_if<Text>(&object.data)) {
             add_text(page, geometry, {0, 0}, geometry.width_mm, geometry.height_mm, *text);
         } else if (const auto* picture = std::get_if<Picture>(&object.data)) {
@@ -203,8 +321,7 @@ InkPage render_page(const Book& book, const Page& source, std::size_t& current) 
                 page.drawings.emplace_back(InkImage{std::move(image), corners(geometry), picture->opacity});
             }
         } else if (const auto* ornament = std::get_if<Decoration>(&object.data)) {
-            add_path(page, geometry, decorative_contours(ornament->kind), std::nullopt, ornament->gray,
-                     ornament->stroke_mm, true);
+            draw_decoration(page, geometry, *ornament);
         }
     }
     return page;
@@ -227,14 +344,21 @@ void add_answers(InkDocument& document, const Book& book) {
     style.fill = false;
     if (puzzles.size() == 1) {
         InkPage answer{size, {}};
-        draw_sudoku(answer, {(size.width_mm - 90) / 2, 57, 90, 90, 0}, style, puzzles.front()->puzzle.solution, {}, 1);
+        const auto& puzzle = puzzles.front()->puzzle;
+        draw_sudoku(answer, {(size.width_mm - 90) / 2, 57, 90, 90, 0}, style, puzzle.format, puzzle.solution, {}, 1);
         document.pages.push_back(std::move(answer));
         return;
     }
 
     const auto margin = std::max(book.margin_mm, 8.0);
     constexpr double gutter = 5;
-    constexpr double readable_side_mm = 42;
+    const auto largest = std::ranges::max_element(puzzles, {}, [](const Sudoku* sudoku) {
+        return side(sudoku->puzzle.format);
+    });
+    if (largest == puzzles.end()) {
+        return;
+    }
+    const double readable_side_mm = std::max(42.0, side((*largest)->puzzle.format) * limits::small_cell_mm);
     const auto columns = std::clamp(static_cast<int>((size.width_mm - 2 * margin + gutter) / (readable_side_mm + gutter)),
                                     1, book.orientation == Orientation::Portrait ? 3 : 4);
     const auto rows = std::clamp(static_cast<int>((size.height_mm - 2 * margin + gutter) / (readable_side_mm + gutter + 6)),
@@ -250,7 +374,8 @@ void add_answers(InkDocument& document, const Book& book) {
             const auto placement = item - start;
             const auto x = margin + (placement % columns) * (width + gutter) + (width - side) / 2;
             const auto y = margin + (placement / columns) * (height + gutter) + (height - side - 6) / 2;
-            draw_sudoku(answer, {x, y, side, side, 0}, style, puzzles[item]->puzzle.solution, {}, item + 1);
+            const auto& puzzle = puzzles[item]->puzzle;
+            draw_sudoku(answer, {x, y, side, side, 0}, style, puzzle.format, puzzle.solution, {}, item + 1);
         }
         document.pages.push_back(std::move(answer));
     }
@@ -279,6 +404,12 @@ InkPage draw_page(const Book& book, std::size_t page_index) {
         current += puzzle_count(book.pages[prev]);
     }
     return render_page(book, book.pages[page_index], current);
+}
+
+InkPage draw_decoration_sample(Decor kind) {
+    InkPage page{decoration_sample_size, {}};
+    draw_decoration(page, {3, 3, 42, 42, 0}, {kind, 0.18, 0.62});
+    return page;
 }
 
 InkDocument draw_document(const Book& book, bool include_answers) {

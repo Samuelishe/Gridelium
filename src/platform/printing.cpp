@@ -96,13 +96,8 @@ book::InkDocument to_ink(const PrintDocument& document) {
 
 PrintDocument make_print_document(const Puzzle& puzzle, bool include_answer) {
     PrintDocument result;
-    if (!valid_solution(puzzle.solution)) {
+    if (puzzle.format != Format::Classic || !valid_puzzle(puzzle, false)) {
         return result;
-    }
-    for (std::size_t cell = 0; cell < puzzle.givens.size(); ++cell) {
-        if (puzzle.givens[cell] != 0 && puzzle.givens[cell] != puzzle.solution[cell]) {
-            return result;
-        }
     }
     result.pages.push_back(draw_page(puzzle.givens, 162.0, 57.0));
     if (include_answer) {

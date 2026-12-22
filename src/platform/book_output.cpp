@@ -11,6 +11,7 @@
 #include <memory>
 #include <numbers>
 #include <sstream>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -21,6 +22,7 @@
 #include <propidl.h>
 #include <gdiplus.h>
 #include <wincodec.h>
+#include <winspool.h>
 #endif
 
 namespace gridelium::book {
@@ -272,18 +274,70 @@ struct PrintableArea {
     int pixels_y;
 };
 
-std::optional<PrintableArea> configure_printer(PRINTDLGW& dialog, PageSize size) {
-    if (dialog.hDevMode) {
-        if (auto* mode = static_cast<DEVMODEW*>(GlobalLock(dialog.hDevMode))) {
-            mode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
-            mode->dmFields |= DM_PAPERSIZE | DM_ORIENTATION;
-            mode->dmPaperSize = DMPAPER_A4;
-            mode->dmOrientation = size.width_mm > size.height_mm ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
-            if (auto configured = ResetDCW(dialog.hDC, mode)) dialog.hDC = configured;
-            GlobalUnlock(dialog.hDevMode);
-        }
+struct LockedGlobal {
+    HGLOBAL handle;
+    void* data = GlobalLock(handle);
+    ~LockedGlobal() { if (data) GlobalUnlock(handle); }
+};
+
+struct PrinterHandle {
+    HANDLE value = nullptr;
+    ~PrinterHandle() { if (value) ClosePrinter(value); }
+};
+
+std::expected<bool, PrintResult> configure_printer(PRINTDLGW& dialog, PageSize size, Sides sides) {
+    const LockedGlobal mode_lock{dialog.hDevMode};
+    const LockedGlobal names_lock{dialog.hDevNames};
+    auto* mode = static_cast<DEVMODEW*>(mode_lock.data);
+    const auto* names = static_cast<const DEVNAMES*>(names_lock.data);
+    if (!mode || !names) {
+        return std::unexpected(PrintResult::WrongPaper);
     }
-    const auto dc = dialog.hDC;
+    const auto* base = reinterpret_cast<const wchar_t*>(names);
+    const auto* device = base + names->wDeviceOffset;
+    const auto* port = base + names->wOutputOffset;
+    auto printer_name = std::wstring(device);
+    PrinterHandle printer;
+    if (!OpenPrinterW(printer_name.data(), &printer.value, nullptr)) {
+        return std::unexpected(PrintResult::WrongPaper);
+    }
+    const bool request_duplex = sides == Sides::LongEdge || sides == Sides::ShortEdge;
+    if (request_duplex && DeviceCapabilitiesW(device, port, DC_DUPLEX, nullptr, mode) != 1) {
+        return std::unexpected(PrintResult::UnsupportedDuplex);
+    }
+    mode->dmFields &= ~(DM_PAPERLENGTH | DM_PAPERWIDTH);
+    mode->dmFields |= DM_PAPERSIZE | DM_ORIENTATION;
+    mode->dmPaperSize = DMPAPER_A4;
+    mode->dmOrientation = size.width_mm > size.height_mm ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
+    if (mode->dmFields & DM_COPIES) {
+        mode->dmCopies = 1;
+    }
+    if (mode->dmFields & DM_COLLATE) {
+        mode->dmCollate = DMCOLLATE_FALSE;
+    }
+    if (request_duplex) {
+        mode->dmFields |= DM_DUPLEX;
+        mode->dmDuplex = sides == Sides::LongEdge ? DMDUP_VERTICAL : DMDUP_HORIZONTAL;
+    } else if (sides == Sides::One && (mode->dmFields & DM_DUPLEX)) {
+        mode->dmDuplex = DMDUP_SIMPLEX;
+    }
+    const auto expected_duplex = mode->dmDuplex;
+    if (DocumentPropertiesW(dialog.hwndOwner, printer.value, printer_name.data(), mode, mode,
+                            DM_IN_BUFFER | DM_OUT_BUFFER) != IDOK) {
+        return std::unexpected(PrintResult::WrongPaper);
+    }
+    const auto duplex = (mode->dmFields & DM_DUPLEX) && mode->dmDuplex != DMDUP_SIMPLEX;
+    if ((request_duplex && (!duplex || mode->dmDuplex != expected_duplex)) || (sides == Sides::One && duplex)) {
+        return std::unexpected(PrintResult::UnsupportedDuplex);
+    }
+    dialog.hDC = CreateDCW(L"WINSPOOL", device, nullptr, mode);
+    if (!dialog.hDC || ((mode->dmFields & DM_COPIES) && mode->dmCopies > 1)) {
+        return std::unexpected(PrintResult::WrongPaper);
+    }
+    return duplex;
+}
+
+std::optional<PrintableArea> printable_area(HDC dc, PageSize size) {
     const double sx = GetDeviceCaps(dc, LOGPIXELSX) / 25.4;
     const double sy = GetDeviceCaps(dc, LOGPIXELSY) / 25.4;
     if (sx <= 0 || sy <= 0 || std::abs(GetDeviceCaps(dc, PHYSICALWIDTH) / sx - size.width_mm) > 2
@@ -498,7 +552,9 @@ std::expected<void, std::error_code> export_pdf(const InkDocument& document, con
 }
 
 std::expected<PageBitmap, std::error_code> rasterize(const InkPage& page, int width) {
-    if (!valid_page_size(page.size) || width < 1 || width > 2048) return fail(std::errc::invalid_argument);
+    if ((!valid_page_size(page.size) && page.size != decoration_sample_size) || width < 1 || width > 2048) {
+        return fail(std::errc::invalid_argument);
+    }
 #ifdef _WIN32
     const GraphicsRuntime runtime;
     if (!runtime.available()) return fail(std::errc::operation_not_supported);
@@ -568,8 +624,25 @@ std::expected<ImageResource, std::error_code> import_image(const std::filesystem
 #endif
 }
 
+std::size_t PrintPlan::sheets() const {
+    return copies * (duplex ? (page_count + 1) / 2 : page_count);
+}
+
+bool PrintPlan::pad_between_copies() const {
+    return duplex && page_count % 2 != 0;
+}
+
+std::optional<PrintPlan> plan_print(std::size_t document_pages, std::size_t from, std::size_t to,
+                                   std::size_t copies, bool duplex) {
+    if (from == 0 || to < from || to > document_pages || copies == 0 || copies > 9999) {
+        return {};
+    }
+    return PrintPlan{from - 1, to - from + 1, copies, duplex};
+}
+
 std::expected<PrintResult, std::error_code> print(const InkDocument& document, std::uintptr_t owner,
-                                                std::wstring_view crop_confirmation) {
+                                                std::wstring_view crop_confirmation, Sides sides,
+                                                std::wstring_view job_confirmation) {
     if (!valid_document(document)) return fail(std::errc::invalid_argument);
 #ifdef _WIN32
     const GraphicsRuntime runtime;
@@ -578,38 +651,66 @@ std::expected<PrintResult, std::error_code> print(const InkDocument& document, s
     auto& dialog = resources.value;
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = reinterpret_cast<HWND>(owner);
-    dialog.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION | PD_NOPAGENUMS
-        | PD_DISABLEPRINTTOFILE | PD_ENABLEPRINTHOOK;
+    dialog.Flags = PD_NOSELECTION | PD_DISABLEPRINTTOFILE | PD_ENABLEPRINTHOOK | PD_COLLATE;
     dialog.lpfnPrintHook = activate_print_dialog;
     dialog.nMinPage = 1;
     dialog.nMaxPage = static_cast<WORD>(document.pages.size());
+    dialog.nFromPage = dialog.nMinPage;
+    dialog.nToPage = dialog.nMaxPage;
     dialog.nCopies = 1;
     if (!PrintDlgW(&dialog)) {
         if (const auto error = CommDlgExtendedError()) return std::unexpected(windows_error(error));
         return PrintResult::Canceled;
     }
-    if (!dialog.hDC) return fail(std::errc::io_error);
-    const auto area = configure_printer(dialog, document.pages.front().size);
+    const auto duplex = configure_printer(dialog, document.pages.front().size, sides);
+    if (!duplex) return duplex.error();
+    const bool ranged = dialog.Flags & PD_PAGENUMS;
+    const auto plan = plan_print(document.pages.size(), ranged ? dialog.nFromPage : dialog.nMinPage,
+                                 ranged ? dialog.nToPage : dialog.nMaxPage, dialog.nCopies, *duplex);
+    if (!plan) return fail(std::errc::invalid_argument);
+    const auto area = printable_area(dialog.hDC, document.pages.front().size);
     if (!area) return PrintResult::WrongPaper;
-    if (std::ranges::any_of(document.pages, [&](const auto& page) { return crops_ink(page, *area); })) {
+    const auto pages = std::span(document.pages).subspan(plan->first, plan->page_count);
+    if (std::ranges::any_of(pages, [&](const auto& page) { return crops_ink(page, *area); })) {
         if (crop_confirmation.empty() || MessageBoxW(dialog.hwndOwner, std::wstring(crop_confirmation).c_str(), L"Gridelium",
                                                       MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) != IDOK)
             return PrintResult::Canceled;
     }
+    if (!job_confirmation.empty()) {
+        std::wstring message{job_confirmation};
+        const auto replace = [&](std::wstring_view token, std::size_t value) {
+            const auto position = message.find(token);
+            if (position != std::wstring::npos) {
+                message.replace(position, token.size(), std::to_wstring(value));
+            }
+        };
+        replace(L"{pages}", plan->page_count);
+        replace(L"{copies}", plan->copies);
+        replace(L"{sheets}", plan->sheets());
+        if (MessageBoxW(dialog.hwndOwner, message.c_str(), L"Gridelium", MB_OKCANCEL | MB_DEFBUTTON2) != IDOK) {
+            return PrintResult::Canceled;
+        }
+    }
     const DOCINFOW info{sizeof(DOCINFOW), L"Gridelium", nullptr, nullptr, 0};
     if (StartDocW(dialog.hDC, &info) <= 0) return std::unexpected(windows_error());
     PrintJob job{dialog.hDC};
-    for (const auto& page : document.pages) {
-        if (StartPage(dialog.hDC) <= 0) return std::unexpected(windows_error());
-        {
-            Graphics graphics(dialog.hDC);
-            const Matrix transform(static_cast<REAL>(area->scale_x), 0, 0, static_cast<REAL>(area->scale_y),
-                                   static_cast<REAL>(-area->offset_x), static_cast<REAL>(-area->offset_y));
-            graphics.SetPageUnit(UnitPixel);
-            if (graphics.SetTransform(&transform) != Ok || !paint_page(graphics, page)) return fail(std::errc::io_error);
-            graphics.Flush(FlushIntentionSync);
+    for (std::size_t copy = 0; copy < plan->copies; ++copy) {
+        for (const auto& page : pages) {
+            if (StartPage(dialog.hDC) <= 0) return std::unexpected(windows_error());
+            {
+                Graphics graphics(dialog.hDC);
+                const Matrix transform(static_cast<REAL>(area->scale_x), 0, 0, static_cast<REAL>(area->scale_y),
+                                       static_cast<REAL>(-area->offset_x), static_cast<REAL>(-area->offset_y));
+                graphics.SetPageUnit(UnitPixel);
+                if (graphics.SetTransform(&transform) != Ok || !paint_page(graphics, page)) return fail(std::errc::io_error);
+                graphics.Flush(FlushIntentionSync);
+            }
+            if (EndPage(dialog.hDC) <= 0) return std::unexpected(windows_error());
         }
-        if (EndPage(dialog.hDC) <= 0) return std::unexpected(windows_error());
+        if (copy + 1 < plan->copies && plan->pad_between_copies()
+            && (StartPage(dialog.hDC) <= 0 || EndPage(dialog.hDC) <= 0)) {
+            return std::unexpected(windows_error());
+        }
     }
     if (EndDoc(dialog.hDC) <= 0) return std::unexpected(windows_error());
     job.committed = true;
@@ -617,6 +718,8 @@ std::expected<PrintResult, std::error_code> print(const InkDocument& document, s
 #else
     (void)owner;
     (void)crop_confirmation;
+    (void)sides;
+    (void)job_confirmation;
     return fail(std::errc::operation_not_supported);
 #endif
 }

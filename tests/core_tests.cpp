@@ -11,6 +11,8 @@
 #include <limits>
 #include <set>
 #include <stop_token>
+#include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -25,7 +27,7 @@ const Puzzle& fixture() {
 
 std::vector<int> empty_cells(const Puzzle& puzzle) {
     std::vector<int> result;
-    for (int cell = 0; cell < cell_count; ++cell) {
+    for (int cell = 0; cell < cells(puzzle.format); ++cell) {
         if (puzzle.givens[cell] == 0) {
             result.push_back(cell);
         }
@@ -33,69 +35,156 @@ std::vector<int> empty_cells(const Puzzle& puzzle) {
     return result;
 }
 
-bool allowed(const Grid& grid, int cell, int digit) {
-    const int row = cell / 9;
-    const int column = cell % 9;
-    const int block_start = (row / 3 * 3) * 9 + column / 3 * 3;
-    for (int offset = 0; offset < 9; ++offset) {
-        if (grid[row * 9 + offset] == digit || grid[offset * 9 + column] == digit ||
-            grid[block_start + offset / 3 * 9 + offset % 3] == digit) {
+struct OracleDimensions {
+    int size = 9;
+    int height = 3;
+    int width = 3;
+};
+
+bool allowed(const Grid& grid, int cell, int digit, OracleDimensions dimensions = {}) {
+    const auto [size, height, width] = dimensions;
+    const int row = cell / size;
+    const int column = cell % size;
+    const int block_start = (row / height * height) * size + column / width * width;
+    for (int offset = 0; offset < size; ++offset) {
+        if (grid[row * size + offset] == digit || grid[offset * size + column] == digit ||
+            grid[block_start + offset / width * size + offset % width] == digit) {
             return false;
         }
     }
     return true;
 }
 
-int solve_oracle(Grid& grid, int limit, Grid& solution) {
-    // Независимая проверка сканирует поле, не использует маски, топологию или поиск генератора.
-    int best = -1;
-    int best_count = 10;
-    std::array<int, 9> best_digits{};
-    for (int cell = cell_count - 1; cell >= 0; --cell) {
-        if (grid[cell] != 0) {
-            continue;
+class ExactCover {
+public:
+    ExactCover(const Grid& grid, OracleDimensions dimensions) : grid_(grid), dimensions_(dimensions) {
+        const auto [size, height, width] = dimensions;
+        const int count = size * size;
+        const int columns = 4 * count;
+        links_.resize(columns + 1);
+        for (int column = 0; column <= columns; ++column) {
+            links_[column] = {column, column, (column + columns) % (columns + 1),
+                              (column + 1) % (columns + 1), column, 0};
         }
-        std::array<int, 9> digits{};
-        int count = 0;
-        for (int digit = 9; digit >= 1; --digit) {
-            if (allowed(grid, cell, digit)) {
-                digits[count++] = digit;
+
+        // Точное покрытие использует ограничения «один раз», включая
+        // принадлежность каждому числу в каждой строке, столбце и блоке.
+        for (int cell = 0; cell < count; ++cell) {
+            const int row = cell / size;
+            const int column = cell % size;
+            const int box = row / height * (size / width) + column / width;
+            for (int digit = 0; digit < size; ++digit) {
+                if (grid[cell] != 0 && grid[cell] != digit + 1) {
+                    continue;
+                }
+                const int choice = cell * size + digit;
+                const int first = static_cast<int>(links_.size());
+                const std::array requirements{1 + cell, 1 + count + row * size + digit,
+                                              1 + 2 * count + column * size + digit,
+                                              1 + 3 * count + box * size + digit};
+                for (int offset = 0; offset < 4; ++offset) {
+                    const int head = requirements[offset];
+                    const int up = links_[head].up;
+                    const int index = static_cast<int>(links_.size());
+                    links_.push_back({up, head, first + (offset + 3) % 4, first + (offset + 1) % 4, head, choice});
+                    links_[up].down = index;
+                    links_[head].up = index;
+                    ++links_[head].count;
+                }
             }
         }
-        if (count == 0) {
-            return 0;
+    }
+
+    int search(int limit, Grid& solution) {
+        if (links_[0].right == 0) {
+            solution = grid_;
+            return 1;
         }
-        if (count < best_count) {
-            best = cell;
-            best_count = count;
-            best_digits = digits;
+        int best = links_[0].right;
+        for (int column = links_[best].right; column != 0; column = links_[column].right) {
+            if (links_[column].count < links_[best].count) {
+                best = column;
+            }
+        }
+
+        int found = 0;
+        cover(best);
+        for (int row = links_[best].down; row != best && found < limit; row = links_[row].down) {
+            const int choice = links_[row].choice;
+            grid_[choice / dimensions_.size] = static_cast<std::uint8_t>(choice % dimensions_.size + 1);
+            for (int link = links_[row].right; link != row; link = links_[link].right) {
+                cover(links_[link].column);
+            }
+            found += search(limit - found, solution);
+            for (int link = links_[row].left; link != row; link = links_[link].left) {
+                uncover(links_[link].column);
+            }
+        }
+        uncover(best);
+        return found;
+    }
+
+private:
+    struct Link {
+        int up;
+        int down;
+        int left;
+        int right;
+        int column;
+        int choice;
+        int count = 0;
+    };
+
+    void cover(int column) {
+        const auto& head = links_[column];
+        links_[head.left].right = head.right;
+        links_[head.right].left = head.left;
+        for (int row = head.down; row != column; row = links_[row].down) {
+            for (int index = links_[row].right; index != row; index = links_[index].right) {
+                const auto& link = links_[index];
+                links_[link.up].down = link.down;
+                links_[link.down].up = link.up;
+                --links_[link.column].count;
+            }
         }
     }
-    if (best < 0) {
-        solution = grid;
-        return 1;
+
+    void uncover(int column) {
+        const auto& head = links_[column];
+        for (int row = head.up; row != column; row = links_[row].up) {
+            for (int index = links_[row].left; index != row; index = links_[index].left) {
+                const auto& link = links_[index];
+                links_[link.up].down = index;
+                links_[link.down].up = index;
+                ++links_[link.column].count;
+            }
+        }
+        links_[head.left].right = column;
+        links_[head.right].left = column;
     }
-    int found = 0;
-    for (int choice = 0; choice < best_count && found < limit; ++choice) {
-        grid[best] = static_cast<std::uint8_t>(best_digits[choice]);
-        found += solve_oracle(grid, limit - found, solution);
-        grid[best] = 0;
-    }
-    return found;
+
+    Grid grid_;
+    OracleDimensions dimensions_;
+    std::vector<Link> links_;
+};
+
+int solve_oracle(const Grid& grid, int limit, Grid& solution, OracleDimensions dimensions = {}) {
+    return ExactCover(grid, dimensions).search(limit, solution);
 }
 
-bool solve_singles(Grid grid, bool hidden) {
+bool solve_singles(Grid grid, bool hidden, OracleDimensions dimensions = {}) {
+    const auto [size, height, width] = dimensions;
     bool changed;
     do {
         changed = false;
-        for (int cell = 0; cell < cell_count; ++cell) {
+        for (int cell = 0; cell < size * size; ++cell) {
             if (grid[cell] != 0) {
                 continue;
             }
             int count = 0;
             int sole_digit = 0;
-            for (int digit = 1; digit <= 9; ++digit) {
-                if (!allowed(grid, cell, digit)) {
+            for (int digit = 1; digit <= size; ++digit) {
+                if (!allowed(grid, cell, digit, dimensions)) {
                     continue;
                 }
                 sole_digit = digit;
@@ -104,14 +193,14 @@ bool solve_singles(Grid grid, bool hidden) {
                     int row_candidates = 0;
                     int column_candidates = 0;
                     int box_candidates = 0;
-                    for (int position = 0; position < cell_count; ++position) {
-                        if (grid[position] != 0 || !allowed(grid, position, digit)) {
+                    for (int position = 0; position < size * size; ++position) {
+                        if (grid[position] != 0 || !allowed(grid, position, digit, dimensions)) {
                             continue;
                         }
-                        row_candidates += position / 9 == cell / 9;
-                        column_candidates += position % 9 == cell % 9;
-                        box_candidates += position / 27 == cell / 27 &&
-                                          position % 9 / 3 == cell % 9 / 3;
+                        row_candidates += position / size == cell / size;
+                        column_candidates += position % size == cell % size;
+                        box_candidates += position / (height * size) == cell / (height * size) &&
+                                          position % size / width == cell % size / width;
                     }
                     if (row_candidates == 1 || column_candidates == 1 || box_candidates == 1) {
                         count = 1;
@@ -143,14 +232,14 @@ TEST_CASE("completed grids, contradictions and solution limits") {
     broken[0] = 0;
     CHECK_FALSE(valid_solution(broken));
     CHECK(count_solutions(broken) == 1);
-    CHECK(count_solutions({}, 3) == 3);
-    CHECK(count_solutions({}, 0) == 0);
-    CHECK_FALSE(classify({}).has_value());
+    CHECK(count_solutions(Grid(cell_count), 3) == 3);
+    CHECK(count_solutions(Grid(cell_count), 0) == 0);
+    CHECK_FALSE(classify(Grid(cell_count)).has_value());
 }
 
 TEST_CASE("generation is bounded, diverse, reproducible and classified") {
     constexpr int sample_count = 512;
-    std::set<Grid> seen;
+    std::unordered_set<std::string> seen;
     for (const Difficulty difficulty : {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard}) {
         std::chrono::nanoseconds total{};
         std::chrono::nanoseconds worst{};
@@ -175,7 +264,7 @@ TEST_CASE("generation is bounded, diverse, reproducible and classified") {
             CHECK(classify(puzzle->givens) == difficulty);
             CHECK(solve_singles(puzzle->givens, false) == (difficulty == Difficulty::Easy));
             CHECK(solve_singles(puzzle->givens, true) == (difficulty != Difficulty::Hard));
-            CHECK(seen.insert(puzzle->givens).second);
+            CHECK(seen.emplace(puzzle->givens.begin(), puzzle->givens.end()).second);
             auto independent_grid = puzzle->givens;
             Grid independent_solution{};
             CHECK(solve_oracle(independent_grid, 2, independent_solution) == 1);
@@ -194,6 +283,190 @@ TEST_CASE("generation is bounded, diverse, reproducible and classified") {
     std::stop_source source;
     source.request_stop();
     CHECK_FALSE(generate(Difficulty::Hard, 2, source.get_token()).has_value());
+}
+
+TEST_CASE("classic codes still produce the version one grids") {
+    const std::array givens{
+        "543901860000768000086000912058000100060010300430090200010604720324079008000085400",
+        "543901860000768000086000912058000100060010300430090200000604720324079008000085400",
+        "060000410007020000100400000000692070300018206000000008000700100605000000090000002",
+    };
+    const std::array solutions{
+        "543921867192768543786453912258347196967512384431896275815634729324179658679285431",
+        "543921867192768543786453912258347196967512384431896275815634729324179658679285431",
+        "562983417947125863138476529854692371379518246216347958423769185685231794791854632",
+    };
+    const auto digits = [](const Grid& grid) {
+        std::string text;
+        for (auto digit : grid) {
+            text += static_cast<char>('0' + digit);
+        }
+        return text;
+    };
+    for (std::size_t index = 0; index < givens.size(); ++index) {
+        const auto puzzle = generate(static_cast<Difficulty>(index), 9);
+        REQUIRE(puzzle.has_value());
+        CHECK(puzzle->format == Format::Classic);
+        CHECK(puzzle->generation == 1);
+        CHECK(puzzle_code(*puzzle) == "9");
+        CHECK(digits(puzzle->givens) == givens[index]);
+        CHECK(digits(puzzle->solution) == solutions[index]);
+    }
+}
+
+TEST_CASE("large grids have one solution, use the requested techniques and reproduce their codes") {
+    constexpr int sample_count = 100;
+    for (const Format format : {Format::Large, Format::ExtraLarge}) {
+        std::unordered_set<std::string> seen;
+        const OracleDimensions dimensions = format == Format::Large ? OracleDimensions{12, 3, 4} :
+                                                                     OracleDimensions{16, 4, 4};
+        for (const Difficulty difficulty : {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard}) {
+            std::chrono::nanoseconds total{};
+            std::chrono::nanoseconds worst{};
+            int generated = 0;
+            for (int index = 0; index < sample_count; ++index) {
+                const auto seed = static_cast<std::uint64_t>(index) * 0x9e3779b97f4a7c15ULL;
+                CAPTURE(dimensions.size);
+                CAPTURE(static_cast<int>(difficulty));
+                CAPTURE(seed);
+                const auto begin = std::chrono::steady_clock::now();
+                const auto puzzle = generate(format, difficulty, seed);
+                const auto elapsed = std::chrono::steady_clock::now() - begin;
+                total += elapsed;
+                worst = std::max(worst, elapsed);
+                CHECK(puzzle.has_value());
+                if (!puzzle) {
+                    continue;
+                }
+                ++generated;
+                CHECK(puzzle->format == format);
+                CHECK(puzzle->difficulty == difficulty);
+                CHECK(puzzle->generation == 2);
+                CHECK(valid_puzzle(*puzzle));
+                CHECK(classify(puzzle->givens) == difficulty);
+                CHECK(seen.emplace(puzzle->givens.begin(), puzzle->givens.end()).second);
+                if (index < 12) {
+                    CHECK(solve_singles(puzzle->givens, false, dimensions) == (difficulty == Difficulty::Easy));
+                    CHECK(solve_singles(puzzle->givens, true, dimensions) == (difficulty != Difficulty::Hard));
+                    auto independent_grid = puzzle->givens;
+                    Grid independent_solution;
+                    REQUIRE(solve_oracle(independent_grid, 2, independent_solution, dimensions) == 1);
+                    CHECK(independent_solution == puzzle->solution);
+                    bool valid = true;
+                    for (int cell = 0; cell < dimensions.size * dimensions.size; ++cell) {
+                        const auto value = independent_solution[cell];
+                        independent_solution[cell] = 0;
+                        valid = valid && value >= 1 && value <= dimensions.size &&
+                                allowed(independent_solution, cell, value, dimensions);
+                        independent_solution[cell] = value;
+                    }
+                    CHECK(valid);
+                }
+                if (index < 3) {
+                    const auto code = parse_puzzle_code(puzzle_code(*puzzle));
+                    REQUIRE(code.has_value());
+                    CHECK(generate(code->format, code->difficulty, code->seed) == puzzle);
+                }
+            }
+            using Milliseconds = std::chrono::duration<double, std::milli>;
+            std::cout << dimensions.size << " x " << dimensions.size << ", difficulty "
+                      << static_cast<int>(difficulty) << ": " << generated << "/" << sample_count
+                      << ", mean " << Milliseconds(total).count() / sample_count
+                      << " ms, max " << Milliseconds(worst).count() << " ms\n";
+        }
+        CHECK(seen.size() == 3 * sample_count);
+    }
+    CHECK_FALSE(parse_puzzle_code("3-16-1-20"));
+    CHECK_FALSE(parse_puzzle_code("2-25-1-20"));
+    CHECK_FALSE(parse_puzzle_code("2-12-3-20"));
+    CHECK_FALSE(parse_puzzle_code("2-12-1-18446744073709551616"));
+    CHECK_FALSE(parse_puzzle_code("2-12-1-20x"));
+    CHECK_FALSE(generate(static_cast<Format>(25), Difficulty::Hard, 1));
+    std::stop_source source;
+    source.request_stop();
+    CHECK_FALSE(generate(Format::ExtraLarge, Difficulty::Hard, 2, source.get_token()));
+}
+
+TEST_CASE("large sessions support two-digit values and preserve candidate history and confirmations") {
+    for (const Format format : {Format::Large, Format::ExtraLarge}) {
+        const auto puzzle = generate(format, Difficulty::Easy, 42);
+        REQUIRE(puzzle.has_value());
+        const int size = side(format);
+        const auto blanks = empty_cells(*puzzle);
+        const auto high_digit = std::ranges::find_if(blanks, [&](int cell) { return puzzle->solution[cell] == size; });
+        REQUIRE(high_digit != blanks.end());
+        const int target = *high_digit;
+        const int other = blanks.back() == target ? blanks.front() : blanks.back();
+        Session session(*puzzle, preset(AssistPreset::High), AssistPreset::High);
+        session.resume(1);
+        CHECK_FALSE(session.apply({ActionKind::AddNote, target, size + 1}, 2).changed);
+        CHECK_FALSE(session.apply({ActionKind::AddNote, size * size, size}, 2).changed);
+        CHECK(session.apply({ActionKind::AddNote, target, size}, 2).changed);
+        CHECK(session.apply({ActionKind::AddNote, target, 9}, 2).changed);
+        CHECK(session.state().cells[target].notes == ((1U << size) | (1U << 9)));
+        CHECK(session.apply({ActionKind::RemoveNote, target, size}, 2).changed);
+        CHECK(session.state().cells[target].notes == (1U << 9));
+        CHECK(session.apply({ActionKind::Undo}, 2).changed);
+        CHECK(session.apply({ActionKind::Promote, target, size}, 3).changed);
+        CHECK(session.state().cells[target].value == size);
+        CHECK(session.apply({ActionKind::Undo}, 4).changed);
+        const auto saved = session.snapshot(5);
+        auto restored = Session::restore(saved);
+        REQUIRE(restored);
+        CHECK(restored->state() == saved);
+        restored->resume(6);
+        CHECK(restored->apply({ActionKind::Redo}, 7).changed);
+        CHECK(restored->apply({ActionKind::Check, target}, 8).feedback == Feedback::CheckCorrect);
+        CHECK(restored->state().cells[target] == Cell{static_cast<std::uint8_t>(size), 0, true});
+        CHECK(restored->apply({ActionKind::Undo}, 9).feedback == Feedback::None);
+        CHECK(restored->apply({ActionKind::Reveal, other}, 10).feedback == Feedback::Revealed);
+        CHECK(Session::restore(restored->snapshot(10)).has_value());
+
+        auto broken = saved;
+        broken.puzzle.format = Format::Classic;
+        CHECK_FALSE(Session::restore(std::move(broken)));
+        broken = saved;
+        broken.cells.pop_back();
+        CHECK_FALSE(Session::restore(std::move(broken)));
+        broken = saved;
+        broken.cells[target].notes |= 1U << (size + 1);
+        CHECK_FALSE(Session::restore(std::move(broken)));
+
+        for (const int cell : blanks) {
+            if (cell != target && cell != other) {
+                CHECK(restored->apply({ActionKind::Enter, cell, puzzle->solution[cell]}, 11).changed);
+            }
+        }
+        CHECK(restored->won());
+    }
+}
+
+TEST_CASE("rectangular blocks reject a visible two-digit conflict outside the same row and column") {
+    const auto puzzle = generate(Format::Large, Difficulty::Easy, 42);
+    REQUIRE(puzzle);
+    Session session(*puzzle, preset(AssistPreset::High), AssistPreset::High);
+    session.resume(1);
+    int target = -1;
+    int blocker = -1;
+    for (int given = 0; given < 144 && blocker < 0; ++given) {
+        if (puzzle->givens[given] < 10) {
+            continue;
+        }
+        for (const int blank : empty_cells(*puzzle)) {
+            const bool same_block = given / 36 == blank / 36 && given % 12 / 4 == blank % 12 / 4;
+            if (same_block && given / 12 != blank / 12 && given % 12 != blank % 12) {
+                target = blank;
+                blocker = given;
+                break;
+            }
+        }
+    }
+    REQUIRE(blocker >= 0);
+    const auto result = session.apply({ActionKind::Enter, target, puzzle->givens[blocker]}, 2);
+    CHECK(result.feedback == Feedback::Blocked);
+    CHECK(std::ranges::find(result.blockers, blocker) != result.blockers.end());
+    CHECK(session.state().cells[target].value == 0);
+    CHECK(session.state().history.empty());
 }
 
 TEST_CASE("givens and candidate state obey editable actions") {

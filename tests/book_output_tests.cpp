@@ -2,6 +2,7 @@
 
 #include "platform/book_output.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -79,5 +80,52 @@ TEST_CASE("R4 image import rejects invalid files and returns independent graysca
     std::ofstream(image_path, std::ios::binary) << "PNG";
     CHECK_FALSE(book::import_image(image_path));
     CHECK(image->gray_alpha.size() == 2);
+#endif
+}
+
+TEST_CASE("R5 selected range has correct sheet count and duplex copy boundary") {
+    const auto one_sheet = book::plan_print(2, 1, 2, 1, true);
+    REQUIRE(one_sheet);
+    CHECK(one_sheet->sheets() == 1);
+    CHECK_FALSE(one_sheet->pad_between_copies());
+    const auto odd = book::plan_print(8, 3, 5, 2, true);
+    REQUIRE(odd);
+    CHECK(odd->first == 2);
+    CHECK(odd->page_count == 3);
+    CHECK(odd->sheets() == 4);
+    CHECK(odd->pad_between_copies());
+    const auto single = book::plan_print(8, 2, 4, 2, false);
+    REQUIRE(single);
+    CHECK(single->sheets() == 6);
+    CHECK_FALSE(single->pad_between_copies());
+    CHECK_FALSE(book::plan_print(8, 0, 3, 1, false));
+    CHECK_FALSE(book::plan_print(8, 5, 4, 1, false));
+    CHECK_FALSE(book::plan_print(8, 1, 9, 1, false));
+    CHECK_FALSE(book::plan_print(8, 1, 8, 0, false));
+}
+
+TEST_CASE("R5 large-format multi-page PDF and grayscale decoration thumbnails") {
+#ifdef _WIN32
+    const Scratch scratch;
+    for (const auto format : {Format::Large, Format::ExtraLarge}) {
+        const auto model = book::make_quick({2, 2, Difficulty::Easy, book::Style::Magazine,
+                                            book::Orientation::Portrait, 16541, format});
+        REQUIRE(model);
+        const auto document = book::draw_document(*model, true);
+        REQUIRE(document.pages.size() > 2);
+        const auto path = scratch.path / (std::to_string(side(format)) + ".pdf");
+        REQUIRE(book::export_pdf(document, path));
+        const auto pdf = read(path);
+        CHECK(pdf.find("/Count " + std::to_string(document.pages.size())) != std::string::npos);
+        CHECK(pdf.find("/ActualText <FEFF00310030>") != std::string::npos);
+        CHECK(pdf.find("/ActualText <FEFF00310031>") != std::string::npos);
+    }
+    for (int index = 0; index <= static_cast<int>(book::Decor::Circuit); ++index) {
+        const auto icon = book::rasterize(book::draw_decoration_sample(static_cast<book::Decor>(index)), 44);
+        REQUIRE(icon);
+        CHECK(icon->height == 44);
+        CHECK(icon->width == 44);
+        CHECK(std::ranges::any_of(icon->rgba, [](auto value) { return value < 128; }));
+    }
 #endif
 }

@@ -31,7 +31,7 @@ using platform::missing;
 using platform::number;
 using platform::valid_id;
 
-constexpr unsigned format_version = 1;
+constexpr unsigned format_version = 2;
 constexpr auto max_objects = book::limits::puzzles_per_page + book::limits::decorations_per_page
     + book::limits::texts_per_page;
 constexpr auto max_metadata_bytes = 2048 + book::limits::image_resources * 128 + book::limits::pages *
@@ -39,6 +39,7 @@ constexpr auto max_metadata_bytes = 2048 + book::limits::image_resources * 128 +
 constexpr std::uintmax_t max_record_bytes = book::limits::resource_bytes + max_metadata_bytes;
 
 struct Metadata {
+    unsigned schema = 0;
     std::uint64_t revision = 0;
     std::string id;
     std::string name;
@@ -182,10 +183,11 @@ std::expected<Metadata, std::error_code> read_metadata(std::istream& input, std:
     if (!number(input, schema)) {
         return failure(corrupted);
     }
-    if (schema != format_version) {
+    if (schema == 0 || schema > format_version) {
         return failure(std::errc::protocol_not_supported);
     }
     Metadata meta;
+    meta.schema = schema;
     if (!number(input, meta.revision) || meta.revision == 0 || !(input >> meta.id)
         || meta.id != id || !(input >> std::quoted(meta.name)) || !book::valid_name(meta.name)) {
         return failure(corrupted);
@@ -242,20 +244,27 @@ std::expected<Metadata, std::error_code> inspect_header(const std::filesystem::p
     return read_metadata(metadata, id);
 }
 
-bool read_grid(std::istream& input, Grid& grid) {
+bool read_grid(std::istream& input, Grid& grid, Format format) {
     std::string digits;
-    if (!(input >> digits) || digits.size() != grid.size() || !std::ranges::all_of(digits, [](char digit) {
-        return digit >= '0' && digit <= '9';
-    })) {
+    if (!(input >> digits) || digits.size() != static_cast<std::size_t>(cells(format))) {
         return false;
     }
-    std::ranges::transform(digits, grid.begin(), [](char digit) { return static_cast<std::uint8_t>(digit - '0'); });
+    grid.resize(digits.size());
+    constexpr std::string_view alphabet = "0123456789abcdefg";
+    for (std::size_t index = 0; index < digits.size(); ++index) {
+        const auto digit = alphabet.find(digits[index]);
+        if (digit > static_cast<std::size_t>(side(format))) {
+            return false;
+        }
+        grid[index] = static_cast<std::uint8_t>(digit);
+    }
     return true;
 }
 
 void write_grid(std::ostream& output, const Grid& grid) {
+    constexpr std::string_view alphabet = "0123456789abcdefg";
     for (const auto digit : grid) {
-        output << static_cast<char>('0' + digit);
+        output << alphabet[digit];
     }
 }
 
@@ -266,7 +275,7 @@ bool read_style(std::istream& input, book::SudokuStyle& style) {
         && flag(input, style.fill) && flag(input, style.number);
 }
 
-bool read_object(std::istream& input, book::Object& object) {
+bool read_object(std::istream& input, book::Object& object, unsigned schema) {
     auto& geometry = object.geometry;
     unsigned type = 0;
     if (!number(input, object.id) || !number(input, geometry.x_mm) || !number(input, geometry.y_mm)
@@ -278,12 +287,18 @@ bool read_object(std::istream& input, book::Object& object) {
     case 0: {
         book::Sudoku sudoku;
         auto& puzzle = sudoku.puzzle;
+        int format = side(Format::Classic);
+        if (schema >= 2 && (!number(input, format) || !valid_format(static_cast<Format>(format)))) {
+            return false;
+        }
+        puzzle.format = static_cast<Format>(format);
         if (!enumeration(input, puzzle.difficulty, Difficulty::Hard) || !number(input, puzzle.seed)
-            || !number(input, sudoku.generation) || !read_grid(input, puzzle.givens)
-            || !read_grid(input, puzzle.solution) || !read_style(input, sudoku.style)
+            || !number(input, sudoku.generation) || !read_grid(input, puzzle.givens, puzzle.format)
+            || !read_grid(input, puzzle.solution, puzzle.format) || !read_style(input, sudoku.style)
             || !(input >> std::quoted(sudoku.caption))) {
             return false;
         }
+        puzzle.generation = sudoku.generation;
         object.data = std::move(sudoku);
         return true;
     }
@@ -319,15 +334,19 @@ bool read_object(std::istream& input, book::Object& object) {
     }
 }
 
-void write_object(std::ostream& output, const book::Object& object) {
+void write_object(std::ostream& output, const book::Object& object, unsigned schema) {
     const auto& geometry = object.geometry;
     output << object.id << ' ' << geometry.x_mm << ' ' << geometry.y_mm << ' ' << geometry.width_mm << ' '
            << geometry.height_mm << ' ' << geometry.angle_deg << ' ';
-    std::visit([&output](const auto& data) {
+    std::visit([&output, schema](const auto& data) {
         using T = std::decay_t<decltype(data)>;
         if constexpr (std::is_same_v<T, book::Sudoku>) {
             const auto& puzzle = data.puzzle;
-            output << "0 " << static_cast<int>(puzzle.difficulty) << ' ' << puzzle.seed << ' ' << data.generation << ' ';
+            output << "0 ";
+            if (schema >= 2) {
+                output << side(puzzle.format) << ' ';
+            }
+            output << static_cast<int>(puzzle.difficulty) << ' ' << puzzle.seed << ' ' << data.generation << ' ';
             write_grid(output, puzzle.givens);
             output << ' ';
             write_grid(output, puzzle.solution);
@@ -348,7 +367,7 @@ void write_object(std::ostream& output, const book::Object& object) {
     output << '\n';
 }
 
-bool read_pages(std::istream& input, book::Book& document, std::size_t size) {
+bool read_pages(std::istream& input, book::Book& document, std::size_t size, unsigned schema) {
     document.pages.reserve(size);
     for (std::size_t i = 0; i < size; ++i) {
         book::Page page;
@@ -359,7 +378,7 @@ bool read_pages(std::istream& input, book::Book& document, std::size_t size) {
         }
         page.objects.resize(count);
         for (auto& object : page.objects) {
-            if (!read_object(input, object)) {
+            if (!read_object(input, object, schema)) {
                 return false;
             }
         }
@@ -415,7 +434,7 @@ std::expected<Record, std::error_code> parse_record(std::string_view record, std
     std::size_t pages = 0;
     if (!enumeration(input, doc.orientation, book::Orientation::Landscape) || !number(input, doc.margin_mm)
         || !flag(input, doc.include_answers) || !number(input, doc.next_id) || !number(input, pages)
-        || pages == 0 || pages > book::limits::pages || !read_pages(input, doc, pages) || !read_images(input, doc)
+        || pages == 0 || pages > book::limits::pages || !read_pages(input, doc, pages, meta->schema) || !read_images(input, doc)
         || !(input >> std::ws).eof() || !book::valid_book(doc)) {
         return failure(corrupted);
     }
@@ -427,14 +446,21 @@ std::string serialize(const Record& record) {
     output.imbue(std::locale::classic());
     output << std::setprecision(std::numeric_limits<double>::max_digits10);
     const auto& doc = record.document;
-    output << format_version << '\n' << record.revision << '\n' << doc.id << '\n' << std::quoted(doc.name) << '\n'
+    const auto has_large = std::ranges::any_of(doc.pages, [](const auto& page) {
+        return std::ranges::any_of(page.objects, [](const auto& object) {
+            const auto* sudoku = std::get_if<book::Sudoku>(&object.data);
+            return sudoku && sudoku->puzzle.format != Format::Classic;
+        });
+    });
+    const unsigned schema = has_large ? format_version : 1;
+    output << schema << '\n' << record.revision << '\n' << doc.id << '\n' << std::quoted(doc.name) << '\n'
            << static_cast<int>(doc.orientation) << ' ' << doc.margin_mm << ' ' << doc.include_answers
            << ' ' << doc.next_id << ' ' << doc.pages.size() << '\n';
     for (const auto& page : doc.pages) {
         output << page.id << ' ' << static_cast<int>(page.background) << ' ' << page.background_strength
                << ' ' << page.objects.size() << '\n';
         for (const auto& object : page.objects) {
-            write_object(output, object);
+            write_object(output, object, schema);
         }
     }
     output << doc.images.size() << '\n';

@@ -2,7 +2,8 @@
 
 function Read-WorkshopBook([string] $Path) {
     $lines = Read-TestDataLines $Path
-    Assert ($lines[0] -match '^GRIDELIUM BOOK 1 [0-9]+$' -and $lines[1] -eq '1') 'Unexpected saved book format.'
+    Assert ($lines[0] -match '^GRIDELIUM BOOK 1 [0-9]+$' -and $lines[1] -in @('1', '2')) 'Unexpected saved book format.'
+    $schema = [int]$lines[1]
     $properties = -split $lines[5]
     $position = 6
     $layout = @($properties[0..1] -join ' ')
@@ -13,6 +14,11 @@ function Read-WorkshopBook([string] $Path) {
             $body = $lines[$position++]
             $fields = $body -split ' '
             $kind = [int]$fields[6]
+            $format = 9
+            if ($schema -eq 2 -and $kind -eq 0) {
+                $format = [int]$fields[7]
+                $fields = $fields[0..6] + $fields[8..($fields.Count - 1)]
+            }
             if ($kind -eq 1) {
                 while ($body -notmatch '"(?:[^"\\]|\\.)*"$') {
                     Assert ($position -lt $lines.Count) 'Unterminated text in saved book.'
@@ -26,7 +32,7 @@ function Read-WorkshopBook([string] $Path) {
             }
             [pscustomobject]@{
                 Id = $fields[0]; X = [double]$fields[1]; Y = [double]$fields[2]; Width = [double]$fields[3]
-                Height = [double]$fields[4]; Angle = [double]$fields[5]; Kind = $kind; Body = $body; Fields = $fields
+                Height = [double]$fields[4]; Angle = [double]$fields[5]; Kind = $kind; Body = $body; Fields = $fields; Format = $format
             }
         })
         [pscustomobject]@{ Id = $heading[0]; Background = [int]$heading[1]; Objects = $objects }
@@ -153,22 +159,23 @@ function Pick-WorkshopPage([int] $Page) {
 }
 
 function Get-QuickFormControl([string] $Key) {
-    $footer = Find-NativeElement $script:window (T 'GENERATE') 350 -Interactive
-    if ($null -eq $footer) {
-        $footer = Require-NativeElement $script:window (T 'REGENERATE') -Interactive
-    }
+    $footer = Require-NativeElement $script:window (T 'WORK_BACK') -Interactive
     $bounds = $footer.Current.BoundingRectangle
     $label = T $Key
     $top = (Get-NativeClient $script:window).Y + 112
+    $scrollX = [int]($bounds.Left + 50)
+    $scrollY = [int]($bounds.Top - 130)
+    Scroll-NativeAt $script:window $scrollX $scrollY 15
+    Start-Sleep -Milliseconds 150
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         $control = Find-NativeElement $script:window $label 200 -Interactive
         $direction = -2
         if ($control) {
             $rect = $control.Current.BoundingRectangle
-            if ($rect.Top -ge $top -and $rect.Bottom -le $bounds.Top - 10) { return $control }
+            if ($rect.Top -ge $top -and $rect.Bottom -le $bounds.Top - 108) { return $control }
             if ($rect.Top -lt $top) { $direction = 2 }
         }
-        Scroll-NativeAt $script:window ([int]($bounds.Left + 50)) ([int]($bounds.Top - 32)) $direction
+        Scroll-NativeAt $script:window $scrollX $scrollY $direction
         Start-Sleep -Milliseconds 100
     }
     throw "The control $label is outside the visible quick print form."
@@ -180,9 +187,73 @@ function Set-QuickPuzzleCode([string] $Value) {
     [GrideliumNative]::TypeText($Value)
 }
 
-function Choose-QuickPrintPage([string] $Value) {
-    Click-NativeElement $script:window (Get-QuickFormControl 'PAGE')
+function Go-PreviewPage([int] $Page) {
+    Field-Text 'PAGE' "$Page"
+    Press-NativeKey $script:window 13
+    Start-Sleep -Milliseconds 100
+}
+
+function Choose-QuickOption([string] $Key, [string] $Value) {
+    Click-NativeElement $script:window (Get-QuickFormControl $Key)
     Click-Name $Value
+}
+
+function Choose-QuickPrintPage([string] $Value) {
+    Go-PreviewPage $(if ($Value -eq (T 'ANSWER_PAGE')) { 2 } else { 1 })
+}
+
+function Wait-QuickOutput {
+    Wait-Until {
+        $ready = Find-NativeElement $script:window (T 'EXPORT') 150 -Interactive
+        $ready -and $ready.Current.IsEnabled
+    } 'The quick document did not become ready.' 30000
+}
+
+function Test-WorkshopR5 {
+    $owner = Create-First 'R5 Workshop'
+    Click-Key 'WORKSHOP'
+    Click-Key 'WORK_QUICK'
+    Wait-QuickOutput
+    Field-Text 'WORK_PAGE_COUNT' '2'
+    Choose-QuickOption 'WORK_PUZZLES_COUNT' '6'
+    Wait-QuickOutput
+    Choose-QuickOption 'WORK_SIDES' (T 'WORK_LONG_EDGE')
+    Click-Key 'WORK_NEXT_PAGE'
+    Photo 'r5-duplex-preview'
+    Go-PreviewPage 1
+    Save-WorkshopPdf 'r5-quick-9.pdf'
+    $bytes = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $artifact 'r5-quick-9.pdf')))
+    Assert ($bytes -match '/Count 2\b') 'Automatic quick refresh did not export two puzzle pages.'
+    Choose-QuickOption 'WORK_PUZZLES_COUNT' '2'
+    foreach ($size in @(12, 16)) {
+        Choose-QuickOption 'PUZZLE_FORMAT' "$size × $size"
+        Wait-QuickOutput
+        Photo "r5-quick-$size"
+        Save-WorkshopPdf "r5-quick-$size.pdf"
+        $bytes = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $artifact "r5-quick-$size.pdf")))
+        Assert ($bytes -match '/Count 2\b') "The $size document has the wrong page count."
+    }
+    Click-Key 'WORK_OPEN_EDITOR'
+    $document = Save-WorkshopBook $owner
+    Assert ($document.Pages.Count -eq 2 -and $document.Puzzles.Count -eq 4 -and
+        @($document.Puzzles | Where-Object Format -ne 16).Count -eq 0) 'The actual editor document differs from the 16×16 quick layout.'
+    Click-Key 'BK_ADD_DECOR'
+    Click-BookInspector 'BK_DECOR_KIND'
+    Photo 'r5-decoration-catalog'
+    Click-Key 'BK_DECOR_PLANET'
+    $document = Save-WorkshopBook $owner
+    $decoration = @($document.Pages.Objects | Where-Object Kind -eq 3)
+    Assert ($decoration.Count -eq 1 -and $decoration[0].Fields[7] -eq '3') 'Selected planet missing from the saved workbook.'
+    Copy-Item -LiteralPath (@(Get-WorkshopFiles $owner)[0].FullName) -Destination (Join-Path $artifact 'r5-decorated-book.gsv')
+    Click-Key 'BK_PREVIEW'
+    Save-WorkshopPdf 'r5-decorated-tasks.pdf'
+    Click-Key 'INCLUDE_ANSWER'
+    Go-PreviewPage 3
+    Photo 'r5-16-answers'
+    Save-WorkshopPdf 'r5-decorated-with-answers.pdf'
+    Click-Key 'WORK_RETURN_EDITOR'
+    $null = Save-WorkshopBook $owner
+    Write-Host 'PASS automatic two-page layout, duplex preview, 12x12 and 16x16 PDFs, book and decorative catalog'
 }
 
 function Test-Workshop {
@@ -207,11 +278,11 @@ function Test-Workshop {
     Click-Key 'WORKSHOP'
     Click-Key 'WORK_QUICK'
     Field-Text 'WORK_PAGE_COUNT' '2'
-    Choose 'WORK_PUZZLES_COUNT' '4'
-    Choose 'DIFFICULTY' (T 'WORK_MIXED')
-    Click-Key 'ADVANCED'
+    Choose-QuickOption 'WORK_PUZZLES_COUNT' '4'
+    Choose-QuickOption 'DIFFICULTY' (T 'WORK_MIXED')
+    Click-NativeElement $script:window (Get-QuickFormControl 'ADVANCED')
     Set-QuickPuzzleCode '91823'
-    Click-Key 'GENERATE'
+    Wait-QuickOutput
     Require-NativeElement $script:window (T 'WORK_OPEN_EDITOR') -Interactive | Out-Null
     Photo '01-quick-multipage'
     Click-Key 'WORK_OPEN_EDITOR'
@@ -356,13 +427,13 @@ function Test-Workshop {
 
     Click-Key 'BK_PREVIEW'
     foreach ($page in 1..4) {
-        Choose 'PAGE' ((T 'WORK_PAGE_NUMBER').Replace('{number}', "$page"))
+        Go-PreviewPage $page
         Photo "r4-preview-page-$page"
     }
     Save-WorkshopPdf 'r4-no-answers.pdf'
     Click-Key 'INCLUDE_ANSWER'
     foreach ($page in 1..2) {
-        Choose 'PAGE' ((T 'WORK_ANSWER_NUMBER').Replace('{number}', "$page"))
+        Go-PreviewPage (4 + $page)
         Photo "r4-preview-answer-$page"
     }
     Save-WorkshopPdf 'r4-with-answers.pdf'

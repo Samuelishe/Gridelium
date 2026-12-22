@@ -3,7 +3,7 @@ config_version=5
 [application]
 
 config/name="Gridelium"
-config/version="R4-preview"
+config/version="R5-preview"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 
@@ -22,7 +22,6 @@ window/stretch/mode="disabled"
 
 [internationalization]
 
-locale/translations=PackedStringArray("res://i18n/strings.en.translation", "res://i18n/strings.ru.translation")
 locale/fallback="en"
 
 [rendering]

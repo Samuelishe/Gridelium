@@ -158,6 +158,8 @@ struct QuickOptions {
     Style style = Style::Magazine;
     Orientation orientation = Orientation::Portrait;
     std::uint64_t seed = 0;
+    Format format = Format::Classic;
+    bool operator==(const QuickOptions&) const = default;
 };
 
 struct RegenScope {
@@ -247,12 +249,18 @@ void prune_images(Book& book);
 
 [[nodiscard]] std::optional<Book> make_quick(const QuickOptions& options, std::stop_token stop = {},
                                             const Progress& progress = {});
+[[nodiscard]] std::optional<Book> update_quick(const QuickOptions& options, const Book& previous, bool reuse,
+                                               std::stop_token stop = {}, const Progress& progress = {});
+[[nodiscard]] double quick_cell_mm(const QuickOptions& options);
+[[nodiscard]] double recommended_cell_mm(Format format);
 [[nodiscard]] std::optional<Puzzle> generate_unique(const Book& book, Difficulty difficulty, std::uint64_t seed,
-                                                   std::stop_token stop = {});
+                                                   std::stop_token stop = {}, Format format = Format::Classic);
 [[nodiscard]] std::optional<Book> regenerate(const Book& book, const RegenScope& scope, std::uint64_t seed,
                                              std::stop_token stop = {}, const Progress& progress = {});
 [[nodiscard]] std::vector<PuzzleNumber> number_puzzles(const Book& book);
 [[nodiscard]] InkPage draw_page(const Book& book, std::size_t page_index);
+inline constexpr PageSize decoration_sample_size{48, 48};
+[[nodiscard]] InkPage draw_decoration_sample(Decor kind);
 [[nodiscard]] InkDocument draw_document(const Book& book, bool include_answers);
 
 class BookHistory {

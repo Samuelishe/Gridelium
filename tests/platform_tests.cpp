@@ -6,6 +6,7 @@
 #include "platform/profiles.hpp"
 #include "platform/storage.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -329,7 +330,7 @@ TEST_CASE("R2 preserves the active player on a failed switch and rejects newer r
     const auto first = profiles.create("First").value();
     const auto second = profiles.create("Second").value();
     const auto target = scratch.path / "profiles" / second.id / "player.gsv";
-    overwrite(target, "GRIDELIUM PLAYER 2 future header\nFuture payload");
+    overwrite(target, "GRIDELIUM PLAYER 3 future header\nFuture payload");
     REQUIRE_FALSE(profiles.activate(second.id).has_value());
     CHECK(profiles.activate(second.id).error() == std::errc::protocol_not_supported);
     CHECK(profiles.active_id() == first.id);
@@ -784,6 +785,67 @@ TEST_CASE("R2 aggregates preserve exact assistance and compare best times only w
     const auto same_preset = filter_results(results, {std::nullopt, AssistPreset::Low, std::nullopt});
     CHECK_FALSE(summarize_results(same_preset).best_elapsed_ms.has_value());
     CHECK_FALSE(summarize_results({}).average_elapsed_ms.has_value());
+}
+
+TEST_CASE("R5 profiles preserve large sessions, high notes, redo and format-specific times") {
+    const ScratchDirectory scratch;
+    auto opened = Profiles::open(scratch.path);
+    REQUIRE(opened);
+    auto profiles = std::move(*opened);
+    const auto player = profiles.create("Solver");
+    REQUIRE(player);
+    REQUIRE(profiles.activate(player->id));
+
+    for (const auto format : {Format::Classic, Format::Large, Format::ExtraLarge}) {
+        const auto puzzle = generate(format, Difficulty::Easy, 6718);
+        REQUIRE(puzzle);
+        Session session(*puzzle, preset(AssistPreset::High), AssistPreset::High);
+        const auto editable = std::ranges::find_if(puzzle->givens, [](auto value) { return value == 0; });
+        const int index = static_cast<int>(editable - puzzle->givens.begin());
+        REQUIRE(editable != puzzle->givens.end());
+        const auto id = profiles.start_attempt(session.state());
+        REQUIRE(id);
+        session.resume(100);
+        REQUIRE(session.apply({ActionKind::AddNote, index, side(format)}, 120).changed);
+        REQUIRE(session.apply({ActionKind::Enter, index, puzzle->solution[index]}, 130).changed);
+        REQUIRE(session.apply({ActionKind::Undo}, 140).changed);
+        const auto snapshot = session.snapshot(150);
+        REQUIRE(profiles.save_attempt(*id, snapshot));
+        const auto loaded = profiles.load_attempt();
+        REQUIRE(loaded);
+        REQUIRE(*loaded);
+        CHECK((*loaded)->id == *id);
+        CHECK((*loaded)->session.state() == snapshot);
+        CHECK((*loaded)->session.can_redo());
+        CHECK(profiles.player_preferences()->format == format);
+
+        for (int cell = 0; cell < cells(format); ++cell) {
+            if (puzzle->givens[cell] == 0) {
+                REQUIRE(session.apply({ActionKind::Reveal, cell}, 200 + side(format)).changed);
+            }
+        }
+        REQUIRE(session.won());
+        REQUIRE(profiles.finish_attempt(*id, session.state(), 3000));
+        CHECK_FALSE(profiles.load_attempt().value());
+    }
+    const auto history = profiles.history();
+    REQUIRE(history);
+    REQUIRE(history->size() == 3);
+    CHECK_FALSE(summarize_results(*history).average_elapsed_ms);
+    CHECK_FALSE(summarize_results(*history).best_elapsed_ms);
+    ResultsFilter filter;
+    filter.format = Format::ExtraLarge;
+    const auto matched = filter_results(*history, filter);
+    REQUIRE(matched.size() == 1);
+    CHECK(matched.front().size == 16);
+    CHECK(summarize_results(matched).average_elapsed_ms == 116);
+    CHECK(summarize_results(matched).best_elapsed_ms == 116);
+    const auto other = profiles.create("Another player");
+    REQUIRE(other);
+    REQUIRE(profiles.activate(other->id));
+    CHECK(profiles.history()->empty());
+    CHECK(profiles.player_preferences()->format == Format::Classic);
+    CHECK_FALSE(profiles.load_attempt()->has_value());
 }
 
 }  // namespace

@@ -9,28 +9,12 @@
 namespace gridelium {
 namespace {
 
-bool valid_digit(int digit) {
-    return digit >= 1 && digit <= 9;
+bool valid_digit(int digit, Format format) {
+    return digit >= 1 && digit <= side(format);
 }
 
-bool valid_cell(int cell) {
-    return cell >= 0 && cell < cell_count;
-}
-
-bool valid_puzzle(const Puzzle& puzzle) {
-    if (puzzle.difficulty != Difficulty::Easy && puzzle.difficulty != Difficulty::Medium &&
-        puzzle.difficulty != Difficulty::Hard) {
-        return false;
-    }
-    if (!valid_solution(puzzle.solution)) {
-        return false;
-    }
-    for (int cell = 0; cell < cell_count; ++cell) {
-        if (puzzle.givens[cell] != 0 && puzzle.givens[cell] != puzzle.solution[cell]) {
-            return false;
-        }
-    }
-    return count_solutions(puzzle.givens) == 1;
+bool valid_cell(int cell, Format format) {
+    return cell >= 0 && cell < cells(format);
 }
 
 bool valid_count(int limit, int used) {
@@ -41,17 +25,19 @@ bool remaining(int limit, int used) {
     return used < std::numeric_limits<int>::max() && (limit == -1 || used < limit);
 }
 
-bool ordinary_cell(Cell cell) {
-    return !cell.confirmed && cell.value <= 9 && (cell.notes & ~topology::all_digits) == 0;
+bool ordinary_cell(Cell cell, Format format) {
+    return !cell.confirmed && cell.value <= side(format) && (cell.notes & ~topology::all_digits(format)) == 0;
 }
 
 bool history_matches(const SessionSnapshot& snapshot) {
     if (snapshot.cursor > snapshot.history.size()) {
         return false;
     }
-    std::array<Cell, cell_count> reconstructed{};
+    const Format format = snapshot.puzzle.format;
+    const int count = cells(format);
+    std::vector<Cell> reconstructed(count);
     const auto matches_cursor = [&] {
-        for (int cell = 0; cell < cell_count; ++cell) {
+        for (int cell = 0; cell < count; ++cell) {
             if (snapshot.puzzle.givens[cell] == 0 && !snapshot.cells[cell].confirmed &&
                 snapshot.cells[cell] != reconstructed[cell]) {
                 return false;
@@ -65,8 +51,8 @@ bool history_matches(const SessionSnapshot& snapshot) {
             return false;
         }
         const Edit& edit = snapshot.history[index];
-        if (!valid_cell(edit.cell) || snapshot.puzzle.givens[edit.cell] != 0 ||
-            !ordinary_cell(edit.before) || !ordinary_cell(edit.after) || edit.before == edit.after ||
+        if (!valid_cell(edit.cell, format) || snapshot.puzzle.givens[edit.cell] != 0 ||
+            !ordinary_cell(edit.before, format) || !ordinary_cell(edit.after, format) || edit.before == edit.after ||
             edit.before != reconstructed[edit.cell]) {
             return false;
         }
@@ -78,6 +64,11 @@ bool history_matches(const SessionSnapshot& snapshot) {
 bool valid_snapshot(const SessionSnapshot& snapshot) {
     if (snapshot.elapsed_ms < 0 || !valid_count(snapshot.assist.checks, snapshot.checks_used) ||
         !valid_count(snapshot.assist.reveals, snapshot.reveals_used) || !valid_puzzle(snapshot.puzzle)) {
+        return false;
+    }
+    const Format format = snapshot.puzzle.format;
+    const int count = cells(format);
+    if (snapshot.cells.size() != static_cast<std::size_t>(count)) {
         return false;
     }
     switch (snapshot.preset) {
@@ -93,7 +84,7 @@ bool valid_snapshot(const SessionSnapshot& snapshot) {
 
     bool solved = true;
     int confirmations = 0;
-    for (int cell = 0; cell < cell_count; ++cell) {
+    for (int cell = 0; cell < count; ++cell) {
         const Cell value = snapshot.cells[cell];
         const auto given = snapshot.puzzle.givens[cell];
         const auto solution = snapshot.puzzle.solution[cell];
@@ -106,7 +97,7 @@ bool valid_snapshot(const SessionSnapshot& snapshot) {
                 return false;
             }
             ++confirmations;
-        } else if (!ordinary_cell(value)) {
+        } else if (!ordinary_cell(value, format)) {
             return false;
         }
         solved = solved && value.value == solution;
@@ -134,7 +125,9 @@ Session::Session(Puzzle puzzle, Assist assist, AssistPreset choice) {
     state_.puzzle = std::move(puzzle);
     state_.assist = assist;
     state_.preset = choice;
-    for (int cell = 0; cell < cell_count; ++cell) {
+    const int count = cells(state_.puzzle.format);
+    state_.cells.resize(count);
+    for (int cell = 0; cell < count; ++cell) {
         state_.cells[cell].value = state_.puzzle.givens[cell];
     }
 }
@@ -149,7 +142,7 @@ std::optional<Session> Session::restore(SessionSnapshot snapshot) {
 }
 
 bool Session::editable(int cell) const {
-    return valid_cell(cell) && state_.puzzle.givens[cell] == 0 && !state_.cells[cell].confirmed;
+    return valid_cell(cell, state_.puzzle.format) && state_.puzzle.givens[cell] == 0 && !state_.cells[cell].confirmed;
 }
 
 ActionResult Session::apply(Action action, std::int64_t now_ms) {
@@ -191,10 +184,11 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
     }
 
     Cell after = current;
+    const Format format = state_.puzzle.format;
     switch (action.kind) {
     case ActionKind::Enter:
     case ActionKind::Promote: {
-        if (!valid_digit(action.digit)) {
+        if (!valid_digit(action.digit, format)) {
             return {};
         }
         if (action.kind == ActionKind::Promote &&
@@ -203,9 +197,8 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         }
         ActionResult blocked{Feedback::Blocked, false, {}};
         if (state_.assist.block_conflicts) {
-            for (int peer = 0; peer < cell_count; ++peer) {
-                if (peer != action.cell && topology::peers(action.cell, peer) &&
-                    state_.cells[peer].value == action.digit) {
+            for (const int peer : topology::for_format(format).peers(action.cell)) {
+                if (state_.cells[peer].value == action.digit) {
                     blocked.blockers.push_back(peer);
                 }
             }
@@ -219,13 +212,13 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
     }
     case ActionKind::AddNote:
     case ActionKind::RemoveNote:
-        if (!valid_digit(action.digit) || current.value != 0) {
+        if (!valid_digit(action.digit, format) || current.value != 0) {
             return {};
         }
         if (action.kind == ActionKind::AddNote) {
             after.notes |= topology::bit(action.digit);
         } else {
-            after.notes &= static_cast<std::uint16_t>(~topology::bit(action.digit));
+            after.notes &= ~topology::bit(action.digit);
         }
         break;
     case ActionKind::ClearNotes:
@@ -294,14 +287,10 @@ ActionResult Session::move_history(bool redo, std::int64_t now_ms) {
 }
 
 void Session::check_completion(ActionResult& result, std::int64_t now_ms) {
-    Grid grid{};
-    for (int cell = 0; cell < cell_count; ++cell) {
-        grid[cell] = state_.cells[cell].value;
-        if (grid[cell] == 0) {
-            return;
-        }
+    if (std::ranges::any_of(state_.cells, [](const Cell& cell) { return cell.value == 0; })) {
+        return;
     }
-    if (grid == state_.puzzle.solution) {
+    if (std::ranges::equal(state_.cells, state_.puzzle.solution, {}, &Cell::value)) {
         pause(now_ms);
         won_ = true;
         result.feedback = Feedback::Won;

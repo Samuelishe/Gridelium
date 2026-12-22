@@ -39,6 +39,9 @@ const Color panel = Color::hex(0x173137ff);
 const Color guide = Color::hex(0x408879ff);
 const Color handle = Color::hex(0xf0bd86ff);
 constexpr float rotate_offset = 22;
+constexpr std::array puzzle_formats{Format::Classic, Format::Large, Format::ExtraLarge};
+constexpr std::array decor_names{"BK_DECOR_FRAME", "BK_DECOR_STAR", "BK_DECOR_MOON", "BK_DECOR_PLANET",
+                                  "BK_DECOR_PUMPKIN", "BK_DECOR_GHOST", "BK_DECOR_PALM", "BK_DECOR_CIRCUIT"};
 
 String from_utf8(const std::string& source) {
     return String::utf8(source.c_str());
@@ -491,6 +494,13 @@ void BookEditor::populate_properties() {
         numeric(properties, "BK_BG_STRENGTH", Field::BackgroundStrength, active->background_strength * 100);
         labelled_choice(properties, "DIFFICULTY", Choice::NewDifficulty, {"EASY", "MEDIUM", "HARD"},
                         static_cast<int>(new_difficulty));
+        auto* puzzle_format = app.options(properties, "PUZZLE_FORMAT");
+        for (const auto format : puzzle_formats) {
+            const auto dimension = String::num_int64(side(format));
+            puzzle_format->add_item(dimension + String::utf8(" × ") + dimension);
+        }
+        puzzle_format->select(std::ranges::find(puzzle_formats, new_format) - puzzle_formats.begin());
+        puzzle_format->connect("item_selected", callable_mp(this, &BookEditor::choose).bind(static_cast<int>(Choice::NewFormat)));
         button(properties, "BK_REGEN_PAGE", Action::RegenPage);
         button(properties, "BK_REGEN_BOOK", Action::RegenBook);
         return;
@@ -565,9 +575,15 @@ void BookEditor::populate_properties() {
     } else if (const auto* value = std::get_if<book::Picture>(&selected->data)) {
         numeric(properties, "BK_OPACITY", Field::Opacity, value->opacity * 100);
     } else if (const auto* value = std::get_if<book::Decoration>(&selected->data)) {
-        labelled_choice(properties, "BK_DECOR_KIND", Choice::DecorKind, {"BK_DECOR_FRAME", "BK_DECOR_STAR", "BK_DECOR_MOON",
-                        "BK_DECOR_PLANET", "BK_DECOR_PUMPKIN", "BK_DECOR_GHOST", "BK_DECOR_PALM", "BK_DECOR_CIRCUIT"},
-                        static_cast<int>(value->kind));
+        auto* catalog = app.options(properties, "BK_DECOR_KIND");
+        catalog->set_clip_text(true);
+        catalog->set_fit_to_longest_item(false);
+        for (std::size_t index = 0; index < decor_names.size(); ++index) {
+            const auto sample = book::draw_decoration_sample(static_cast<book::Decor>(index));
+            catalog->add_icon_item(app.ink_page_texture(sample, 44), app.text(decor_names[index]));
+        }
+        catalog->select(static_cast<int>(value->kind));
+        catalog->connect("item_selected", callable_mp(this, &BookEditor::choose).bind(static_cast<int>(Choice::DecorKind)));
         numeric(properties, "BK_DECOR_GRAY", Field::DecorGray, value->gray * 100);
         numeric(properties, "BK_STROKE_LINE", Field::DecorStroke, value->stroke_mm);
     }
@@ -733,6 +749,9 @@ void BookEditor::choose(int index, int kind) {
         break;
     case Choice::NewDifficulty:
         new_difficulty = static_cast<Difficulty>(index);
+        return;
+    case Choice::NewFormat:
+        new_format = puzzle_formats.at(index);
         return;
     case Choice::Style:
         if (index > 0 && selected) {
@@ -1277,15 +1296,17 @@ void BookEditor::start_sudoku() {
     }
     const auto center = from_canvas(canvas->get_size() * 0.5f);
     const auto offset = 5.0 * (count % 5);
-    const book::Geometry geometry{center.x - 34 + offset, center.y - 34 + offset, 68, 68, 0};
-    schedule_generation([copy = current(), geometry, page_id = active_page, difficulty = new_difficulty, seed = document_seed()]
+    const auto width = std::max(68.0, side(new_format) * book::recommended_cell_mm(new_format));
+    const book::Geometry geometry{center.x - width / 2 + offset, center.y - width / 2 + offset, width, width, 0};
+    schedule_generation([copy = current(), geometry, page_id = active_page, difficulty = new_difficulty,
+                         format = new_format, seed = document_seed()]
         (std::stop_token stop, const book::Progress& progress) mutable -> std::optional<book::Book> {
             progress(0, 1);
-            auto puzzle = book::generate_unique(copy, difficulty, seed, stop);
+            auto puzzle = book::generate_unique(copy, difficulty, seed, stop, format);
             if (!puzzle || stop.stop_requested()) {
                 return std::nullopt;
             }
-            if (!book::add_object(copy, page_id, geometry, book::Sudoku{std::move(*puzzle), generator_version,
+            if (!book::add_object(copy, page_id, geometry, book::Sudoku{std::move(*puzzle), generation_for(format),
                                   book::style_for(book::Style::Magazine), {}})) {
                 return std::nullopt;
             }

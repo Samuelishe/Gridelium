@@ -13,10 +13,12 @@
 #include <godot_cpp/classes/option_button.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/panel_container.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/scroll_container.hpp>
 #include <godot_cpp/classes/style_box_flat.hpp>
 #include <godot_cpp/classes/text_server.hpp>
+#include <godot_cpp/classes/translation.hpp>
 #include <godot_cpp/classes/translation_server.hpp>
 #include <godot_cpp/classes/v_box_container.hpp>
 #include <godot_cpp/classes/window.hpp>
@@ -169,6 +171,13 @@ void GrideliumApp::create_theme() {
 }
 
 void GrideliumApp::_ready() {
+    // CSV импортируется редактором. Переводы нужны при запуске сцены, после импорта.
+    for (const char* path : {"res://i18n/strings.en.translation", "res://i18n/strings.ru.translation"}) {
+        const Ref<Translation> translation = ResourceLoader::get_singleton()->load(path, "Translation");
+        if (translation.is_valid()) {
+            TranslationServer::get_singleton()->add_translation(translation);
+        }
+    }
     get_tree()->set_auto_accept_quit(false);
     get_window()->connect("close_requested", callable_mp(this, &GrideliumApp::close_requested));
     get_window()->connect("focus_exited", callable_mp(this, &GrideliumApp::pause));
@@ -225,9 +234,10 @@ void GrideliumApp::_ready() {
 }
 
 void GrideliumApp::_notification(int what) {
-    if (what == NOTIFICATION_RESIZED && form_frame) {
+    if (what == NOTIFICATION_RESIZED) {
         if (screen == Screen::BookEdit) book_editor.layout();
-        else layout_changed();
+        else if (screen == Screen::Game) update_grid_view();
+        else if (form_frame) layout_changed();
     }
     if (what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
         pause();
@@ -241,7 +251,7 @@ void GrideliumApp::_process(double) {
     if (generation) {
         collect_generation();
     }
-    if (quick_job) collect_quick_book();
+    if (quick_job || screen == Screen::Workshop) collect_quick_book();
     if (screen == Screen::BookEdit) book_editor.process();
     if (print_requested) {
         print_requested = false;
@@ -272,6 +282,7 @@ void GrideliumApp::_process(double) {
             next_background_save_ms = now + 15000;
         }
         queue_redraw();
+        board_canvas->queue_redraw();
     }
 }
 
@@ -317,6 +328,7 @@ void GrideliumApp::layout_changed() {
     const float top = screen == Screen::Menu ? 270.0f * menu_scale : 112.0f;
     form_frame->set_position(Vector2(left, top));
     form_frame->set_size(Vector2(width, std::max(100.0f, window.y - top - 40.0f)));
+    if (paper && print_preview_controls) layout_print_preview();
     queue_redraw();
 }
 
@@ -395,15 +407,26 @@ void GrideliumApp::show(Screen next) {
         form_frame->queue_free();
         form_frame = nullptr;
     }
+    if (print_preview_controls) {
+        remove_child(print_preview_controls);
+        print_preview_controls->queue_free();
+        print_preview_controls = nullptr;
+    }
     column = nullptr;
     form_actions = nullptr;
     status = nullptr;
+    generation_cancel_button = nullptr;
     message_key = nullptr;
     message_until_ms = 0;
     press.reset();
+    decimal_input.reset();
+    board_panning = false;
     hover_value = 0;
     keyboard_value = 0;
     screen = next;
+    if (board_clip) {
+        board_clip->set_visible(screen == Screen::Game);
+    }
     switch (screen) {
     case Screen::Menu: {
         column = new_column(400);
@@ -490,6 +513,7 @@ void GrideliumApp::show(Screen next) {
         label(column, text("VICTORY"), 43);
         const auto& state = session->state();
         label(column, text("TIME") + "   " + time_text(session->elapsed_ms(now_ms())), 27);
+        label(column, text("PUZZLE_FORMAT") + "   " + format_name(state.puzzle.format), 20, true);
         label(column, text("DIFFICULTY") + "   " + difficulty_name(state.puzzle.difficulty), 20, true);
         label(column, text("ASSISTANCE") + "   " + assistance_name(state.preset), 20, true);
         label(column, text("CHECKS_USED") + "   " + String::num_int64(state.checks_used), 20, true);
@@ -506,6 +530,7 @@ void GrideliumApp::show(Screen next) {
         button(column, "MENU", Command::Menu, true)->grab_focus();
         break;
     case Screen::Game:
+        update_grid_view();
         next_background_save_ms = now_ms() + 15000;
         break;
     }
@@ -522,6 +547,11 @@ void GrideliumApp::setup_form() {
         difficulty_option->add_item(difficulty_name(static_cast<Difficulty>(index)));
     }
     difficulty_option->select(static_cast<int>(player_preferences_data.difficulty));
+    free_format_option = options(column, "PUZZLE_FORMAT");
+    for (const auto format : {Format::Classic, Format::Large, Format::ExtraLarge}) {
+        free_format_option->add_item(format_name(format), side(format));
+    }
+    free_format_option->select(free_format_option->get_item_index(side(player_preferences_data.format)));
     assistance_option = options(column, "ASSISTANCE");
     for (int index = 0; index <= static_cast<int>(AssistPreset::Custom); ++index) {
         assistance_option->add_item(assistance_name(static_cast<AssistPreset>(index)));
@@ -532,7 +562,7 @@ void GrideliumApp::setup_form() {
     advanced = memnew(VBoxContainer);
     advanced->add_theme_constant_override("separation", 8);
     column->add_child(advanced);
-    seed_field = field(advanced, "PUZZLE_CODE", "", 20);
+    seed_field = field(advanced, "PUZZLE_CODE", "", 32);
     seed_field->set_placeholder("91823");
     label(advanced, text("CODE_HELP"), 14, true);
     block_toggle = toggle(advanced, "BLOCK", false);
@@ -562,6 +592,8 @@ void GrideliumApp::setup_form() {
     form_actions->add_child(starts);
     button(starts, "START", Command::Generate, true);
     button(starts, "RANDOM", Command::Random);
+    generation_cancel_button = button(form_actions, "CANCEL_GENERATION", Command::CancelGeneration);
+    generation_cancel_button->hide();
     button(form_actions, "MENU", Command::Menu);
     difficulty_option->grab_focus();
 }
@@ -676,6 +708,7 @@ void GrideliumApp::handle_command(int raw_command) {
     case Command::Statistics:
         difficulty_filter = 0;
         assistance_filter = 0;
+        format_filter = 0;
         show(Screen::Statistics);
         break;
     case Command::ProfileCreate:
@@ -702,6 +735,7 @@ void GrideliumApp::handle_command(int raw_command) {
         break;
     case Command::Generate: request_puzzle(false); break;
     case Command::Random: request_puzzle(true); break;
+    case Command::CancelGeneration: cancel_generation(); break;
     case Command::Resume: resume(); break;
     case Command::SaveSettings: save_preferences(); break;
     case Command::OpenData: {
@@ -723,17 +757,24 @@ void GrideliumApp::request_puzzle(bool random) {
         return;
     }
     std::uint64_t seed = random_seed(now_ms());
+    auto format = static_cast<Format>(free_format_option->get_selected_id());
+    auto difficulty = static_cast<Difficulty>(
+        random ? seed % static_cast<std::uint64_t>(difficulty_option->get_item_count()) : difficulty_option->get_selected());
     const String requested_code = seed_field->get_text().strip_edges();
     if (!random && !requested_code.is_empty()) {
-        auto seed_value = parse_integer<std::uint64_t>(requested_code);
-        if (!seed_value) {
+        if (const auto seed_value = parse_integer<std::uint64_t>(requested_code)) {
+            seed = *seed_value;
+        } else if (const auto code = parse_puzzle_code(requested_code.utf8().get_data())) {
+            format = code->format;
+            difficulty = code->difficulty;
+            seed = code->seed;
+            free_format_option->select(free_format_option->get_item_index(side(format)));
+            difficulty_option->select(static_cast<int>(difficulty));
+        } else {
             notify_message("BAD_CODE");
             return;
         }
-        seed = *seed_value;
     }
-    const auto difficulty = static_cast<Difficulty>(
-        random ? seed % static_cast<std::uint64_t>(difficulty_option->get_item_count()) : difficulty_option->get_selected());
     const auto initial_preset = static_cast<AssistPreset>(assistance_option->get_selected());
     auto policy = preset(initial_preset);
     if (initial_preset == AssistPreset::Custom) {
@@ -755,22 +796,23 @@ void GrideliumApp::request_puzzle(bool random) {
         }
         policy = Assist{block_toggle->is_pressed(), highlight_toggle->is_pressed(), *checks, *reveals};
     }
-    generate_puzzle(difficulty, seed, policy, initial_preset);
+    generate_puzzle(difficulty, seed, policy, initial_preset, {}, {}, format);
 }
 
 void GrideliumApp::generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset_choice,
                                   std::optional<MissionRequest> mission,
-                                  std::optional<std::uint64_t> previous_puzzle) {
+                                  std::optional<std::uint64_t> previous_puzzle, Format format) {
     const bool is_mission = mission.has_value();
     std::promise<std::optional<Puzzle>> response;
     auto future = response.get_future();
     generation.emplace(Generation{
         std::move(mission), assist, preset_choice, std::move(future),
-        std::jthread([difficulty, seed, previous_puzzle, is_mission, result = std::move(response)](std::stop_token stop) mutable {
+        std::jthread([format, difficulty, seed, previous_puzzle, is_mission,
+                result = std::move(response)](std::stop_token stop) mutable {
             try {
                 const int tries = is_mission ? 8 : 1;
                 for (int trial = 0; trial < tries && !stop.stop_requested(); ++trial) {
-                    auto puzzle = generate(difficulty, seed + static_cast<std::uint64_t>(trial), stop);
+                    auto puzzle = generate(format, difficulty, seed + static_cast<std::uint64_t>(trial), stop);
                     if (puzzle && (!previous_puzzle || campaign_puzzle_signature(puzzle->givens) != *previous_puzzle)) {
                         result.set_value(std::move(puzzle));
                         return;
@@ -783,7 +825,16 @@ void GrideliumApp::generate_puzzle(Difficulty difficulty, std::uint64_t seed, As
         })
     });
     status->set_text(text("GENERATING"));
+    if (generation_cancel_button) {
+        generation_cancel_button->show();
+    }
     message_until_ms = 0;
+}
+
+void GrideliumApp::cancel_generation() {
+    if (generation) {
+        generation->worker.request_stop();
+    }
 }
 
 void GrideliumApp::collect_generation() {
@@ -796,8 +847,15 @@ void GrideliumApp::collect_generation() {
     const Assist assist = generation->assist;
     const AssistPreset selected_preset = generation->preset;
     generation.reset();
+    if (generation_cancel_button) {
+        generation_cancel_button->hide();
+    }
     const auto expected_screen = mission ? Screen::Mission : Screen::Setup;
-    if (canceled || screen != expected_screen || (mission && mission->id != selected_mission_id)) {
+    if (screen != expected_screen || (mission && mission->id != selected_mission_id)) {
+        return;
+    }
+    if (canceled) {
+        status->set_text("");
         return;
     }
     if (!puzzle) {
@@ -850,9 +908,12 @@ void GrideliumApp::start_puzzle() {
     completion_time_ms.reset();
     pending_finish = false;
     player_preferences_data.difficulty = next.state().puzzle.difficulty;
+    player_preferences_data.format = next.state().puzzle.format;
     player_preferences_data.preset = pending_preset;
     player_preferences_data.assist = pending_assist;
     session = std::move(next);
+    board_zoom = 1.0f;
+    board_offset = {};
     selected = 0;
     pencil = false;
     effect = Feedback::None;
@@ -1059,6 +1120,11 @@ void GrideliumApp::pause() {
     session->pause(now_ms());
     pause_ui_pending = true;
     press.reset();
+    decimal_input.reset();
+    board_panning = false;
+    if (board_clip) {
+        board_clip->hide();
+    }
     queue_redraw();
     // Сигналы окна могут прийти во время обработки событий или перестройки узлов.
     callable_mp(this, &GrideliumApp::present_pause).call_deferred();
@@ -1291,17 +1357,26 @@ void GrideliumApp::decline() {
 
 void GrideliumApp::copy_puzzle_code() {
     const Puzzle* puzzle = nullptr;
-    if (screen == Screen::Workshop && quick_book && !quick_book->pages[0].objects.empty()) {
-        if (const auto* sudoku = std::get_if<book::Sudoku>(&quick_book->pages[0].objects[0].data)) puzzle = &sudoku->puzzle;
+    if (screen == Screen::Workshop) {
+        if (quick_book_current() && !quick_book->pages[0].objects.empty()) {
+            if (const auto* sudoku = std::get_if<book::Sudoku>(&quick_book->pages[0].objects[0].data)) {
+                puzzle = &sudoku->puzzle;
+            }
+        }
     } else if (session) {
         puzzle = &session->state().puzzle;
     }
     if (!puzzle) {
         return;
     }
-    const auto code = std::to_string(puzzle->seed);
+    const auto code = puzzle_code(*puzzle);
     DisplayServer::get_singleton()->clipboard_set(String::utf8(code.c_str()));
     notify_message("CODE_COPIED");
+}
+
+String GrideliumApp::format_name(Format format) const {
+    const auto size = String::num_int64(side(format));
+    return size + String::utf8("×") + size;
 }
 
 void GrideliumApp::change_language() {

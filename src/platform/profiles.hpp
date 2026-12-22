@@ -32,6 +32,7 @@ struct PlayerPreferences {
     Difficulty difficulty = Difficulty::Easy;
     AssistPreset preset = AssistPreset::Low;
     Assist assist{true, true, 3, 1};
+    Format format = Format::Classic;
     bool operator==(const PlayerPreferences&) const = default;
 };
 
@@ -85,6 +86,7 @@ struct ResultsFilter {
     std::optional<Difficulty> difficulty;
     std::optional<AssistPreset> preset;
     std::optional<Assist> assist;
+    std::optional<Format> format = std::nullopt;
 };
 
 struct ResultStatistics {
