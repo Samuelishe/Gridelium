@@ -80,6 +80,10 @@ String GrideliumApp::gate_text(const campaign::Gate& gate, const campaign::Progr
         .replace("{missions}", choices).replace("{done}", number(progress.completed(gate)));
 }
 
+campaign::ContentAccess GrideliumApp::content_access() const {
+    return dev_mode ? campaign::ContentAccess::AllContent : campaign::ContentAccess::Progression;
+}
+
 bool GrideliumApp::handle_campaign_command(Command command) {
     switch (command) {
     case Command::Campaign: {
@@ -92,7 +96,8 @@ bool GrideliumApp::handle_campaign_command(Command command) {
             notify_message("DATA_ERROR");
             break;
         }
-        show(data->preferences.tutorial == TutorialStatus::Pending ? Screen::CampaignIntro : Screen::Chapters);
+        const bool show_intro = !dev_mode && data->preferences.tutorial == TutorialStatus::Pending;
+        show(show_intro ? Screen::CampaignIntro : Screen::Chapters);
         break;
     }
     case Command::CampaignTutorial:
@@ -185,7 +190,7 @@ void GrideliumApp::chapters_form() {
         label(column, text("DATA_ERROR"), 20);
         return;
     }
-    const campaign::Progress progress(data->records);
+    const campaign::Progress progress(data->records, content_access());
     const auto& chapters = campaign::chapters();
     Button* first_open = nullptr;
     for (std::size_t index = 0; index < chapters.size(); ++index) {
@@ -225,7 +230,7 @@ void GrideliumApp::campaign_pick_chapter(int index) {
         return;
     }
     const auto& chapter = campaign::chapters()[static_cast<std::size_t>(index)];
-    if (campaign::Progress(data->records).unlocked(chapter)) {
+    if (campaign::Progress(data->records, content_access()).unlocked(chapter)) {
         selected_chapter_id = chapter.id;
         show(Screen::Missions);
     }
@@ -243,7 +248,7 @@ void GrideliumApp::missions_form() {
         label(column, text("DATA_ERROR"), 20);
         return;
     }
-    const campaign::Progress progress(data->records);
+    const campaign::Progress progress(data->records, content_access());
     auto* title = label(column, chapter_name(chapter->theme) + separator() + number(progress.total(chapter->id)) +
         " / " + number(campaign::chapter_maximum(*chapter)), 25);
     title->add_theme_color_override("font_color", chapter_accent(chapter->theme));
@@ -253,7 +258,7 @@ void GrideliumApp::missions_form() {
     for (const auto& group : chapter->groups) {
         auto caption = text("MISSION_PHASE").replace("{number}", number(++group_number));
         label(column, caption, 17);
-        if (progress.completed(group.gate) < group.gate.required) {
+        if (!progress.unlocked(group.gate)) {
             label(column, gate_text(group.gate, progress), 15, true);
         }
         auto* row = memnew(HBoxContainer);
@@ -293,7 +298,7 @@ void GrideliumApp::missions_form() {
             } else if (!progress.best(mission.id)) {
                 label(card, text("MISSION_AVAILABLE"), 14, true);
             }
-            if (progress.completed(mission.gate) < mission.gate.required) {
+            if (!progress.unlocked(mission.gate)) {
                 const auto condition = gate_text(mission.gate, progress);
                 entry->set_tooltip_text(condition);
                 extra_conditions.push_back(name + String(": ") + condition);
@@ -322,7 +327,7 @@ void GrideliumApp::campaign_pick_mission(int number) {
         notify_message("DATA_ERROR");
         return;
     }
-    if (mission != missions.end() && campaign::Progress(data->records).unlocked((*mission)->id)) {
+    if (mission != missions.end() && campaign::Progress(data->records, content_access()).unlocked((*mission)->id)) {
         selected_mission_id = (*mission)->id;
         selected_campaign_preset = data->preferences.last_preset;
         show(Screen::Mission);
@@ -455,7 +460,7 @@ void GrideliumApp::campaign_victory() {
             const bool first_win = std::ranges::none_of(data->records, [&record, chapter](const auto& item) {
                 return item.attempt_id != record.attempt_id && campaign::chapter_for(item.mission_id) == chapter;
             });
-            if (chapter->theme != campaign::Theme::Classic && first_win) {
+            if (!dev_mode && chapter->theme != campaign::Theme::Classic && first_win) {
                 label(column, text("MISSION_THEME_UNLOCKED").replace("{theme}", chapter_name(chapter->theme)), 17);
             }
         }
@@ -617,7 +622,7 @@ campaign::Theme GrideliumApp::free_board_theme() const {
     if (player_store) {
         if (const auto data = player_store->campaign_state()) {
             const auto theme = data->preferences.free_theme;
-            if (data->preferences.show_all_themes || campaign::Progress(data->records).theme_unlocked(theme)) {
+            if (data->preferences.show_all_themes || campaign::Progress(data->records, content_access()).theme_unlocked(theme)) {
                 return theme;
             }
         }
@@ -637,8 +642,10 @@ void GrideliumApp::free_theme_form() {
     free_theme_option = options(column, "FREE_THEME");
     refresh_free_themes();
     free_theme_option->connect("item_selected", callable_mp(this, &GrideliumApp::free_theme_changed));
-    free_theme_visibility = toggle(column, "FREE_THEME_SHOW_ALL", data->preferences.show_all_themes);
-    free_theme_visibility->connect("toggled", callable_mp(this, &GrideliumApp::free_theme_visibility_changed));
+    if (!dev_mode) {
+        free_theme_visibility = toggle(column, "FREE_THEME_SHOW_ALL", data->preferences.show_all_themes);
+        free_theme_visibility->connect("toggled", callable_mp(this, &GrideliumApp::free_theme_visibility_changed));
+    }
 }
 
 void GrideliumApp::refresh_free_themes() {
@@ -647,7 +654,7 @@ void GrideliumApp::refresh_free_themes() {
         notify_message("DATA_ERROR");
         return;
     }
-    const campaign::Progress progress(data->records);
+    const campaign::Progress progress(data->records, content_access());
     free_theme_options.clear();
     free_theme_option->clear();
     int selection = 0;

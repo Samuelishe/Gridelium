@@ -387,7 +387,7 @@ std::expected<std::optional<CampaignAttempt>, std::error_code> Profiles::campaig
 }
 
 std::expected<std::string, std::error_code> Profiles::campaign_start(std::string_view mission_id,
-    campaign::Preset selected, const SessionSnapshot& snapshot) {
+    campaign::Preset selected, const SessionSnapshot& snapshot, campaign::ContentAccess access) {
     const auto* mission = campaign::find_mission(mission_id);
     if (!mission || selected < campaign::Preset::Easy || selected > campaign::Preset::Expert) {
         return failure(std::errc::invalid_argument);
@@ -407,7 +407,7 @@ std::expected<std::string, std::error_code> Profiles::campaign_start(std::string
     if (!prior) {
         return std::unexpected(prior.error());
     }
-    if (!campaign::Progress(prior->state.records).unlocked(mission_id)) {
+    if (!campaign::Progress(prior->state.records, access).unlocked(mission_id)) {
         return failure(std::errc::operation_not_permitted);
     }
     const auto signature = campaign_puzzle_signature(snapshot.puzzle.givens);

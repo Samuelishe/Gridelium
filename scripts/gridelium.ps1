@@ -295,7 +295,14 @@ try {
                 ) | Set-Content -LiteralPath (Join-Path $notices 'mingw-runtime-sources.txt') -Encoding ASCII
             }
         }
+        $devLink = Join-Path $output 'Gridelium DEV.lnk'
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($devLink)
+        $shortcut.TargetPath = $exe
+        $shortcut.Arguments = '-- --dev'
+        $shortcut.Description = 'Gridelium developer mode'
+        $shortcut.Save()
         Write-Host $exe
+        Write-Host $devLink
     }
 }
 finally {

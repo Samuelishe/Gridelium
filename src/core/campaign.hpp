@@ -16,6 +16,7 @@ enum class Preset { Easy = 0, Medium = 1, Hard = 2, Expert = 3 };
 enum class Tier { Early, Intermediate, Late };
 enum class Theme { Classic = 0, Blueprint = 1, Neon = 2, Space = 3 };
 enum class Ruleset { Classic9x9 = 0 };
+enum class ContentAccess { Progression, AllContent };
 
 inline constexpr std::array presets{Preset::Easy, Preset::Medium, Preset::Hard, Preset::Expert};
 inline constexpr std::array themes{Theme::Classic, Theme::Blueprint, Theme::Neon, Theme::Space};
@@ -88,16 +89,18 @@ bool better_record(const Record& candidate, const Record& current);
 
 class Progress {
 public:
-    explicit Progress(std::span<const Record> records = {});
+    explicit Progress(std::span<const Record> records = {}, ContentAccess access = ContentAccess::Progression);
     [[nodiscard]] const Record* best(std::string_view mission_id, std::optional<Preset> preset = {}) const;
     [[nodiscard]] std::optional<Preset> highest(std::string_view mission_id) const;
     [[nodiscard]] int total(std::string_view chapter_id = {}) const;
     [[nodiscard]] int completed(const Gate& gate) const;
+    [[nodiscard]] bool unlocked(const Gate& gate) const;
     [[nodiscard]] bool unlocked(const Chapter& chapter) const;
     [[nodiscard]] bool unlocked(std::string_view mission_id) const;
     [[nodiscard]] bool theme_unlocked(Theme theme) const;
 
 private:
+    ContentAccess access_;
     std::vector<Record> best_by_preset_;
 };
 

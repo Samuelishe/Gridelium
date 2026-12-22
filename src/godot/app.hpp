@@ -173,6 +173,7 @@ private:
     void refresh_free_themes();
     void free_theme_changed(int index);
     void free_theme_visibility_changed(bool show_all);
+    campaign::ContentAccess content_access() const;
     campaign::Theme free_board_theme() const;
     godot::String chapter_name(campaign::Theme theme) const;
     godot::String campaign_preset_name(campaign::Preset preset) const;
@@ -285,6 +286,7 @@ private:
 
     Screen screen = Screen::Menu;
     Settings settings;
+    bool dev_mode = false;
     std::optional<Settings> display_restore;
     std::int64_t confirm_until_ms = 0;
     std::function<void()> confirmation_accept;

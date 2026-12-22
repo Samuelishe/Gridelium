@@ -36,10 +36,6 @@ bool valid_usage(int used, int limit) {
     return used >= 0 && (limit == -1 || used <= limit);
 }
 
-bool has_requirements(const Gate& gate, const Progress& progress) {
-    return progress.completed(gate) >= gate.required;
-}
-
 struct Edges {
     std::vector<std::string_view> dependencies;
     std::size_t settled = 0;
@@ -234,7 +230,7 @@ bool better_record(const Record& candidate, const Record& current) {
         < std::tie(current.elapsed_ms, current.reveals_used, current.checks_used);
 }
 
-Progress::Progress(std::span<const Record> records) {
+Progress::Progress(std::span<const Record> records, ContentAccess access) : access_(access) {
     for (const auto& record : records) {
         const auto it = std::ranges::find_if(best_by_preset_, [&](const Record& known) {
             return known.mission_id == record.mission_id && known.preset == record.preset;
@@ -288,8 +284,12 @@ int Progress::completed(const Gate& gate) const {
     return static_cast<int>(std::ranges::count_if(gate.missions, [&](const auto& mission) { return best(mission); }));
 }
 
+bool Progress::unlocked(const Gate& gate) const {
+    return access_ == ContentAccess::AllContent || completed(gate) >= gate.required;
+}
+
 bool Progress::unlocked(const Chapter& chapter) const {
-    if (!chapter.previous) {
+    if (access_ == ContentAccess::AllContent || !chapter.previous) {
         return true;
     }
     const auto* previous = find_chapter(*chapter.previous);
@@ -303,12 +303,12 @@ bool Progress::unlocked(std::string_view mission_id) const {
     }
     const auto* group = group_for(mission_id);
     const auto* mission = find_mission(mission_id);
-    return has_requirements(group->gate, *this) && has_requirements(mission->gate, *this);
+    return unlocked(group->gate) && unlocked(mission->gate);
 }
 
 bool Progress::theme_unlocked(Theme theme) const {
     return theme == Theme::Classic || std::ranges::any_of(chapters(), [&](const Chapter& chapter) {
-        return chapter.theme == theme && total(chapter.id) > 0;
+        return chapter.theme == theme && (access_ == ContentAccess::AllContent || total(chapter.id) > 0);
     });
 }
 

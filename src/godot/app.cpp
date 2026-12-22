@@ -239,8 +239,15 @@ void GrideliumApp::_ready() {
     const char* load_error = nullptr;
     auto root = data_root();
     auto* os = OS::get_singleton();
-    const bool isolate_requested = os->get_cmdline_user_args().has("--isolated-data");
-    if (os->has_feature("editor") || isolate_requested) {
+    const auto arguments = os->get_cmdline_user_args();
+    dev_mode = arguments.has("--dev");
+    const bool isolate_requested = arguments.has("--isolated-data");
+    if (dev_mode) {
+        get_window()->set_title("Gridelium [DEV]");
+        if (root) {
+            root->replace_filename("GrideliumDev");
+        }
+    } else if (os->has_feature("editor") || isolate_requested) {
         const String isolated = os->get_environment("GRIDELIUM_DEV_DATA_DIR");
         if (!isolated.is_empty()) {
             auto path = native_path(isolated);
@@ -257,6 +264,9 @@ void GrideliumApp::_ready() {
         load_error = "DATA_ERROR";
     } else if (auto opened = Profiles::open(*root)) {
         player_store.emplace(std::move(*opened));
+        if (dev_mode && player_store->profiles().empty() && !player_store->create("DEV")) {
+            load_error = "SAVE_ERROR";
+        }
         const auto display = player_store->global_preferences();
         settings.display = display.display;
         settings.width = display.width;
@@ -999,7 +1009,7 @@ void GrideliumApp::request_mission(bool continue_existing) {
         notify_message("DATA_ERROR");
         return;
     }
-    if (!campaign::Progress(state->records).unlocked(mission->id)) {
+    if (!campaign::Progress(state->records, content_access()).unlocked(mission->id)) {
         return;
     }
     if (continue_existing) {
@@ -1026,7 +1036,7 @@ void GrideliumApp::start_mission(const MissionRequest& request, Puzzle puzzle) {
     }
     const auto setup = campaign::setup(mission->tier, request.preset);
     Session next(std::move(puzzle), setup.assist, setup.assistance);
-    auto id = player_store->campaign_start(request.id, request.preset, next.snapshot(now_ms()));
+    auto id = player_store->campaign_start(request.id, request.preset, next.snapshot(now_ms()), content_access());
     if (!id) {
         notify_message("SAVE_ERROR");
         return;

@@ -139,7 +139,7 @@ public:
     std::expected<void, std::error_code> save_campaign_preferences(const CampaignPreferences& preferences);
     std::expected<std::optional<CampaignAttempt>, std::error_code> campaign_attempt(std::string_view mission_id) const;
     std::expected<std::string, std::error_code> campaign_start(std::string_view mission_id, campaign::Preset preset,
-                                                              const SessionSnapshot& snapshot);
+        const SessionSnapshot& snapshot, campaign::ContentAccess access = campaign::ContentAccess::Progression);
     std::expected<void, std::error_code> campaign_save(std::string_view mission_id, std::string_view attempt_id,
                                                       const SessionSnapshot& snapshot);
     std::expected<campaign::Record, std::error_code> campaign_finish(std::string_view mission_id,
