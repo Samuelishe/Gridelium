@@ -201,6 +201,18 @@ function Click-NativeElement([IntPtr] $Window, [Windows.Automation.AutomationEle
     Click-NativePoint $Window ([int]($rect.X + $rect.Width / 2)) ([int]($rect.Y + $rect.Height / 2))
 }
 
+function Scroll-NativeAt([IntPtr] $Window, [int] $X, [int] $Y, [int] $Detents) {
+    Assert-NativeForeground $Window
+    $client = Get-NativeClient $Window
+    if ($X -lt $client.X -or $X -ge ($client.X + $client.Width) -or
+        $Y -lt $client.Y -or $Y -ge ($client.Y + $client.Height)) {
+        throw 'Mouse wheel target is outside the test window.'
+    }
+    [GrideliumNative]::SetCursorPos($X, $Y) | Out-Null
+    $delta = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int](120 * $Detents)), 0)
+    [GrideliumNative]::Mouse(0x800, $delta)
+}
+
 function Press-NativeKey([IntPtr] $Window, [byte] $Key, [byte] $Modifier=0) {
     if ([GrideliumNative]::GetForegroundWindow() -ne $Window) { Focus-NativeWindow $Window }
     Assert-NativeForeground $Window

@@ -32,6 +32,34 @@ const Color slate = Color::hex(0x416266ff);
 const Color errors = Color::hex(0xb3413bff);
 const Color focus = Color::hex(0x287963ff);
 
+struct BoardColors {
+    Color light;
+    Color alternate;
+    Color panel;
+    Color rim;
+    Color match;
+    Color selected;
+    Color fine;
+    Color bold;
+};
+
+BoardColors board_colors(campaign::Theme theme) {
+    switch (theme) {
+    case campaign::Theme::Blueprint:
+        return {Color{"e8f1ff"}, Color{"d3e4f9"}, Color{"162c48"}, Color{"7293c4"},
+                Color{"b3d1f1"}, Color{"a9c8ed"}, Color{"839ab6"}, Color{"365f93"}};
+    case campaign::Theme::Neon:
+        return {Color{"fff1fa"}, Color{"f3daee"}, Color{"382039"}, Color{"be6aaf"},
+                Color{"f2badf"}, Color{"eaaed4"}, Color{"aa87a4"}, Color{"823572"}};
+    case campaign::Theme::Space:
+        return {Color{"fff4df"}, Color{"e4e0f6"}, Color{"232047"}, Color{"8b82c3"},
+                Color{"f2d1a5"}, Color{"e7c9a5"}, Color{"9b89ad"}, Color{"55447e"}};
+    default:
+        return {field_a, field_b, Color{"173236"}, Color{"587673"}, Color{"c3dfcb"},
+                Color{"bbd9c2"}, Color{"9baaa0"}, Color{"335049"}};
+    }
+}
+
 String digit_string(int digit) {
     return String::num_int64(digit);
 }
@@ -173,6 +201,11 @@ void GrideliumApp::_draw() {
     case Screen::Workshop: heading = "WORKSHOP"; break;
     case Screen::Profiles: heading = "PROFILES"; break;
     case Screen::Statistics: heading = "STATISTICS"; break;
+    case Screen::CampaignIntro:
+    case Screen::Chapters: heading = "CAMPAIGN"; break;
+    case Screen::Missions: heading = "CAMPAIGN_MAP"; break;
+    case Screen::Mission: heading = "MISSION_DETAILS"; break;
+    case Screen::Rankings: heading = "RANKINGS"; break;
     case Screen::About: heading = "ABOUT"; break;
     default: break;
     }
@@ -299,19 +332,20 @@ void GrideliumApp::draw_board() {
     const auto now = now_ms();
     const int matching = data.assist.highlight ? (hover_value ? hover_value : keyboard_value) : 0;
     const float pulse = std::clamp(static_cast<float>(effect_until_ms - now) / 660.0f, 0.0f, 1.0f);
+    const auto palette = board_colors(board_theme);
 
-    fill_panel(layout.board.grow(9), Color{"173236"}, Color{"587673"}, 13);
+    fill_panel(layout.board.grow(9), palette.panel, palette.rim, 13);
     for (int id = 0; id < 81; ++id) {
         const auto xy = layout.board.position + Vector2(step * (id % 9), step * (id / 9));
         const Rect2 square(xy, Vector2(step, step));
         const auto& cell = data.cells[id];
         const bool alternate = (id / 27 + id % 9 / 3) % 2 != 0;
-        Color background = alternate ? field_b : field_a;
+        Color background = alternate ? palette.alternate : palette.light;
         if (matching > 0 && cell.value == matching) {
-            background = Color{"c3dfcb"};
+            background = palette.match;
         }
         if (id == selected) {
-            background = Color{"bbd9c2"};
+            background = palette.selected;
         }
         if (pulse > 0 && std::find(blockers.begin(), blockers.end(), id) != blockers.end()) {
             background = background.lerp(Color{"e89f83"}, pulse * 0.78f);
@@ -357,7 +391,7 @@ void GrideliumApp::draw_board() {
         }
     }
     const auto draw_grid_lines = [&](bool bold) {
-        const Color ink = bold ? Color{"335049"} : Color{"9baaa0"};
+        const Color ink = bold ? palette.bold : palette.fine;
         const float width = bold ? 3.0f : 1.0f;
         for (int line = 0; line <= 9; ++line) {
             if ((line % 3 == 0) != bold) {
@@ -373,8 +407,14 @@ void GrideliumApp::draw_board() {
 
     const float scale = layout.rail_scale;
     const auto top = layout.board.position - Vector2(0, 25 * scale);
-    draw_text_at(difficulty_name(data.puzzle.difficulty) + "  /  " + assistance_name(data.preset),
-        top, scaled_font(19, scale), mint);
+    if (playing_preset) {
+        const auto* mission = campaign::find_mission(playing_mission_id);
+        draw_text_at(chapter_name(board_theme) + "  /  " + mission_name(mission->number)
+            + "  /  " + campaign_preset_name(*playing_preset), top, scaled_font(19, scale), mint);
+    } else if (!tutorial_playing) {
+        draw_text_at(difficulty_name(data.puzzle.difficulty) + "  /  " + assistance_name(data.preset),
+            top, scaled_font(19, scale), mint);
+    }
     draw_text_at(clock_text(session->elapsed_ms(now)), layout.rail.position - Vector2(0, 23 * scale),
         scaled_font(23, scale), cream);
     const int checks = remaining(data.assist.checks, data.checks_used);
@@ -394,9 +434,13 @@ void GrideliumApp::draw_board() {
     draw_mode(TargetKind::Undo, text("UNDO"));
     draw_mode(TargetKind::Redo, text("REDO"));
     draw_mode(TargetKind::Pause, text("PAUSE"));
-    draw_text_at(text(settings.drag_digits ? "DRAG_DIGITS_HINT" : "DRAG_HINT"),
-        layout.rail.position + Vector2(1, 428 * scale), scaled_font(15, scale), subtle);
-    draw_text_at(text("KEY_HINT"), layout.rail.position + Vector2(1, 452 * scale), scaled_font(13, scale), subtle);
+    if (tutorial_playing) {
+        draw_tutorial_hint();
+    } else {
+        draw_text_at(text(settings.drag_digits ? "DRAG_DIGITS_HINT" : "DRAG_HINT"),
+            layout.rail.position + Vector2(1, 428 * scale), scaled_font(15, scale), subtle);
+        draw_text_at(text("KEY_HINT"), layout.rail.position + Vector2(1, 452 * scale), scaled_font(13, scale), subtle);
+    }
     if (incorrect_until_ms > now) {
         const auto notice = Rect2(layout.board.position + Vector2(0, layout.board.size.y + 16 * scale),
             Vector2(layout.board.size.x, 34 * scale));
@@ -552,6 +596,9 @@ void GrideliumApp::handle_motion(const Ref<InputEventMouseMotion>& event) {
     pointer = event->get_position();
     const auto over = target_at(pointer);
     hover_value = over.kind == TargetKind::Digit ? over.digit : value_at(cell_at(pointer), pointer);
+    if (tutorial_playing && hover_value) {
+        tutorial_highlight();
+    }
     if (press) {
         const auto kind = press->target.kind;
         if (!target_enabled(kind)) {
@@ -669,13 +716,20 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
     case KEY_BACKSPACE:
     case KEY_DELETE:
     case KEY_E: dispatch(ActionKind::Erase, selected); break;
-    case KEY_C: perform_target(Target{TargetKind::Check}, selected, false); break;
-    case KEY_R: perform_target(Target{TargetKind::Reveal}, selected, false); break;
+    case KEY_C:
+        perform_target(Target{TargetKind::Check}, selected, false);
+        return;
+    case KEY_R:
+        perform_target(Target{TargetKind::Reveal}, selected, false);
+        return;
     case KEY_H:
         if (session->state().assist.highlight) {
             const int value = session->state().cells[selected].value;
             keyboard_value = keyboard_value == value ? 0 : value;
             hover_value = 0;
+            if (tutorial_playing && keyboard_value) {
+                tutorial_highlight();
+            }
         }
         break;
     default: break;
@@ -717,6 +771,9 @@ void GrideliumApp::dispatch(ActionKind kind, int cell, int digit) {
     if (screen != Screen::Game || !session) {
         return;
     }
+    if (tutorial_playing && !tutorial_accepts_action(kind, cell, digit)) {
+        return;
+    }
     const auto now = now_ms();
     const auto outcome = session->apply(Action{kind, cell, digit}, now);
     if (outcome.feedback == Feedback::None && !outcome.changed) {
@@ -729,11 +786,19 @@ void GrideliumApp::dispatch(ActionKind kind, int cell, int digit) {
     if (outcome.incorrect_full || effect == Feedback::IncorrectFull) {
         incorrect_until_ms = now + 2700;
     }
+    if (tutorial_playing) {
+        tutorial_action(kind, cell, outcome);
+        queue_redraw();
+        return;
+    }
     if (session->won()) {
         play_sound(2);
         pending_finish = true;
+        const bool saved = persist();
         show(Screen::Victory);
-        persist();
+        if (!saved) {
+            notify_message("SAVE_ERROR");
+        }
     } else {
         if (outcome.changed || effect == Feedback::CheckWrong || effect == Feedback::CheckCorrect || effect == Feedback::Revealed) {
             persist();

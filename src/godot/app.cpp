@@ -27,6 +27,8 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <exception>
+#include <iterator>
 #include <random>
 #include <string>
 #include <string_view>
@@ -97,6 +99,17 @@ String time_text(std::int64_t duration_ms) {
     const auto seconds = duration_ms / 1000;
     const String minutes = String::num_int64(seconds / 60).pad_zeros(2);
     return minutes + String(":") + String::num_int64(seconds % 60).pad_zeros(2);
+}
+
+std::uint64_t random_seed(std::int64_t now) {
+    const auto clock_seed = static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count())
+        ^ static_cast<std::uint64_t>(now);
+    try {
+        std::random_device device;
+        return (static_cast<std::uint64_t>(device()) << 32) ^ device() ^ clock_seed;
+    } catch (const std::exception&) {
+        return clock_seed;
+    }
 }
 
 } // namespace
@@ -388,7 +401,7 @@ void GrideliumApp::show(Screen next) {
     screen = next;
     switch (screen) {
     case Screen::Menu: {
-        column = new_column(345);
+        column = new_column(400);
         auto* players = button(column, "PROFILES", Command::Profiles);
         if (player_store) {
             const auto& all = player_store->profiles();
@@ -401,13 +414,21 @@ void GrideliumApp::show(Screen next) {
             }
         }
         Button* first = nullptr;
-        if (session && !session->won()) {
+        if (session && !session->won() && playing_mission_id.empty() && !tutorial_playing) {
             first = button(column, "CONTINUE", Command::Continue, true);
         }
-        auto* play = button(column, "PLAY", Command::Play, first == nullptr);
+        auto* campaign = button(column, "CAMPAIGN", Command::Campaign, first == nullptr);
+        auto* modes = memnew(HBoxContainer);
+        modes->add_theme_constant_override("separation", 8);
+        column->add_child(modes);
+        button(modes, "PLAY", Command::Play);
+        button(modes, "RANKINGS", Command::Rankings);
         button(column, "WORKSHOP", Command::Workshop);
-        button(column, "STATISTICS", Command::Statistics);
-        button(column, "SETTINGS", Command::Settings);
+        auto* player_actions = memnew(HBoxContainer);
+        player_actions->add_theme_constant_override("separation", 8);
+        column->add_child(player_actions);
+        button(player_actions, "STATISTICS", Command::Statistics);
+        button(player_actions, "SETTINGS", Command::Settings);
         auto* links = memnew(HBoxContainer);
         links->add_theme_constant_override("separation", 8);
         column->add_child(links);
@@ -419,7 +440,7 @@ void GrideliumApp::show(Screen next) {
             item->connect("pressed", callable_mp(this, &GrideliumApp::handle_command).bind(static_cast<int>(pair.second)));
             links->add_child(item);
         }
-        (first ? first : play)->grab_focus();
+        (first ? first : campaign)->grab_focus();
         break;
     }
     case Screen::Setup:
@@ -435,14 +456,29 @@ void GrideliumApp::show(Screen next) {
     case Screen::Statistics:
         statistics_form();
         break;
+    case Screen::CampaignIntro: campaign_intro(); break;
+    case Screen::Chapters: chapters_form(); break;
+    case Screen::Missions: missions_form(); break;
+    case Screen::Mission: mission_form(); break;
+    case Screen::Rankings: rankings_form(); break;
     case Screen::Pause:
         column = new_column(360, true);
         label(column, text("PAUSED"), 48);
         button(column, "RESUME", Command::Resume, true)->grab_focus();
-        button(column, "COPY_CODE", Command::CopyCode);
-        button(column, "MENU", Command::Menu);
+        if (!tutorial_playing) {
+            button(column, "COPY_CODE", Command::CopyCode);
+        }
+        if (tutorial_playing || !playing_mission_id.empty()) {
+            button(column, "CAMPAIGN_MAP", Command::CampaignMap);
+        } else {
+            button(column, "MENU", Command::Menu);
+        }
         break;
     case Screen::Victory: {
+        if (!playing_mission_id.empty()) {
+            campaign_victory();
+            break;
+        }
         column = new_column(525, true);
         label(column, text("VICTORY"), 43);
         const auto& state = session->state();
@@ -543,6 +579,7 @@ void GrideliumApp::setup_form(bool workshop) {
         reveal_mode_option->connect("item_selected", mark_custom);
         check_limit->connect("text_changed", mark_custom);
         reveal_limit->connect("text_changed", mark_custom);
+        free_theme_form();
         auto* starts = memnew(HBoxContainer);
         starts->add_theme_constant_override("separation", 8);
         form_actions->add_child(starts);
@@ -646,7 +683,11 @@ void GrideliumApp::handle_command(int raw_command) {
     if (confirmation || file_dialog) {
         return;
     }
-    switch (static_cast<Command>(raw_command)) {
+    const auto command = static_cast<Command>(raw_command);
+    if (handle_campaign_command(command)) {
+        return;
+    }
+    switch (command) {
     case Command::Play: show(Screen::Setup); break;
     case Command::Continue: resume(); break;
     case Command::Workshop: show(Screen::Workshop); break;
@@ -677,6 +718,9 @@ void GrideliumApp::handle_command(int raw_command) {
     case Command::Menu:
         if (generation) {
             generation->worker.request_stop();
+        }
+        if ((tutorial_playing || !playing_mission_id.empty()) && !return_to_campaign_map()) {
+            break;
         }
         show(player_store && !player_store->active_id().empty() ? Screen::Menu : Screen::Profiles);
         persist();
@@ -725,9 +769,7 @@ void GrideliumApp::request_puzzle(bool random, bool workshop) {
     if (generation || confirmation) {
         return;
     }
-    const auto epoch = static_cast<std::uint64_t>(now_ms());
-    std::random_device random_device;
-    std::uint64_t seed = (static_cast<std::uint64_t>(random_device()) << 32) ^ random_device() ^ epoch;
+    std::uint64_t seed = random_seed(now_ms());
     const String requested_code = seed_field->get_text().strip_edges();
     if (workshop) {
         workshop_code = requested_code;
@@ -763,13 +805,28 @@ void GrideliumApp::request_puzzle(bool random, bool workshop) {
         }
         policy = Assist{block_toggle->is_pressed(), highlight_toggle->is_pressed(), *checks, *reveals};
     }
+    generate_puzzle(difficulty, seed, policy, initial_preset, workshop);
+}
+
+void GrideliumApp::generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset_choice,
+                                  bool workshop, std::optional<MissionRequest> mission,
+                                  std::optional<std::uint64_t> previous_puzzle) {
+    const bool is_mission = mission.has_value();
     std::promise<std::optional<Puzzle>> response;
     auto future = response.get_future();
     generation.emplace(Generation{
-        workshop, policy, initial_preset, std::move(future),
-        std::jthread([difficulty, seed, result = std::move(response)](std::stop_token stop) mutable {
+        workshop, std::move(mission), assist, preset_choice, std::move(future),
+        std::jthread([difficulty, seed, previous_puzzle, is_mission, result = std::move(response)](std::stop_token stop) mutable {
             try {
-                result.set_value(generate(difficulty, seed, stop));
+                const int tries = is_mission ? 8 : 1;
+                for (int trial = 0; trial < tries && !stop.stop_requested(); ++trial) {
+                    auto puzzle = generate(difficulty, seed + static_cast<std::uint64_t>(trial), stop);
+                    if (puzzle && (!previous_puzzle || campaign_puzzle_signature(puzzle->givens) != *previous_puzzle)) {
+                        result.set_value(std::move(puzzle));
+                        return;
+                    }
+                }
+                result.set_value(std::nullopt);
             } catch (...) {
                 result.set_value(std::nullopt);
             }
@@ -789,11 +846,13 @@ void GrideliumApp::collect_generation() {
     }
     auto puzzle = generation->result.get();
     const bool workshop = generation->workshop;
+    auto mission = std::move(generation->mission);
     const bool canceled = generation->worker.get_stop_token().stop_requested();
     const Assist assist = generation->assist;
     const AssistPreset selected_preset = generation->preset;
     generation.reset();
-    if (canceled || screen != (workshop ? Screen::Workshop : Screen::Setup)) {
+    const auto expected_screen = mission ? Screen::Mission : workshop ? Screen::Workshop : Screen::Setup;
+    if (canceled || screen != expected_screen || (mission && mission->id != selected_mission_id)) {
         if (screen == Screen::Workshop) {
             update_print_preview();
         }
@@ -810,6 +869,21 @@ void GrideliumApp::collect_generation() {
         print_puzzle = std::move(*puzzle);
         print_page = 0;
         show(Screen::Workshop);
+        return;
+    }
+    if (mission) {
+        auto previous = player_store->campaign_attempt(mission->id);
+        if (!previous) {
+            notify_message("DATA_ERROR");
+        } else if (*previous) {
+            status->set_text("");
+            open_confirmation(text("REPLACE"), false, {},
+                [this, request = std::move(*mission), replacement = std::move(*puzzle)]() mutable {
+                    start_mission(request, std::move(replacement));
+                });
+        } else {
+            start_mission(*mission, std::move(*puzzle));
+        }
         return;
     }
     pending_puzzle = std::move(puzzle);
@@ -857,8 +931,141 @@ void GrideliumApp::start_puzzle() {
     }
 }
 
+void GrideliumApp::request_mission(bool continue_existing) {
+    if (generation || !player_store || !persist()) {
+        return;
+    }
+    const auto* mission = campaign::find_mission(selected_mission_id);
+    auto state = player_store->campaign_state();
+    if (!state || !mission) {
+        notify_message("DATA_ERROR");
+        return;
+    }
+    if (!campaign::Progress(state->records).unlocked(mission->id)) {
+        return;
+    }
+    if (continue_existing) {
+        auto existing = player_store->campaign_attempt(mission->id);
+        if (!existing || !*existing) {
+            notify_message("DATA_ERROR");
+            return;
+        }
+        enter_campaign_play(std::move((*existing)->session), std::move((*existing)->id), mission->id, (*existing)->preset);
+        return;
+    }
+    const auto setup = campaign::setup(mission->tier, selected_campaign_preset);
+    const auto previous = state->recent_puzzles.find(mission->id);
+    const auto signature = previous == state->recent_puzzles.end()
+        ? std::nullopt : std::optional{previous->second};
+    generate_puzzle(setup.difficulty, random_seed(now_ms()), setup.assist, setup.assistance, false,
+                    MissionRequest{mission->id, selected_campaign_preset}, signature);
+}
+
+void GrideliumApp::start_mission(const MissionRequest& request, Puzzle puzzle) {
+    const auto* mission = campaign::find_mission(request.id);
+    if (!mission || !player_store) {
+        return;
+    }
+    const auto setup = campaign::setup(mission->tier, request.preset);
+    Session next(std::move(puzzle), setup.assist, setup.assistance);
+    auto id = player_store->campaign_start(request.id, request.preset, next.snapshot(now_ms()));
+    if (!id) {
+        notify_message("SAVE_ERROR");
+        return;
+    }
+    enter_campaign_play(std::move(next), std::move(*id), request.id, request.preset);
+}
+
+void GrideliumApp::enter_campaign_play(Session next, std::string id, std::string mission_id,
+                                      std::optional<campaign::Preset> preset_choice) {
+    if (session && !session->won()) {
+        suspended_free.emplace(ActiveAttempt{std::move(attempt_id), std::move(*session)});
+    }
+    playing_mission_id = std::move(mission_id);
+    playing_preset = preset_choice;
+    tutorial_playing = playing_mission_id.empty();
+    session.emplace(std::move(next));
+    attempt_id = std::move(id);
+    pending_finish = false;
+    completion_time_ms.reset();
+    mission_result.reset();
+    mission_previous_best.reset();
+    mission_score_gain = 0;
+    selected = tutorial_playing ? tutorial_cell : 0;
+    pencil = false;
+    effect = Feedback::None;
+    effect_until_ms = 0;
+    incorrect_until_ms = 0;
+    resume();
+}
+
+bool GrideliumApp::return_to_campaign_map() {
+    if (!tutorial_playing && playing_mission_id.empty()) {
+        if (generation) {
+            generation->worker.request_stop();
+        }
+        return true;
+    }
+    if (!persist()) {
+        return false;
+    }
+    if (suspended_free) {
+        session.emplace(std::move(suspended_free->session));
+        attempt_id = std::move(suspended_free->id);
+        suspended_free.reset();
+    } else {
+        session.reset();
+        attempt_id.clear();
+    }
+    playing_mission_id.clear();
+    playing_preset.reset();
+    tutorial_playing = false;
+    pending_finish = false;
+    completion_time_ms.reset();
+    return true;
+}
+
+bool GrideliumApp::begin_tutorial() {
+    if (generation || !player_store || !persist()) {
+        return false;
+    }
+    auto puzzle = generate(Difficulty::Easy, 91823);
+    if (!puzzle) {
+        notify_message("GENERATION_FAILED");
+        return false;
+    }
+    const auto empty = std::ranges::find(puzzle->givens, 0);
+    const auto end = puzzle->givens.end();
+    const auto second_empty = empty == end ? end : std::find(std::next(empty), end, 0);
+    if (second_empty == end) {
+        notify_message("GENERATION_FAILED");
+        return false;
+    }
+    tutorial_stage = 0;
+    tutorial_cell = static_cast<int>(empty - puzzle->givens.begin());
+    tutorial_reveal_cell = static_cast<int>(second_empty - puzzle->givens.begin());
+    enter_campaign_play(Session(std::move(*puzzle), preset(AssistPreset::High), AssistPreset::High), {}, {});
+    return true;
+}
+
+bool GrideliumApp::finish_tutorial() {
+    auto state = player_store->campaign_state();
+    if (!state) {
+        notify_message("DATA_ERROR");
+        return false;
+    }
+    state->preferences.tutorial = TutorialStatus::Completed;
+    if (!player_store->save_campaign_preferences(state->preferences)) {
+        notify_message("SAVE_ERROR");
+        return false;
+    }
+    return_to_campaign_map();
+    show(Screen::Chapters);
+    return true;
+}
+
 bool GrideliumApp::persist() {
-    if (!session || (session->won() && !pending_finish)) {
+    if (tutorial_playing || !session || (session->won() && !pending_finish)) {
         return true;
     }
     if (!player_store || attempt_id.empty()) {
@@ -869,6 +1076,35 @@ bool GrideliumApp::persist() {
     if (session->won() && !completion_time_ms) {
         completion_time_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+    if (!playing_mission_id.empty()) {
+        if (!session->won()) {
+            if (auto saved = player_store->campaign_save(playing_mission_id, attempt_id, snapshot); !saved) {
+                UtilityFunctions::print("[Gridelium] campaign_save ", saved.error().category().name(), " ", saved.error().value());
+                notify_message("SAVE_ERROR");
+                return false;
+            }
+            return true;
+        }
+        auto previous = player_store->campaign_state();
+        if (!previous) {
+            notify_message("DATA_ERROR");
+            return false;
+        }
+        std::erase_if(previous->records, [this](const auto& result) { return result.attempt_id == attempt_id; });
+        const campaign::Progress progress(previous->records);
+        const auto* best = progress.best(playing_mission_id);
+        auto completed = player_store->campaign_finish(playing_mission_id, attempt_id, snapshot, *completion_time_ms);
+        if (!completed) {
+            UtilityFunctions::print("[Gridelium] campaign_finish ", completed.error().category().name(), " ", completed.error().value());
+            notify_message("SAVE_ERROR");
+            return false;
+        }
+        mission_previous_best = best ? std::optional{*best} : std::nullopt;
+        mission_score_gain = std::max(0, completed->points - (best ? best->points : 0));
+        mission_result = std::move(*completed);
+        pending_finish = false;
+        return true;
     }
     const auto written = session->won()
         ? player_store->finish_attempt(attempt_id, snapshot, *completion_time_ms)
@@ -907,6 +1143,11 @@ void GrideliumApp::resume() {
     if (!session || session->won() || confirmation || !get_window()->has_focus() ||
         get_window()->get_mode() == Window::MODE_MINIMIZED) {
         return;
+    }
+    if (!playing_mission_id.empty()) {
+        board_theme = campaign::chapter_for(playing_mission_id)->theme;
+    } else {
+        board_theme = tutorial_playing ? campaign::Theme::Classic : free_board_theme();
     }
     session->resume(now_ms());
     show(Screen::Game);

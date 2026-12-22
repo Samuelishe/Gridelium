@@ -1,6 +1,7 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include "platform/file_io.hpp"
 #include "platform/printing.hpp"
 #include "platform/profiles.hpp"
 #include "platform/storage.hpp"
@@ -475,6 +476,287 @@ TEST_CASE("R2 deletion removes only selected data and a damaged registry cannot 
     REQUIRE(profiles.erase(surviving_id).has_value());
     CHECK(profiles.active_id().empty());
     CHECK(profiles.profiles().empty());
+}
+
+TEST_CASE("A successful first profile publication survives corruption of either catalog copy") {
+    for (const auto name : {"profiles.gsv", "profiles.gsv.bak"}) {
+        const ScratchDirectory scratch;
+        std::string id;
+        {
+            auto profiles = Profiles::open(scratch.path).value();
+            id = profiles.create("First player").value().id;
+            const auto low = preset(AssistPreset::Low);
+            Session playing(sample_puzzle(502), low, AssistPreset::Low);
+            const auto attempt = profiles.start_attempt(playing.state()).value();
+            REQUIRE(profiles.finish_attempt(attempt, complete_game(playing, 0, 1000), 2000));
+        }
+        overwrite(scratch.path / name, "damaged catalog");
+        auto profiles = Profiles::open(scratch.path).value();
+        REQUIRE(profiles.profiles() == std::vector<Profile>{{id, "First player"}});
+        CHECK(profiles.active_id() == id);
+        REQUIRE(profiles.history().value().size() == 1);
+        CHECK(read(scratch.path / "profiles.gsv") == read(scratch.path / "profiles.gsv.bak"));
+    }
+}
+
+TEST_CASE("A missing catalog never initializes over existing independent player data") {
+    const ScratchDirectory scratch;
+    std::string id;
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        id = profiles.create("Keep").value().id;
+    }
+    const auto path = scratch.path / "profiles" / id / "player.gsv";
+    const auto data = read(path);
+    REQUIRE(std::filesystem::remove(scratch.path / "profiles.gsv"));
+    REQUIRE(std::filesystem::remove(scratch.path / "profiles.gsv.bak"));
+    const auto attempt = Profiles::open(scratch.path);
+    REQUIRE_FALSE(attempt.has_value());
+    CHECK(attempt.error() == std::errc::illegal_byte_sequence);
+    CHECK(read(path) == data);
+    CHECK_FALSE(std::filesystem::exists(scratch.path / "profiles.gsv"));
+}
+
+TEST_CASE("Catalog recovery preserves structural changes and relinks only evidenced legacy profiles") {
+    const ScratchDirectory scratch;
+    const auto catalog = scratch.path / "profiles.gsv";
+    const auto backup = scratch.path / "profiles.gsv.bak";
+    std::string survived;
+    std::string deleted;
+    std::string unconfirmed;
+    std::string orphan;
+    std::string catalog_before_orphan;
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        survived = profiles.create("First").value().id;
+        deleted = profiles.create("Deleted").value().id;
+        Session legacy(sample_puzzle(777), preset(AssistPreset::Low), AssistPreset::Low);
+        REQUIRE(profiles.activate(deleted));
+        REQUIRE(profiles.start_attempt(legacy.state()));
+        const auto file = scratch.path / "profiles" / deleted / "player.gsv";
+        const auto deleted_player_file = read(file);
+        REQUIRE(profiles.erase(deleted));
+        std::filesystem::create_directories(file.parent_path());
+        overwrite(file, deleted_player_file);
+
+        REQUIRE(profiles.rename(survived, "Renamed"));
+        REQUIRE(profiles.activate(survived));
+        REQUIRE(profiles.save_global_preferences({DisplayMode::Borderless, 1600, 900}));
+        catalog_before_orphan = read(catalog);
+        unconfirmed = profiles.create("Unconfirmed").value().id;
+        orphan = profiles.create("Lost legacy name").value().id;
+        REQUIRE(profiles.activate(orphan));
+        REQUIRE(profiles.start_attempt(legacy.state()));
+    }
+    overwrite(backup, catalog_before_orphan);
+    overwrite(catalog, "damaged R2 primary");
+    auto profiles = Profiles::open(scratch.path).value();
+    REQUIRE(profiles.profiles().size() == 2);
+    CHECK(profiles.profiles().front() == Profile{survived, "Renamed"});
+    CHECK(profiles.profiles().back().id == orphan);
+    CHECK(profiles.active_id() == survived);
+    CHECK(profiles.global_preferences() == GlobalPreferences{DisplayMode::Borderless, 1600, 900});
+    REQUIRE(profiles.load_attempt(orphan).value().has_value());
+    CHECK_FALSE(profiles.load_attempt(deleted));
+    CHECK_FALSE(profiles.load_attempt(unconfirmed));
+}
+
+const campaign::Mission& initial_mission(std::size_t index = 0) {
+    return campaign::chapters().front().groups.front().missions.at(index);
+}
+
+Session campaign_game(const campaign::Mission& mission, campaign::Preset selected, std::uint64_t seed) {
+    const auto setup = campaign::setup(mission.tier, selected);
+    const auto puzzle = generate(setup.difficulty, seed);
+    REQUIRE(puzzle.has_value());
+    return Session(*puzzle, setup.assist, setup.assistance);
+}
+
+TEST_CASE("R3 preserves R2 profile records and restores separate sessions with their exact history") {
+    const ScratchDirectory scratch;
+    const auto& mission1 = initial_mission();
+    const auto& mission2 = initial_mission(1);
+    const auto selected = campaign::Preset::Medium;
+    const Assist low = preset(AssistPreset::Low);
+    Session free_play(sample_puzzle(441), low, AssistPreset::Low);
+    auto first = campaign_game(mission1, selected, 442);
+    auto second = campaign_game(mission2, selected, 443);
+    std::string alice;
+    std::string bob;
+    std::string first_id;
+    std::string free_record;
+    SessionSnapshot old_free_state;
+    SessionSnapshot edited_campaign;
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        alice = profiles.create("Alice").value().id;
+        bob = profiles.create("Bob").value().id;
+        REQUIRE(profiles.activate(alice));
+        auto free_id = profiles.start_attempt(free_play.state()).value();
+        REQUIRE(profiles.finish_attempt(free_id, complete_game(free_play, 100, 200), 500));
+        Session new_free(sample_puzzle(444), low, AssistPreset::Low);
+        REQUIRE(profiles.start_attempt(new_free.state()));
+        old_free_state = new_free.state();
+        free_record = read(scratch.path / "profiles" / alice / "player.gsv");
+    }
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        CHECK(profiles.active_id() == alice);
+        CHECK(profiles.campaign_state().value().records.empty());
+        CHECK(profiles.campaign_state().value().preferences == CampaignPreferences{});
+        CHECK(profiles.history().value().size() == 1);
+        CHECK(profiles.load_attempt().value()->session.state() == old_free_state);
+
+        first_id = profiles.campaign_start(mission1.id, selected, first.state()).value();
+        CHECK(profiles.campaign_start(mission1.id, selected, first.state()).error() == std::errc::file_exists);
+        REQUIRE(profiles.campaign_start(mission2.id, selected, second.state()));
+        auto preferences = profiles.campaign_state().value().preferences;
+        CHECK(preferences.last_preset == selected);
+        preferences.tutorial = TutorialStatus::Skipped;
+        preferences.free_theme = campaign::Theme::Neon;
+        preferences.show_all_themes = true;
+        REQUIRE(profiles.save_campaign_preferences(preferences));
+        REQUIRE(profiles.campaign_state().value().active_attempts.size() == 2);
+
+        const auto manifest = scratch.path / "profiles" / alice / "campaign.gsv";
+        const auto before_edit = read(manifest);
+        first.resume(1000);
+        const auto cell = next_blank(first.state().puzzle);
+        const auto next = next_blank(first.state().puzzle, cell + 1);
+        REQUIRE(first.apply({ActionKind::Enter, cell, first.state().puzzle.solution[cell]}, 1100).changed);
+        REQUIRE(first.apply({ActionKind::Check, cell}, 1200).changed);
+        REQUIRE(first.apply({ActionKind::AddNote, next, 5}, 1300).changed);
+        REQUIRE(first.apply({ActionKind::Undo}, 1400).changed);
+        edited_campaign = first.snapshot(1500);
+        REQUIRE(profiles.campaign_save(mission1.id, first_id, edited_campaign));
+        CHECK(read(manifest) == before_edit);
+        CHECK(read(scratch.path / "profiles" / alice / "player.gsv") == free_record);
+        REQUIRE(profiles.activate(bob));
+        CHECK(profiles.campaign_state().value().active_attempts.empty());
+        CHECK(profiles.campaign_state().value().preferences == CampaignPreferences{});
+        REQUIRE(profiles.campaign_start(mission1.id, selected, second.state()));
+        CHECK(profiles.campaign_attempt(mission1.id).value()->session.state() == second.state());
+    }
+    auto profiles = Profiles::open(scratch.path).value();
+    CHECK(profiles.active_id() == bob);
+    REQUIRE(profiles.activate(alice));
+    const auto loaded = profiles.campaign_attempt(mission1.id).value();
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->id == first_id);
+    CHECK(loaded->preset == selected);
+    CHECK(loaded->session.state() == edited_campaign);
+    CHECK(loaded->session.can_redo());
+    CHECK(profiles.campaign_attempt(mission2.id).value()->session.state() == second.state());
+    CHECK(profiles.campaign_state().value().preferences == CampaignPreferences{
+        selected, TutorialStatus::Skipped, true, campaign::Theme::Neon});
+    CHECK(profiles.load_attempt().value()->session.state() == old_free_state);
+    REQUIRE(profiles.erase(bob));
+    CHECK_FALSE(profiles.campaign_state(bob));
+    CHECK_FALSE(std::filesystem::exists(scratch.path / "profiles" / bob));
+    CHECK(profiles.campaign_attempt(mission1.id).value()->session.state() == edited_campaign);
+}
+
+TEST_CASE("R3 interrupted manifest publication is atomic for replacement and victory") {
+    const ScratchDirectory scratch;
+    const auto& mission = initial_mission();
+    const auto& other = initial_mission(1);
+    const auto selected = campaign::Preset::Hard;
+    auto first = campaign_game(mission, selected, 545);
+    auto second = campaign_game(mission, selected, 546);
+    auto next = campaign_game(other, selected, 547);
+    std::string profile;
+    std::string completed_id;
+    std::filesystem::path manifest;
+    SessionSnapshot won;
+    campaign::Record result{};
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        profile = profiles.create("Isolation").value().id;
+        completed_id = profiles.campaign_start(mission.id, selected, first.state()).value();
+        REQUIRE(profiles.campaign_start(other.id, selected, next.state()));
+        const auto directory = scratch.path / "profiles" / profile;
+        manifest = directory / "campaign.gsv";
+        const auto backup = directory / "campaign.gsv.bak";
+        const auto previous = read(backup);
+        REQUIRE(std::filesystem::remove(backup));
+        REQUIRE(std::filesystem::create_directory(backup));
+        CHECK_FALSE(profiles.campaign_start(mission.id, selected, second.state()));
+        CHECK(profiles.campaign_attempt(mission.id).value()->id == completed_id);
+
+        won = complete_game(first, 100, 2000);
+        CHECK_FALSE(profiles.campaign_finish(mission.id, completed_id, won, 3000));
+        CHECK(profiles.campaign_state().value().records.empty());
+        CHECK(profiles.campaign_attempt(mission.id).value()->id == completed_id);
+        REQUIRE(std::filesystem::remove(backup));
+        overwrite(backup, previous);
+        REQUIRE(std::filesystem::remove(manifest));
+        REQUIRE(std::filesystem::create_directory(manifest));
+        result = profiles.campaign_finish(mission.id, completed_id, won, 4000).value();
+        CHECK(result.completed_unix_ms == 4000);
+        CHECK(result.elapsed_ms == 1900);
+        CHECK(result.points == 930);
+        CHECK(result.formula_version == campaign::score_version);
+        const auto snapshot = directory / "campaign-attempts" / (completed_id + ".gsv");
+        CHECK_FALSE(std::filesystem::exists(snapshot));
+        CHECK_FALSE(std::filesystem::exists(snapshot.string() + ".bak"));
+        CHECK_FALSE(profiles.campaign_attempt(mission.id).value().has_value());
+        CHECK(profiles.campaign_attempt(other.id).value()->session.state() == next.state());
+    }
+    auto profiles = Profiles::open(scratch.path).value();
+    CHECK_FALSE(profiles.campaign_attempt(mission.id).value().has_value());
+    REQUIRE(std::filesystem::remove(manifest));
+    REQUIRE(profiles.campaign_start(mission.id, selected, second.state()));
+    CHECK(profiles.campaign_finish(mission.id, completed_id, won, 5000).value() == result);
+    CHECK(profiles.campaign_state().value().records == std::vector<campaign::Record>{result});
+    CHECK(campaign::Progress(profiles.campaign_state().value().records).total() == result.points);
+}
+
+TEST_CASE("R3 campaign format survives a damaged copy and preserves a newly earned theme") {
+    const ScratchDirectory scratch;
+    std::string player;
+    const auto& classic = campaign::chapters().front();
+    const auto& blueprint = campaign::chapters().at(1);
+    const auto selected = campaign::Preset::Hard;
+    unsigned seed = 1500;
+    {
+        auto profiles = Profiles::open(scratch.path).value();
+        player = profiles.create("Explorer").value().id;
+        const auto& locked = blueprint.groups.front().missions.front();
+        auto playing = campaign_game(locked, selected, seed++);
+        CHECK(profiles.campaign_start(locked.id, selected, playing.state()).error() == std::errc::operation_not_permitted);
+
+        for (const auto& group : classic.groups) {
+            for (const auto& mission : group.missions) {
+                auto session = campaign_game(mission, selected, seed++);
+                const auto id = profiles.campaign_start(mission.id, selected, session.state()).value();
+                REQUIRE(profiles.campaign_finish(mission.id, id, complete_game(session, 0, 3000), 4000));
+            }
+            if (campaign::Progress(profiles.campaign_state().value().records).unlocked(blueprint)) {
+                break;
+            }
+        }
+        const auto progress = campaign::Progress(profiles.campaign_state().value().records);
+        CHECK(progress.unlocked(blueprint));
+        CHECK_FALSE(progress.theme_unlocked(blueprint.theme));
+        const auto id = profiles.campaign_start(locked.id, selected, playing.state()).value();
+        REQUIRE(profiles.campaign_finish(locked.id, id, complete_game(playing, 0, 3000), 5000));
+        auto preferences = profiles.campaign_state().value().preferences;
+        preferences.free_theme = blueprint.theme;
+        REQUIRE(profiles.save_campaign_preferences(preferences));
+    }
+    const auto manifest = scratch.path / "profiles" / player / "campaign.gsv";
+    overwrite(manifest, "damaged campaign copy");
+    auto profiles = Profiles::open(scratch.path).value();
+    const auto restored = profiles.campaign_state().value();
+    CHECK(campaign::Progress(restored.records).theme_unlocked(blueprint.theme));
+    CHECK(restored.preferences.free_theme == blueprint.theme);
+    CHECK(restored.active_attempts.empty());
+    CHECK(profiles.history().value().empty());
+    overwrite(manifest, platform::pack_record("CAMPAIGN", "2\n1\n"));
+    const auto future = profiles.campaign_state();
+    REQUIRE_FALSE(future.has_value());
+    CHECK(future.error() == std::errc::protocol_not_supported);
+    CHECK_FALSE(profiles.save_campaign_preferences(CampaignPreferences{}));
 }
 
 TEST_CASE("R2 aggregates preserve exact assistance and compare best times only within matched groups") {

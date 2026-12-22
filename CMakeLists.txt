@@ -16,6 +16,8 @@ function(gridelium_configure_cpp target)
 endfunction()
 
 add_library(gridelium_core STATIC
+    src/core/campaign.cpp
+    src/core/campaign_content.cpp
     src/core/puzzle.cpp
     src/core/session.cpp
 )
@@ -23,6 +25,7 @@ gridelium_configure_cpp(gridelium_core)
 target_include_directories(gridelium_core PUBLIC src)
 
 add_library(gridelium_platform STATIC
+    src/platform/campaign_storage.cpp
     src/platform/printing.cpp
     src/platform/profiles.cpp
     src/platform/storage.cpp
@@ -59,6 +62,7 @@ if(GRIDELIUM_BUILD_GODOT)
     add_library(gridelium_extension SHARED
         src/godot/app.cpp
         src/godot/board.cpp
+        src/godot/campaign.cpp
         src/godot/players.cpp
         src/godot/register_types.cpp
     )

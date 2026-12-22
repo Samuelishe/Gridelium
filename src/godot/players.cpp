@@ -74,6 +74,14 @@ void GrideliumApp::apply_profile(PlayerPreferences preferences, std::optional<Ac
     settings.drag_digits = preferences.drag_digits;
     settings.sound = preferences.sound;
     loaded_profile_id = player_store->active_id();
+    suspended_free.reset();
+    playing_mission_id.clear();
+    playing_preset.reset();
+    tutorial_playing = false;
+    mission_result.reset();
+    mission_previous_best.reset();
+    selected_chapter_id.clear();
+    selected_mission_id.clear();
     if (loaded) {
         attempt_id = std::move(loaded->id);
         session.emplace(std::move(loaded->session));

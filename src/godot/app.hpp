@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../core/game.hpp"
+#include "../core/campaign.hpp"
 #include "../platform/printing.hpp"
 #include "../platform/profiles.hpp"
 
@@ -48,12 +48,17 @@ protected:
     void _notification(int what);
 
 private:
-    enum class Screen { Menu, Setup, Game, Pause, Victory, Settings, Workshop, About, Profiles, Statistics };
+    enum class Screen {
+        Menu, Setup, Game, Pause, Victory, Settings, Workshop, About, Profiles, Statistics,
+        CampaignIntro, Chapters, Missions, Mission, Rankings
+    };
     enum class Command {
         Play, Continue, Workshop, Settings, About, Quit, Menu, BackToSetup,
         Generate, Random, Advanced, Resume, SaveSettings, OpenData, Export, Print,
         Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
-        ProfileSaveName, ProfileCancelName, CopyCode
+        ProfileSaveName, ProfileCancelName, CopyCode,
+        Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignChapters, CampaignMap,
+        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRankingBack, CampaignRetrySave
     };
     enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause };
     struct Target {
@@ -73,8 +78,13 @@ private:
         godot::Rect2 rail;
         float rail_scale;
     };
+    struct MissionRequest {
+        std::string id;
+        campaign::Preset preset;
+    };
     struct Generation {
         bool workshop;
+        std::optional<MissionRequest> mission;
         Assist assist;
         AssistPreset preset;
         std::future<std::optional<Puzzle>> result;
@@ -92,8 +102,18 @@ private:
     void confirm();
     void decline();
     void request_puzzle(bool random, bool workshop);
+    void request_mission(bool continue_existing);
+    void generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset,
+                         bool workshop, std::optional<MissionRequest> mission = {},
+                         std::optional<std::uint64_t> previous_puzzle = {});
     void collect_generation();
     void start_puzzle();
+    void start_mission(const MissionRequest& request, Puzzle puzzle);
+    void enter_campaign_play(Session next, std::string id, std::string mission_id,
+                             std::optional<campaign::Preset> preset_choice = {});
+    bool return_to_campaign_map();
+    bool begin_tutorial();
+    bool finish_tutorial();
     bool persist();
     void pause();
     void present_pause();
@@ -104,6 +124,35 @@ private:
     void select_statistics_filter(int index, bool assistance);
     void refresh_statistics();
     void manage_profile(Command command);
+    bool handle_campaign_command(Command command);
+    void campaign_intro();
+    void chapters_form();
+    void missions_form();
+    void mission_form();
+    void rankings_form();
+    void campaign_victory();
+    void free_theme_form();
+    void campaign_pick_chapter(int index);
+    void campaign_pick_mission(int index);
+    void campaign_pick_preset(int index);
+    void ranking_scope_changed(int index);
+    void ranking_chapter_changed(int index);
+    void ranking_mission_changed(int index);
+    void ranking_preset_changed(int index);
+    void refresh_rankings();
+    void update_ranking_missions();
+    void refresh_free_themes();
+    void free_theme_changed(int index);
+    void free_theme_visibility_changed(bool show_all);
+    campaign::Theme free_board_theme() const;
+    godot::String chapter_name(campaign::Theme theme) const;
+    godot::String campaign_preset_name(campaign::Preset preset) const;
+    godot::String mission_name(int number) const;
+    godot::String gate_text(const campaign::Gate& gate, const campaign::Progress& progress) const;
+    void draw_tutorial_hint();
+    bool tutorial_accepts_action(ActionKind kind, int cell, int digit) const;
+    void tutorial_action(ActionKind kind, int cell, const ActionResult& outcome);
+    void tutorial_highlight();
     void submit_profile_name(const godot::String& value);
     void select_profile(const std::string& id, bool discard_unsaved = false);
     void apply_profile(PlayerPreferences preferences, std::optional<ActiveAttempt> loaded);
@@ -175,6 +224,37 @@ private:
     std::string loaded_profile_id;
     std::optional<std::int64_t> completion_time_ms;
     std::optional<Session> session;
+    std::optional<ActiveAttempt> suspended_free;
+    std::string selected_chapter_id;
+    std::string selected_mission_id;
+    campaign::Preset selected_campaign_preset = campaign::Preset::Easy;
+    std::string playing_mission_id;
+    std::optional<campaign::Preset> playing_preset;
+    bool tutorial_playing = false;
+    int tutorial_stage = 0;
+    int tutorial_cell = -1;
+    int tutorial_reveal_cell = -1;
+    std::optional<campaign::Record> mission_result;
+    std::optional<campaign::Record> mission_previous_best;
+    int mission_score_gain = 0;
+    campaign::Theme board_theme = campaign::Theme::Classic;
+    int ranking_scope = 0;
+    int ranking_chapter = 0;
+    int ranking_mission = 0;
+    int ranking_preset = 0;
+    bool ranking_from_mission = false;
+    godot::VBoxContainer* ranking_body = nullptr;
+    godot::OptionButton* ranking_mission_option = nullptr;
+    godot::Control* ranking_chapter_box = nullptr;
+    godot::Control* ranking_mission_box = nullptr;
+    godot::Control* ranking_preset_box = nullptr;
+    godot::OptionButton* mission_preset_option = nullptr;
+    godot::Label* mission_setup_description = nullptr;
+    std::vector<std::pair<Profile, campaign::Progress>> ranking_profiles;
+    std::vector<std::string> ranking_errors;
+    std::vector<campaign::Theme> free_theme_options;
+    godot::OptionButton* free_theme_option = nullptr;
+    godot::CheckButton* free_theme_visibility = nullptr;
     std::string chosen_profile_id;
     std::optional<Command> profile_name_action;
     godot::OptionButton* profile_option = nullptr;

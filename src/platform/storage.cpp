@@ -490,10 +490,25 @@ std::expected<void, std::error_code> platform::atomic_write(const std::filesyste
         return std::unexpected(error);
     }
     file.reset();
-    if (!MoveFileExW(temporary_path.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        const auto error = win_error();
+    constexpr int replace_attempts = 6;
+    DWORD replace_error = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < replace_attempts; ++attempt) {
+        if (MoveFileExW(temporary_path.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            replace_error = ERROR_SUCCESS;
+            break;
+        }
+        replace_error = GetLastError();
+        const bool temporarily_busy = replace_error == ERROR_ACCESS_DENIED || replace_error == ERROR_SHARING_VIOLATION
+            || replace_error == ERROR_LOCK_VIOLATION;
+        if (!temporarily_busy || attempt + 1 == replace_attempts) {
+            break;
+        }
+        // Windows может кратковременно запрещать замену открытого для чтения файла.
+        Sleep(10);
+    }
+    if (replace_error != ERROR_SUCCESS) {
         DeleteFileW(temporary_path.c_str());
-        return std::unexpected(error);
+        return std::unexpected(win_error(replace_error));
     }
 #else
     temporary_path += ".tmp-" + std::to_string(++revision);

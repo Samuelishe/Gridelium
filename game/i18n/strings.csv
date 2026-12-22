@@ -97,7 +97,7 @@ PDF_ERROR,Couldn't write the PDF.,Не удалось записать PDF.
 PRINT_OK,Document sent to the printer.,Документ отправлен на принтер.
 PRINT_ERROR,Printing is unavailable or failed.,Печать недоступна или завершилась ошибкой.
 PREVIEW_EMPTY,Generate a puzzle to preview the sheet.,Создайте задачу для предпросмотра листа.
-TECH_BUILD,R2 · Preview build,R2 · Техническая сборка
+TECH_BUILD,R3 · Preview build,R3 · Техническая сборка
 LICENSE,Gridelium · 0BSD / Godot · MIT,Gridelium · 0BSD / Godot · MIT
 PROFILES,Players,Игроки
 PROFILE_ACTIVE,Player,Игрок
@@ -130,3 +130,64 @@ STATS_BLOCK,Conflicts,Конфликты
 STATS_MATCH,Matching,Совпадения
 YES,On,Вкл.
 NO,Off,Выкл.
+CAMPAIGN,Campaign,Кампания
+CAMPAIGN_WELCOME,Before your first mission,Перед первой миссией
+CAMPAIGN_TUTORIAL_DESC,Try the controls on a practice board or go straight to the missions.,Попробуйте управление на учебном поле или сразу переходите к миссиям.
+CAMPAIGN_TUTORIAL,Play tutorial,Пройти обучение
+CAMPAIGN_SKIP,Skip tutorial,Пропустить обучение
+CAMPAIGN_CHAPTERS,Chapters,Главы
+CAMPAIGN_MAP,Mission map,Карта миссий
+CHAPTER_CLASSIC,Classic,Классика
+CHAPTER_BLUEPRINT,Blueprint,Чертёж
+CHAPTER_NEON,Neon,Неон
+CHAPTER_SPACE,Space,Космос
+CHAPTER_GATE,Earn {points} points in {chapter} to unlock.,Наберите {points} очков в главе «{chapter}» для открытия.
+MISSION_DETAILS,Mission,Миссия
+MISSION_NAME,Mission {number},Миссия {number}
+MISSION_PHASE,Phase {number},Фаза {number}
+MISSION_GATE,Win {count} among missions {missions}. Won so far: {done}.,Пройдите {count} из миссий {missions}. Уже пройдено: {done}.
+MISSION_LOCKED,Locked,Закрыта
+MISSION_AVAILABLE,Available,Доступна
+MISSION_IN_PROGRESS,In progress,В процессе
+MISSION_POINTS,{points} pts,{points} очк.
+MISSION_BEST,Mission best: {points},Рекорд миссии: {points}
+MISSION_HIGHEST,Highest cleared preset: {preset},Лучший пройденный пресет: {preset}
+MISSION_SAVED_PRESET,Ongoing attempt: {preset},Текущая попытка: {preset}
+MISSION_PRESET,Mission preset,Пресет миссии
+MISSION_SETUP,Puzzle: {difficulty}   ·   Assistance: {assistance}   ·   Up to {points} pts,Задача: {difficulty}   ·   Помощь: {assistance}   ·   До {points} очк.
+MISSION_START,Start mission,Начать миссию
+MISSION_CONTINUE,Continue mission,Продолжить миссию
+MISSION_RESTART,Restart mission,Начать заново
+MISSION_REPLAY,Replay mission,Пройти повторно
+MISSION_RANKING,Mission leaderboard,Рейтинг миссии
+MISSION_SCORE,Attempt score: {points},Очки за попытку: {points}
+MISSION_PREVIOUS,Previous best: {points},Предыдущий рекорд: {points}
+MISSION_NEW_RECORD,New personal best,Новый личный рекорд
+MISSION_CAMPAIGN_GAIN,Campaign points added: {points},Прирост очков кампании: {points}
+MISSION_CHAPTER_POINTS,Chapter total: {points},Очки главы: {points}
+MISSION_THEME_UNLOCKED,Board style unlocked: {theme},Открыто оформление поля «{theme}»
+MISSION_UNSAVED,The result has not been saved yet.,Результат пока не сохранён.
+MISSION_RETRY_SAVE,Try saving again,Повторить сохранение
+RANKINGS,Local leaderboards,Локальные рейтинги
+RATING_SCOPE,Leaderboard,Таблица рейтинга
+RATING_ALL,Overall campaign,Вся кампания
+RATING_BY_CHAPTER,By chapter,По главе
+RATING_BY_MISSION,By mission,По миссии
+RATING_CHAPTER,Chapter,Глава
+RATING_MISSION,Mission,Миссия
+RATING_PRESET,Preset filter,Фильтр пресета
+RATING_SOLVED,Missions cleared: {count},Пройдено миссий: {count}
+RATING_EMPTY,No finished missions for this selection.,Здесь пока нет завершённых миссий.
+RATING_PROFILE_ERROR,Could not read the results for {name}.,Не удалось прочитать результаты игрока «{name}».
+FREE_THEME,Board style,Оформление поля
+FREE_THEME_SHOW_ALL,Show all styles,Показывать все стили
+TUTORIAL_NUMBER,"Digits 1–9 appear once in each row, column and block. Enter {digit} in the marked cell.","Цифры 1–9 встречаются по разу в каждой строке, столбце и блоке. Введите {digit} в отмеченную клетку."
+TUTORIAL_ERASE,Select Erase or press Backspace to clear the scratch cell.,Выберите ластик или нажмите Backspace для очистки клетки.
+TUTORIAL_NOTE,Use Pencil or Ctrl + {digit} to put a small {digit} in the marked cell.,Выберите карандаш или нажмите Ctrl + {digit} для добавления маленькой цифры {digit}.
+TUTORIAL_UNDO,Use Undo or Ctrl+Z to remove the last note.,Отмените последнюю заметку кнопкой «Отмена» или Ctrl+Z.
+TUTORIAL_REDO,Use Redo or Ctrl+Y to restore the note.,Верните заметку кнопкой «Повтор» или Ctrl+Y.
+TUTORIAL_REENTER,Use Number or the {digit} key to place a large digit and hide the note.,Выберите «Число» или нажмите {digit} для ввода большой цифры со скрытием заметки.
+TUTORIAL_MATCH,Hover over the marked digit or press H to highlight matching digits.,Наведите на отмеченную цифру или нажмите H для подсветки совпадений.
+TUTORIAL_CHECK,Drag Check onto the marked digit or press C.,Перетащите проверку на отмеченную цифру или нажмите C.
+TUTORIAL_REVEAL,Drag Reveal onto the marked cell or press R.,Перетащите раскрытие на отмеченную клетку или нажмите R.
+TUTORIAL_DONE,Practice finished. Open the pause menu to return.,Обучение завершено. В меню паузы можно вернуться к главам.

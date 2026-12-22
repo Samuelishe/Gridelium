@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'All')]
+    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'All')]
     [string] $Scenario = 'All',
     [switch] $UsePackage
 )
@@ -11,7 +11,8 @@ $project = Split-Path -Parent $PSScriptRoot
 $game = Join-Path $project 'game'
 $editor = Join-Path $project '.local/tools/godot/Godot_v4.8-stable_win64.exe'
 $package = Join-Path $project 'out/windows-x64/Gridelium.exe'
-$artifact = Join-Path $project ('.local/r2-native/' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + "-$PID")
+$nativeArtifactFolder = if ($Scenario -eq 'Campaign') { '.local/r3-native/' } else { '.local/r2-native/' }
+$artifact = Join-Path $project ($nativeArtifactFolder + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + "-$PID")
 $data = Join-Path $artifact 'data'
 if ($UsePackage -and -not (Test-Path -LiteralPath $package)) { throw 'Export the Windows package first.' }
 if (-not $UsePackage -and (-not (Test-Path -LiteralPath $editor) -or
@@ -99,14 +100,25 @@ function Choose([string] $Field, [string] $Value) {
     Click-Name $Value
 }
 function Profile-Button([string] $Name) { (T 'PROFILE_ACTIVE') + '  /  ' + $Name }
+
+function Read-TestDataLines([string] $Path) {
+    # Дескриптор проверки даёт приложению атомарно заменить файл во время чтения.
+    $sharing = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, $sharing)
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+        try { $reader.ReadToEnd() -split '\r?\n' } finally { $reader.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
 function Active-Profile {
-    $lines = Get-Content -Encoding UTF8 -LiteralPath (Join-Path $data 'profiles.gsv')
+    $lines = Read-TestDataLines (Join-Path $data 'profiles.gsv')
     $lines[3]
 }
 function Player-File([string] $Id) { Join-Path $data "profiles/$Id/player.gsv" }
 
 function Read-Player([string] $Id) {
-    $lines = Get-Content -Encoding UTF8 -LiteralPath (Player-File $Id)
+    $lines = Read-TestDataLines (Player-File $Id)
     if ($lines[3] -eq '0') {
         return @{ Preferences = $lines[2]; Active = $false; Results = [int]$lines[4] }
     }
@@ -584,6 +596,323 @@ function Test-CustomHelp {
     Write-Host 'PASS native wheel, stationary primary actions and independent custom limits across restart'
 }
 
+function Read-Campaign([string] $Player) {
+    $path = Join-Path $data "profiles/$Player/campaign.gsv"
+    $result = @{ Preferences = @('0', '0', '0', '0'); Active = @{}; Records = @() }
+    if (-not (Test-Path -LiteralPath $path)) { return $result }
+    $lines = Read-TestDataLines $path
+    Assert ($lines[0] -match '^GRIDELIUM CAMPAIGN 1 \d+$' -and $lines[1] -eq '1') 'Unexpected campaign manifest.'
+    $result.Preferences = -split $lines[3]
+    $activeCount = [int]$lines[4]
+    for ($i = 0; $i -lt $activeCount; $i++) {
+        $mission, $id = -split $lines[5 + $i]
+        $result.Active[$mission] = $id
+    }
+    $recentIndex = 5 + $activeCount
+    $countIndex = $recentIndex + 1 + [int]$lines[$recentIndex]
+    $result.Records = @(for ($i = 1; $i -le [int]$lines[$countIndex]; $i++) {
+        $fields = -split $lines[$countIndex + $i]
+        Assert ($fields.Count -eq 16) 'Unexpected compact campaign result.'
+        [pscustomobject]@{
+            Id = $fields[0]; Mission = $fields[1]; Preset = [int]$fields[2]; Difficulty = [int]$fields[3]
+            Checks = [int]$fields[8]; Reveals = [int]$fields[9]; Points = [int]$fields[12]; Seed = $fields[14]
+        }
+    })
+    $result
+}
+
+function Read-CampaignAttempt([string] $Player, [string] $Id) {
+    $path = Join-Path $data "profiles/$Player/campaign-attempts/$Id.gsv"
+    $lines = Read-TestDataLines $path
+    $end = [array]::IndexOf($lines, '"')
+    Assert ($lines[0] -match '^GRIDELIUM CAMPAIGN-ATTEMPT 1 \d+$' -and $end -ge 14 -and $lines[7] -eq '1') `
+        'Unexpected campaign attempt snapshot.'
+    @{
+        Id = $Id; Mission = $lines[3]; Preset = [int]$lines[4]; Policy = (-split $lines[8]); Seed = $lines[9]
+        Givens = $lines[10]; Solution = $lines[11]; Cells = (-split $lines[12].Trim())
+        History = ($lines[13..($end - 1)] -join '|')
+    }
+}
+
+function Mission-Name([int] $Number) { (T 'MISSION_NAME').Replace('{number}', "$Number") }
+function Mission-Id([int] $Number, [string] $Chapter = 'classic') { '{0}-{1:00}' -f $Chapter, $Number }
+
+function Open-Mission([int] $Number) {
+    $name = Mission-Name $Number
+    $footer = (Require-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') -Interactive).Current.BoundingRectangle
+    $bounds = Get-NativeClient $script:window
+    $scrollX = [int]($footer.Left + $footer.Width / 2)
+    $scrollY = [int]($footer.Top - 50)
+    for ($step = 0; $step -lt 9; $step++) {
+        $item = Find-NativeElement $script:window $name 200 -Interactive
+        if ($item) {
+            $rect = $item.Current.BoundingRectangle
+            if ($rect.Top -ge ($bounds.Y + 112) -and $rect.Bottom -le ($footer.Top - 10)) {
+                Assert ($item.Current.IsEnabled) "The next mission is still locked: $name."
+                Click-NativeElement $script:window $item
+                if (Find-NativeElement $script:window (T 'MISSION_PRESET') 1000 -Interactive) { return }
+            }
+        }
+        $wheel = if ($step -eq 0) { 12 } else { -2 }
+        Scroll-NativeAt $script:window $scrollX $scrollY $wheel
+        Start-Sleep -Milliseconds 130
+    }
+    throw "Mission is outside the reachable map: $name."
+}
+
+function Start-Mission([string] $Player, [string] $Mission, [string] $Preset, [string] $Action = 'MISSION_START') {
+    $previous = (Read-Campaign $Player).Active[$Mission]
+    Choose 'MISSION_PRESET' (T $Preset)
+    Click-Key $Action
+    if ($Action -eq 'MISSION_RESTART') { Click-Key 'CONFIRM' }
+    Wait-Until {
+        $active = (Read-Campaign $Player).Active[$Mission]
+        $active -and $active -ne $previous
+    } "The new attempt was not published for $Mission." 12000
+    Read-CampaignAttempt $Player (Read-Campaign $Player).Active[$Mission]
+}
+
+function Win-Mission([string] $Player, [hashtable] $Attempt, [int] $ExpectedPoints) {
+    for ($pass = 0; $pass -lt 3; $pass++) {
+        if ((Read-Campaign $Player).Active[$Attempt.Mission] -ne $Attempt.Id) { break }
+        try { $current = if ($pass -eq 0) { $Attempt } else { Read-CampaignAttempt $Player $Attempt.Id } }
+        catch {
+            if ((Read-Campaign $Player).Active[$Attempt.Mission] -ne $Attempt.Id) { break }
+            throw
+        }
+        $remaining = @(0..80 | Where-Object { $current.Cells[3 * $_] -ne [string]$current.Solution[$_] })
+        if ($pass -gt 0 -and $remaining.Count -gt 0) {
+            Write-Host "Retrying $($remaining.Count) native cell inputs for $($Attempt.Mission)."
+        }
+        foreach ($index in $remaining) {
+            Cell $index
+            Press-NativeKey $script:window (48 + [int]([string]$Attempt.Solution[$index]))
+        }
+        Start-Sleep -Milliseconds 175
+    }
+    Wait-Until {
+        $state = Read-Campaign $Player
+        -not $state.Active.ContainsKey($Attempt.Mission) -and @($state.Records | Where-Object Id -eq $Attempt.Id).Count -eq 1
+    } "The victory did not publish a single compact record for $($Attempt.Mission)." 8000
+    Require-NativeElement $script:window ((T 'MISSION_SCORE').Replace('{points}', "$ExpectedPoints")) | Out-Null
+    $record = (Read-Campaign $Player).Records | Where-Object Id -eq $Attempt.Id
+    Assert ($record.Points -eq $ExpectedPoints -and $record.Seed -eq $Attempt.Seed) 'The compact result does not match the visible score and attempt.'
+    $record
+}
+
+function Complete-Tutorial([string] $Player, [hashtable] $KnownEasy) {
+    Click-Key 'CAMPAIGN_TUTORIAL'
+    $scratch = @(0..80 | Where-Object { $KnownEasy.Givens[$_] -eq '0' })[0]
+    $digit = 48 + [int]([string]$KnownEasy.Solution[$scratch])
+    Photo '08-tutorial'
+    Cell $scratch
+    Press-NativeKey $script:window $digit
+    Press-NativeKey $script:window 8
+    Press-NativeKey $script:window $digit 17
+    Press-NativeKey $script:window 90 17
+    Press-NativeKey $script:window 89 17
+    Press-NativeKey $script:window $digit
+    Press-NativeKey $script:window 72
+    Press-NativeKey $script:window 67
+    Press-NativeKey $script:window 82
+    Wait-Until { (Read-Campaign $Player).Preferences[1] -eq '2' } 'The played tutorial did not complete.'
+    Require-NativeElement $script:window (T 'CHAPTER_CLASSIC') -Interactive | Out-Null
+}
+
+function Test-Campaign {
+    $aName = 'Valeria'
+    $bName = 'Boris'
+    $a = Create-First $aName
+    Click-Key 'CAMPAIGN'
+    Require-NativeElement $script:window (T 'CAMPAIGN_WELCOME') | Out-Null
+    Photo '01-campaign-intro'
+    Click-Key 'CAMPAIGN_SKIP'
+    $gate = (T 'CHAPTER_GATE').Replace('{points}', '10050').Replace('{chapter}', (T 'CHAPTER_CLASSIC'))
+    Require-NativeElement $script:window $gate | Out-Null
+    $lockedChapter = Require-NativeElement $script:window (T 'CHAPTER_BLUEPRINT') -Interactive
+    Assert (-not $lockedChapter.Current.IsEnabled) 'Blueprint is initially unlocked.'
+    Photo '02-chapters-before'
+    Click-Key 'CHAPTER_CLASSIC'
+    $lockedMission = Require-NativeElement $script:window (Mission-Name 5) -Interactive
+    Assert (-not $lockedMission.Current.IsEnabled) 'Only the initial phase should be unlocked.'
+    Photo '03-map-before'
+
+    Open-Mission 3
+    $third = Start-Mission $a (Mission-Id 3) 'MEDIUM'
+    $blanks = @(0..80 | Where-Object { $third.Givens[$_] -eq '0' })
+    Cell $blanks[0]
+    Press-NativeKey $script:window 49 17
+    Cell $blanks[1]
+    Press-NativeKey $script:window (48 + [int]([string]$third.Solution[$blanks[1]]))
+    Press-NativeKey $script:window 90 17
+    Pause-Game
+    Photo '04-mission-pause'
+    Click-Key 'RESUME'
+    Pause-Game
+    $thirdSaved = Read-CampaignAttempt $a $third.Id
+    Assert ($thirdSaved.Cells[3 * $blanks[0] + 1] -eq '2' -and $thirdSaved.Cells[3 * $blanks[1]] -eq '0') `
+        'The postponed mission lost its note or Undo cursor.'
+    Click-Key 'CAMPAIGN_MAP'
+    Open-Mission 4
+    $fourth = Start-Mission $a (Mission-Id 4) 'EASY'
+    Pause-Game
+    Click-Key 'CAMPAIGN_MAP'
+    $active = (Read-Campaign $a).Active
+    Assert ($active[(Mission-Id 3)] -eq $third.Id -and $active[(Mission-Id 4)] -eq $fourth.Id) `
+        'Two missions did not keep their independent active attempts.'
+
+    Open-Mission 1
+    Photo '05-mission-setup'
+    $first = Start-Mission $a (Mission-Id 1) 'EASY'
+    $reveal = @(0..80 | Where-Object { $first.Givens[$_] -eq '0' })[0]
+    Cell $reveal
+    Press-NativeKey $script:window 82
+    Wait-Until { (Read-CampaignAttempt $a $first.Id).Policy[7] -eq '1' } 'The real reveal action was not saved.'
+    $first = Read-CampaignAttempt $a $first.Id
+    $firstScore = Win-Mission $a $first 729
+    Assert ($firstScore.Reveals -eq 1 -and $firstScore.Checks -eq 0) 'The result lost the actual assistant use.'
+    Click-Key 'CAMPAIGN_MAP'
+    Open-Mission 1
+    $repeat = Start-Mission $a (Mission-Id 1) 'VERY_HARD' 'MISSION_REPLAY'
+    Assert ($repeat.Id -ne $first.Id -and $repeat.Givens -ne $first.Givens -and $repeat.Preset -eq 3) 'A replay reused the first puzzle or the first preset.'
+    Photo '06-classic-mission'
+    $null = Win-Mission $a $repeat 1000
+    Require-NativeElement $script:window ((T 'MISSION_PREVIOUS').Replace('{points}', '729')) | Out-Null
+    Require-NativeElement $script:window ((T 'MISSION_CAMPAIGN_GAIN').Replace('{points}', '271')) | Out-Null
+    Require-NativeElement $script:window (T 'MISSION_NEW_RECORD') | Out-Null
+    Photo '07-mission-new-record'
+    Click-Key 'CAMPAIGN_MAP'
+
+    # Все победы здесь получены обычным нативным вводом. Снимок поставляет только подсказку решателю сценария.
+    foreach ($number in @(2, 5, 6, 7, 8, 9, 10, 13, 14, 15)) {
+        if ($number -eq 15) {
+            Click-Key 'CAMPAIGN_CHAPTERS'
+            Require-NativeElement $script:window $gate | Out-Null
+            Click-Key 'CHAPTER_CLASSIC'
+        }
+        Open-Mission $number
+        $attempt = Start-Mission $a (Mission-Id $number) 'VERY_HARD'
+        $null = Win-Mission $a $attempt 1000
+        Click-Key 'CAMPAIGN_MAP'
+    }
+    $route = Read-Campaign $a
+    Assert ($route.Records.Count -eq 12 -and $route.Active.Count -eq 2) 'Campaign history or unfinished attempts changed unexpectedly.'
+    Click-Key 'CAMPAIGN_CHAPTERS'
+    Photo '09-chapter-unlocked'
+    Click-Key 'CHAPTER_BLUEPRINT'
+    Open-Mission 1
+    $blueprint = Start-Mission $a (Mission-Id 1 'blueprint') 'EASY'
+    Photo '10-blueprint-mission'
+    $null = Win-Mission $a $blueprint 760
+    Click-Key 'CAMPAIGN_MAP'
+    Resize-Game 964 541
+    Require-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') -Interactive | Out-Null
+    Photo '11-map-compact'
+    Resize-Game 1280 720
+    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'MENU'
+    Assert ((Read-Player $a).Results -eq 0 -and -not (Read-Player $a).Active) 'Campaign scores leaked into free play.'
+    Click-Key 'PLAY'
+    Choose 'FREE_THEME' (T 'CHAPTER_BLUEPRINT')
+    Assert ((Read-Campaign $a).Preferences[3] -eq '1') 'The earned theme was not selectable in free play.'
+    Click-Key 'MENU'
+
+    Click-Name (Profile-Button $aName)
+    Click-Key 'PROFILE_CREATE'
+    Field-Text 'PROFILE_NAME' $bName
+    Click-Key 'PROFILE_CREATE'
+    Require-NativeElement $script:window (Profile-Button $bName) | Out-Null
+    $b = Active-Profile
+    Assert ($b -ne $a -and (Read-Campaign $b).Records.Count -eq 0) 'Campaign history leaked between local profiles.'
+    Click-Key 'SETTINGS'
+    Choose 'LANGUAGE' (T 'LANG_EN')
+    Click-Key 'SAVE_SETTINGS'
+    $script:language = 'en'
+    Click-Key 'MENU'
+    Click-Key 'PLAY'
+    Click-Key 'FREE_THEME_SHOW_ALL'
+    Choose 'FREE_THEME' (T 'CHAPTER_SPACE')
+    Choose 'DIFFICULTY' (T 'EASY')
+    Click-Key 'ADVANCED'
+    Field-Text 'PUZZLE_CODE' '91823'
+    Click-Key 'START'
+    Wait-Until { (Read-Player $b).Active } 'Free play no longer starts after selecting a theme.'
+    $knownEasy = Read-Player $b
+    Assert ($knownEasy.Code -eq '91823' -and (Read-Campaign $b).Preferences[3] -eq '3') 'Free board theme or puzzle code did not persist.'
+    Photo '12-free-theme'
+    Pause-Game
+    Click-Key 'MENU'
+    Click-Key 'CAMPAIGN'
+    Complete-Tutorial $b $knownEasy
+    Assert ((Read-Player $b).Attempt -eq $knownEasy.Attempt -and (Read-Player $b).Results -eq 0 -and
+        (Read-Campaign $b).Records.Count -eq 0) 'Tutorial affected the free save or awarded a result.'
+    Click-Key 'CHAPTER_CLASSIC'
+    Open-Mission 1
+    $bFirst = Start-Mission $b (Mission-Id 1) 'EASY'
+    $null = Win-Mission $b $bFirst 760
+    Click-Key 'CAMPAIGN_MAP'
+    Open-Mission 1
+    Click-Key 'MISSION_RANKING'
+    Require-NativeElement $script:window $aName | Out-Null
+    Require-NativeElement $script:window $bName | Out-Null
+    Choose 'RATING_PRESET' (T 'EASY')
+    Require-NativeElement $script:window ((T 'MISSION_POINTS').Replace('{points}', '729')) | Out-Null
+    Require-NativeElement $script:window ((T 'MISSION_POINTS').Replace('{points}', '760')) | Out-Null
+    Assert ((Active-Profile) -eq $b -and (Read-Player $b).Attempt -eq $knownEasy.Attempt) 'Reading rankings switched or modified the current profile.'
+    Photo '13-mission-leaderboard'
+    Click-Key 'BACK'
+    Click-Key 'CAMPAIGN_MAP'
+    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'MENU'
+    Click-Key 'RANKINGS'
+    Require-NativeElement $script:window ((T 'MISSION_POINTS').Replace('{points}', '11760')) | Out-Null
+    Photo '14-overall-leaderboard'
+    Choose 'RATING_SCOPE' (T 'RATING_BY_CHAPTER')
+    Choose 'RATING_CHAPTER' (T 'CHAPTER_BLUEPRINT')
+    Require-NativeElement $script:window ((T 'MISSION_POINTS').Replace('{points}', '760')) | Out-Null
+    Require-NativeElement $script:window $aName | Out-Null
+    Assert ($null -eq (Find-NativeElement $script:window $bName 200)) 'A profile with no chapter wins received a ranking row.'
+    Click-Key 'MENU'
+
+    Open-Player $bName $aName
+    $script:language = 'ru'
+    Stop-Game
+    Start-Game
+    Require-NativeElement $script:window (Profile-Button $aName) | Out-Null
+    Assert ((Active-Profile) -eq $a -and (Read-Campaign $a).Records.Count -eq 13) 'Campaign progress or the active profile did not survive restart.'
+    Click-Key 'CAMPAIGN'
+    Click-Key 'CHAPTER_CLASSIC'
+    Open-Mission 3
+    Require-NativeElement $script:window (T 'MISSION_RESTART') -Interactive | Out-Null
+    Click-Key 'MISSION_CONTINUE'
+    $restored = Read-CampaignAttempt $a $third.Id
+    Assert ($restored.Givens -eq $thirdSaved.Givens -and $restored.History -eq $thirdSaved.History -and
+        ($restored.Cells -join ' ') -eq ($thirdSaved.Cells -join ' ') -and
+        [long]$restored.Policy[8] -ge [long]$thirdSaved.Policy[8]) 'Restart failed to restore the original board, history or active time.'
+    Press-NativeKey $script:window 89 17
+    Pause-Game
+    Assert ((Read-CampaignAttempt $a $third.Id).Cells[3 * $blanks[1]] -eq [string]$third.Solution[$blanks[1]]) `
+        'Redo did not work after restoring the earlier mission.'
+    Photo '15-restored-mission-pause'
+    Click-Key 'CAMPAIGN_MAP'
+    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'MENU'
+    Click-Key 'WORKSHOP'
+    Click-Key 'GENERATE'
+    Require-NativeElement $script:window (T 'COPY_CODE') -Interactive | Out-Null
+    Photo '16-workshop-after-campaign'
+    Click-Key 'EXPORT'
+    Wait-Until {
+        [GrideliumNative]::OwnedDialog($script:window, [uint32]$script:process.Id, (T 'EXPORT')) -ne [IntPtr]::Zero
+    } 'The workshop export dialog did not open after campaign play.'
+    $dialog = [GrideliumNative]::OwnedDialog($script:window, [uint32]$script:process.Id, (T 'EXPORT'))
+    Press-NativeKey $dialog 13
+    $pdf = Join-Path $data 'Gridelium.pdf'
+    Wait-Until { (Test-Path -LiteralPath $pdf) -and [IO.File]::ReadAllText($pdf).Contains('/Count 1') } `
+        'The workshop did not emit a one-page PDF after campaign play.'
+    Write-Host 'PASS two native players, skipped and completed tutorial, separate attempts and restored Redo, replay and records, chapter thresholds, rewards, all local ranking scopes, free play and A4 export'
+}
+
 try {
     if ($Scenario -eq 'Migration') {
         Test-Migration
@@ -594,11 +923,23 @@ try {
         if ($Scenario -in @('Presentation','All')) { Test-Presentation }
         if ($Scenario -eq 'DisplayModes') { Test-DisplayModes }
         if ($Scenario -eq 'CustomHelp') { Test-CustomHelp }
+        if ($Scenario -eq 'Campaign') { Test-Campaign }
     }
     Stop-Game
     $errors = Get-ChildItem -LiteralPath $artifact -Filter 'game-*.log' | Select-String -Pattern 'ERROR:'
     Assert (-not $errors) 'Godot reported errors; see native logs.'
+    if ($Scenario -eq 'Campaign') {
+        $saveAlerts = @($strings['SAVE_ERROR'].ru, $strings['SAVE_ERROR'].en)
+        $saveErrors = Get-ChildItem -LiteralPath $artifact -Filter 'game-*.log' | Select-String -SimpleMatch -Pattern $saveAlerts
+        Assert (-not $saveErrors) 'The campaign reported a save error; see native logs.'
+    }
     Write-Host "Artifacts: $artifact"
+} catch {
+    Write-Host "Failure artifacts: $artifact"
+    if ($Scenario -eq 'Campaign' -and $script:process -and -not $script:process.HasExited) {
+        try { Photo 'failure' } catch { Write-Warning $_.Exception.Message }
+    }
+    throw
 } finally {
     if ($script:process -and -not $script:process.HasExited) {
         try { Stop-Game } catch { Write-Warning $_.Exception.Message }

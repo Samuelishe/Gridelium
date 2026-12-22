@@ -1,10 +1,9 @@
 #include "profiles.hpp"
 
-#include "file_io.hpp"
+#include "profile_records.hpp"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cerrno>
 #include <iomanip>
 #include <iterator>
@@ -27,23 +26,24 @@
 namespace gridelium {
 namespace {
 
-constexpr auto missing = std::errc::no_such_file_or_directory;
-constexpr auto corrupted = std::errc::illegal_byte_sequence;
+using platform::backup_path;
+using platform::corrupted;
+using platform::enumeration;
+using platform::failure;
+using platform::flag;
+using platform::latest;
+using platform::missing;
+using platform::number;
+using platform::publish;
+using platform::read_assist;
+using platform::valid_assist;
+using platform::valid_id;
+using platform::write_assist;
 constexpr std::string_view imported_profile_id = "00000000000000000000000000000001";
 constexpr std::string_view imported_attempt_id = "00000000000000000000000000000002";
 constexpr std::string_view imported_result_id = "00000000000000000000000000000003";
 
-std::unexpected<std::error_code> failure(std::errc code) {
-    return std::unexpected(std::make_error_code(code));
-}
-
-bool valid_id(std::string_view id) {
-    return id.size() == 32 && std::ranges::all_of(id, [](char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-    });
-}
-
-std::expected<std::string, std::error_code> new_id() {
+std::expected<std::string, std::error_code> generate_record_id() {
     std::array<unsigned char, 16> bytes{};
 #ifdef _WIN32
     GUID guid{};
@@ -157,42 +157,9 @@ bool same_name(std::string_view first, std::string_view second) {
 #endif
 }
 
-template<class Number>
-bool number(std::istream& input, Number& result) {
-    std::string token;
-    if (!(input >> token)) {
-        return false;
-    }
-    const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), result);
-    return error == std::errc{} && end == token.data() + token.size();
-}
-
-bool flag(std::istream& input, bool& result) {
-    int value = -1;
-    if (!number(input, value) || (value != 0 && value != 1)) {
-        return false;
-    }
-    result = value == 1;
-    return true;
-}
-
-template<class Enum>
-bool enumeration(std::istream& input, Enum& result, Enum upper) {
-    int value = -1;
-    if (!number(input, value) || value < 0 || value > static_cast<int>(upper)) {
-        return false;
-    }
-    result = static_cast<Enum>(value);
-    return true;
-}
-
 bool valid_global(const GlobalPreferences& value) {
     return value.display >= DisplayMode::Windowed && value.display <= DisplayMode::Borderless
         && value.width >= 640 && value.width <= 16384 && value.height >= 480 && value.height <= 16384;
-}
-
-bool valid_assist(const Assist& assist) {
-    return assist.checks >= -1 && assist.reveals >= -1;
 }
 
 bool valid_difficulty(Difficulty value) {
@@ -205,15 +172,6 @@ bool valid_preset(AssistPreset value) {
 
 bool valid_player(const PlayerPreferences& value) {
     return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset);
-}
-
-bool read_assist(std::istream& input, Assist& assist) {
-    return flag(input, assist.block_conflicts) && flag(input, assist.highlight)
-        && number(input, assist.checks) && number(input, assist.reveals) && valid_assist(assist);
-}
-
-void write_assist(std::ostream& output, const Assist& assist) {
-    output << assist.block_conflicts << ' ' << assist.highlight << ' ' << assist.checks << ' ' << assist.reveals;
 }
 
 bool read_preferences(std::istream& input, PlayerPreferences& prefs) {
@@ -412,59 +370,6 @@ std::string write_player(const PlayerRecord& player) {
     return platform::pack_record("PLAYER", output.str());
 }
 
-std::filesystem::path backup_path(std::filesystem::path path) {
-    path += ".bak";
-    return path;
-}
-
-template<class Record>
-using Parser = std::expected<Record, std::error_code>(*)(std::string_view);
-
-template<class Record>
-std::expected<Record, std::error_code> latest(const std::filesystem::path& path, Parser<Record> parse) {
-    auto primary = platform::read_record(path).and_then(parse);
-    auto backup = platform::read_record(backup_path(path)).and_then(parse);
-    if (!primary && primary.error() == std::errc::protocol_not_supported) {
-        return primary;
-    }
-    if (!backup && backup.error() == std::errc::protocol_not_supported) {
-        return backup;
-    }
-    if (backup && (!primary || backup->revision > primary->revision)) {
-        return backup;
-    }
-    if (!primary && !backup && primary.error() == missing) {
-        return backup;
-    }
-    return primary;
-}
-
-template<class Record>
-std::expected<void, std::error_code> publish(const std::filesystem::path& path, const Record* previous,
-                                            Record& next, std::string(*serialize)(const Record&), bool mirror) {
-    if (previous && previous->revision == std::numeric_limits<std::uint64_t>::max()) {
-        return failure(std::errc::value_too_large);
-    }
-    next.revision = previous ? previous->revision + 1 : 1;
-    const auto contents = serialize(next);
-    const auto backup = backup_path(path);
-    if (mirror) {
-        // Первая атомарная замена фиксирует всю транзакцию. При прерывании
-        // чтение предпочитает больший номер записи, в том числе из резерва.
-        if (const auto written = platform::atomic_write(backup, contents); !written) {
-            return written;
-        }
-        (void)platform::atomic_write(path, contents);
-        return {};
-    }
-    if (previous) {
-        if (const auto written = platform::atomic_write(backup, serialize(*previous)); !written) {
-            return written;
-        }
-    }
-    return platform::atomic_write(path, contents);
-}
-
 std::filesystem::path player_file(const std::filesystem::path& root, std::string_view id) {
     return root / "profiles" / id / "player.gsv";
 }
@@ -497,6 +402,7 @@ void clear_deleted(const std::filesystem::path& root, const Registry& registry) 
         if (error || !std::filesystem::is_directory(attributes)) {
             continue;
         }
+        platform::cleanup_campaign_files(directory, true);
         auto item = std::filesystem::directory_iterator(directory, error);
         while (!error && item != std::filesystem::directory_iterator{}) {
             const auto name = item->path().filename().u8string();
@@ -509,6 +415,43 @@ void clear_deleted(const std::filesystem::path& root, const Registry& registry) 
         }
         std::filesystem::remove(directory, error);
     }
+}
+
+bool recover_legacy_profiles(const std::filesystem::path& root, Registry& registry) {
+    std::vector<Profile> recovered;
+    std::error_code error;
+    auto item = std::filesystem::directory_iterator(root / "profiles", error);
+    while (!error && item != std::filesystem::directory_iterator{}) {
+        const auto filename = item->path().filename().u8string();
+        std::string id(filename.begin(), filename.end());
+        std::error_code status_error;
+        if (valid_id(id) && !known_profile(registry, id)
+            && std::ranges::find(registry.deleted, id) == registry.deleted.end()
+            && std::filesystem::is_directory(item->symlink_status(status_error))) {
+            const auto player = latest(player_file(root, id), read_player);
+            // Версия 1 могла остаться после незавершённого создания. Только
+            // дальнейшая запись доказывает, что профиль был доступен игроку.
+            if (player && player->revision > 1) {
+                const auto prefix = player->preferences.russian ? "Восстановлен " : "Recovered ";
+                recovered.push_back({std::move(id), prefix + std::string(filename.begin(), filename.begin() + 8)});
+            }
+        }
+        item.increment(error);
+    }
+    std::ranges::sort(recovered, {}, &Profile::id);
+    if (recovered.size() == 1 && registry.active.empty()) {
+        registry.active = recovered.front().id;
+    }
+    for (auto& profile : recovered) {
+        const auto base = profile.name;
+        for (std::size_t suffix = 2; std::ranges::any_of(registry.entries, [&](const Profile& current) {
+                 return same_name(profile.name, current.name);
+             }); ++suffix) {
+            profile.name = base + " (" + std::to_string(suffix) + ")";
+        }
+        registry.entries.push_back(std::move(profile));
+    }
+    return !recovered.empty();
 }
 
 void assign_last_game(PlayerPreferences& preferences, const SessionSnapshot& snapshot) {
@@ -530,7 +473,23 @@ std::expected<Registry, std::error_code> initialize(const std::filesystem::path&
         return std::unexpected(legacy.error());
     }
     Registry registry;
-    if (legacy->settings || legacy->session || legacy->result) {
+    const bool importing = legacy->settings || legacy->session || legacy->result;
+    std::error_code error;
+    const auto profiles_directory = root / "profiles";
+    if (std::filesystem::exists(profiles_directory, error)) {
+        for (auto item = std::filesystem::directory_iterator(profiles_directory, error);
+             !error && item != std::filesystem::directory_iterator{}; item.increment(error)) {
+            const auto filename = item->path().filename().u8string();
+            const std::string id(filename.begin(), filename.end());
+            if (valid_id(id) && (!importing || id != imported_profile_id)) {
+                return failure(corrupted);
+            }
+        }
+    }
+    if (error) {
+        return std::unexpected(error);
+    }
+    if (importing) {
         PlayerRecord player;
         if (const auto& saved = legacy->settings) {
             registry.preferences = {saved->display, saved->width, saved->height};
@@ -558,6 +517,26 @@ std::expected<Registry, std::error_code> initialize(const std::filesystem::path&
         if (const auto created = make_directory(path.parent_path()); !created) {
             return std::unexpected(created.error());
         }
+        const auto previous = latest(path, read_player);
+        if (previous) {
+            const auto same_attempt = (!previous->attempt && !player.attempt)
+                || (previous->attempt && player.attempt && previous->attempt->id == player.attempt->id
+                    && previous->attempt->session.state() == player.attempt->session.state());
+            if (previous->revision != 1 || previous->preferences != player.preferences
+                || !same_attempt || previous->results != player.results) {
+                return failure(corrupted);
+            }
+            for (const auto* name : {"campaign.gsv", "campaign.gsv.bak", "campaign-attempts"}) {
+                if (std::filesystem::exists(path.parent_path() / name, error)) {
+                    return failure(corrupted);
+                }
+                if (error) {
+                    return std::unexpected(error);
+                }
+            }
+        } else if (previous.error() != missing) {
+            return std::unexpected(previous.error());
+        }
         if (const auto written = publish<PlayerRecord>(path, nullptr, player, write_player, true); !written) {
             return std::unexpected(written.error());
         }
@@ -575,6 +554,10 @@ std::int64_t saturating_add(std::int64_t current, std::int64_t next) {
 }
 
 }  // namespace
+
+std::expected<std::string, std::error_code> platform::new_profile_record_id() {
+    return generate_record_id();
+}
 
 struct Profiles::State {
     std::filesystem::path root;
@@ -595,8 +578,8 @@ struct Profiles::State {
     }
 #endif
 
-    std::expected<void, std::error_code> commit(Registry update, bool mirror = false) {
-        auto result = publish(root / "profiles.gsv", &registry, update, write_registry, mirror);
+    std::expected<void, std::error_code> commit(Registry update) {
+        auto result = publish(root / "profiles.gsv", &registry, update, write_registry, true);
         if (result) {
             registry = std::move(update);
         }
@@ -636,7 +619,13 @@ std::expected<Profiles, std::error_code> Profiles::open(std::filesystem::path ro
         return std::unexpected(std::error_code(code, std::generic_category()));
     }
 #endif
-    auto registry = latest(state->root / "profiles.gsv", read_registry);
+    const auto path = state->root / "profiles.gsv";
+    const auto backup = backup_path(path);
+    auto primary_record = platform::read_record(path).and_then(read_registry);
+    auto backup_record = platform::read_record(backup).and_then(read_registry);
+    const auto primary_revision = primary_record ? primary_record->revision : 0;
+    const auto backup_revision = backup_record ? backup_record->revision : 0;
+    auto registry = platform::newest(std::move(primary_record), std::move(backup_record));
     if (!registry && registry.error() == missing) {
         registry = initialize(state->root);
     }
@@ -644,7 +633,27 @@ std::expected<Profiles, std::error_code> Profiles::open(std::filesystem::path ro
         return std::unexpected(registry.error());
     }
     state->registry = std::move(*registry);
+    auto repaired = state->registry;
+    if (recover_legacy_profiles(state->root, repaired)) {
+        if (const auto result = state->commit(std::move(repaired)); !result) {
+            return std::unexpected(result.error());
+        }
+    } else if (const auto revision = state->registry.revision;
+               (primary_revision != 0 || backup_revision != 0)
+               && (primary_revision != revision || backup_revision != revision)) {
+        // Чтение с одной копии допускается, даже если ОС ещё не даёт починить вторую.
+        const auto record = write_registry(state->registry);
+        if (backup_revision != revision) {
+            (void)platform::atomic_write(backup, record);
+        }
+        if (primary_revision != revision) {
+            (void)platform::atomic_write(path, record);
+        }
+    }
     clear_deleted(state->root, state->registry);
+    for (const auto& profile : state->registry.entries) {
+        platform::cleanup_campaign_files(player_file(state->root, profile.id).parent_path(), false);
+    }
     return Profiles(std::move(state));
 }
 
@@ -670,7 +679,7 @@ std::expected<Profile, std::error_code> Profiles::create(std::string_view name) 
     if (std::ranges::any_of(profiles(), [&](const Profile& profile) { return same_name(profile.name, *trimmed); })) {
         return failure(std::errc::file_exists);
     }
-    auto id = new_id();
+    auto id = platform::new_profile_record_id();
     if (!id) {
         return std::unexpected(id.error());
     }
@@ -738,7 +747,7 @@ std::expected<void, std::error_code> Profiles::erase(std::string_view id) {
     if (changed.active == id) {
         changed.active.clear();
     }
-    auto result = state_->commit(std::move(changed), true);
+    auto result = state_->commit(std::move(changed));
     if (result) {
         clear_deleted(root(), state_->registry);
     }
@@ -789,7 +798,7 @@ std::expected<std::string, std::error_code> Profiles::start_attempt(const Sessio
     if (!previous) {
         return std::unexpected(previous.error());
     }
-    const auto id = new_id();
+    const auto id = platform::new_profile_record_id();
     if (!id) {
         return std::unexpected(id.error());
     }

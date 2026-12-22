@@ -1,8 +1,10 @@
 #pragma once
 
+#include "core/campaign.hpp"
 #include "storage.hpp"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -54,6 +56,31 @@ struct ActiveAttempt {
     Session session;
 };
 
+enum class TutorialStatus { Pending, Skipped, Completed };
+
+struct CampaignPreferences {
+    campaign::Preset last_preset = campaign::Preset::Easy;
+    TutorialStatus tutorial = TutorialStatus::Pending;
+    bool show_all_themes = false;
+    campaign::Theme free_theme = campaign::Theme::Classic;
+    bool operator==(const CampaignPreferences&) const = default;
+};
+
+struct CampaignState {
+    CampaignPreferences preferences;
+    std::vector<campaign::Record> records;
+    std::map<std::string, std::string, std::less<>> active_attempts;
+    std::map<std::string, std::uint64_t, std::less<>> recent_puzzles;
+};
+
+struct CampaignAttempt {
+    std::string id;
+    campaign::Preset preset;
+    Session session;
+};
+
+std::uint64_t campaign_puzzle_signature(const Grid& givens);
+
 struct ResultsFilter {
     std::optional<Difficulty> difficulty;
     std::optional<AssistPreset> preset;
@@ -104,6 +131,17 @@ public:
     std::expected<void, std::error_code> finish_attempt(std::string_view id, const SessionSnapshot& snapshot,
                                                        std::int64_t completed_unix_ms);
     std::expected<std::vector<AttemptResult>, std::error_code> history() const;
+
+    std::expected<CampaignState, std::error_code> campaign_state() const;
+    std::expected<CampaignState, std::error_code> campaign_state(std::string_view profile_id) const;
+    std::expected<void, std::error_code> save_campaign_preferences(const CampaignPreferences& preferences);
+    std::expected<std::optional<CampaignAttempt>, std::error_code> campaign_attempt(std::string_view mission_id) const;
+    std::expected<std::string, std::error_code> campaign_start(std::string_view mission_id, campaign::Preset preset,
+                                                              const SessionSnapshot& snapshot);
+    std::expected<void, std::error_code> campaign_save(std::string_view mission_id, std::string_view attempt_id,
+                                                      const SessionSnapshot& snapshot);
+    std::expected<campaign::Record, std::error_code> campaign_finish(std::string_view mission_id,
+        std::string_view attempt_id, const SessionSnapshot& snapshot, std::int64_t completed_unix_ms);
 
 private:
     struct State;

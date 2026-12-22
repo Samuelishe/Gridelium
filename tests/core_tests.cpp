@@ -1,12 +1,14 @@
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
+#include "core/campaign.hpp"
 #include "core/game.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <stop_token>
 #include <vector>
@@ -147,7 +149,7 @@ TEST_CASE("completed grids, contradictions and solution limits") {
 }
 
 TEST_CASE("generation is bounded, diverse, reproducible and classified") {
-    constexpr int sample_count = 128;
+    constexpr int sample_count = 512;
     std::set<Grid> seen;
     for (const Difficulty difficulty : {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard}) {
         std::chrono::nanoseconds total{};
@@ -407,6 +409,204 @@ TEST_CASE("reveal can fill an incorrect grid without losing either feedback outc
     CHECK_FALSE(game.won());
     CHECK(game.state().cells[empty.back()].confirmed);
     CHECK(game.state().reveals_used == 1);
+}
+
+using campaign::Preset;
+using campaign::Progress;
+using campaign::Record;
+
+Record campaign_result(std::string id, std::string mission, Preset preset, std::int64_t elapsed_ms = 0,
+                       int checks = 0, int reveals = 0) {
+    const auto* definition = campaign::find_mission(mission);
+    REQUIRE(definition != nullptr);
+    const auto setup = campaign::setup(definition->tier, preset);
+    return {std::move(id), std::move(mission), preset, setup.difficulty, setup.assist, checks, reveals,
+            elapsed_ms, 1234, campaign::score(preset, setup.difficulty, checks, reveals, elapsed_ms),
+            campaign::score_version, 9, generator_version};
+}
+
+TEST_CASE("campaign content has 78 stable missions and rejects unsatisfiable dependencies") {
+    const auto& catalog = campaign::chapters();
+    REQUIRE(catalog.size() == 4);
+    CHECK(campaign::valid_catalog(catalog));
+    CHECK(campaign::find_mission("classic-01") == &catalog[0].groups[0].missions[0]);
+    CHECK(campaign::find_mission("space-24") == &catalog[3].groups.back().missions.back());
+    CHECK(campaign::find_mission("space-25") == nullptr);
+    CHECK(campaign::chapter_for("neon-03") == &catalog[2]);
+    CHECK(campaign::group_for("blueprint-06") == &catalog[1].groups[1]);
+    const std::array expected_maxima{15000, 18000, 21000, 24000};
+    for (std::size_t i = 0; i < catalog.size(); ++i) {
+        CHECK(campaign::chapter_maximum(catalog[i]) == expected_maxima[i]);
+    }
+
+    auto modified = catalog;
+    std::swap(modified.front().groups.front().missions[0], modified.front().groups.front().missions[1]);
+    CHECK(campaign::valid_catalog(modified));
+    modified.front().groups.front().missions[0].gate = {{"classic-01"}, 1};
+    CHECK(campaign::valid_catalog(modified));
+    modified.front().groups.front().missions[1].gate = {{"classic-02"}, 1};
+    CHECK_FALSE(campaign::valid_catalog(modified));
+
+    modified = catalog;
+    modified.front().groups.front().gate = {{"blueprint-01"}, 1};
+    CHECK_FALSE(campaign::valid_catalog(modified));
+    modified = catalog;
+    modified[1].required_percent = 101;
+    CHECK_FALSE(campaign::valid_catalog(modified));
+    modified = catalog;
+    modified.front().groups[1].gate.required = 5;
+    CHECK_FALSE(campaign::valid_catalog(modified));
+    modified.front().groups[1].gate = {{"classic-01", "classic-01"}, 2};
+    CHECK_FALSE(campaign::valid_catalog(modified));
+    modified.front().groups[1].gate = {{"ghost-01"}, 1};
+    CHECK_FALSE(campaign::valid_catalog(modified));
+}
+
+TEST_CASE("campaign gates open multiple missions and compare prior chapter against exact threshold") {
+    const auto& catalog = campaign::chapters();
+    CHECK(Progress().unlocked(catalog[0]));
+    CHECK_FALSE(Progress().unlocked(catalog[1]));
+    CHECK(Progress().unlocked("classic-01"));
+    CHECK(Progress().unlocked("classic-04"));
+    CHECK_FALSE(Progress().unlocked("classic-05"));
+    std::vector attempts{campaign_result("1", "classic-01", Preset::Hard)};
+    CHECK_FALSE(Progress(attempts).unlocked("classic-05"));
+    attempts.push_back(campaign_result("2", "classic-03", Preset::Hard));
+    CHECK(Progress(attempts).unlocked("classic-05"));
+    CHECK(Progress(attempts).unlocked("classic-08"));
+    CHECK_FALSE(Progress(attempts).unlocked("classic-09"));
+    CHECK(Progress(attempts).unlocked("classic-01"));
+
+    // Десять миссий по 930, одна миссия с результатом вблизи 750.
+    REQUIRE(campaign::required_points(catalog[1], catalog[0]) == 10050);
+    for (const auto id : {"classic-02", "classic-04", "classic-05", "classic-06", "classic-07", "classic-08",
+                          "classic-09", "classic-10"}) {
+        attempts.push_back(campaign_result(id, id, Preset::Hard));
+    }
+    REQUIRE(Progress(attempts).total("classic") == 9300);
+    attempts.push_back(campaign_result("near", "classic-11", Preset::Easy, 626000, 1));
+    REQUIRE(Progress(attempts).total("classic") == 10049);
+    CHECK_FALSE(Progress(attempts).unlocked(catalog[1]));
+    attempts.back() = campaign_result("threshold", "classic-11", Preset::Easy, 618000, 1);
+    REQUIRE(Progress(attempts).total("classic") == 10050);
+    CHECK(Progress(attempts).unlocked(catalog[1]));
+    CHECK(Progress(attempts).unlocked("blueprint-01"));
+    CHECK_FALSE(Progress(attempts).unlocked("blueprint-05"));
+}
+
+TEST_CASE("all chapters are reachable without completing all missions or using a higher preset") {
+    std::vector<Record> attempts;
+    for (const auto& chapter : campaign::chapters()) {
+        REQUIRE(Progress(attempts).unlocked(chapter));
+        CHECK(Progress(attempts).theme_unlocked(chapter.theme) == (chapter.theme == campaign::Theme::Classic));
+        for (const auto& group : chapter.groups) {
+            for (const auto& mission : group.missions) {
+                REQUIRE(Progress(attempts).unlocked(mission.id));
+                if (&mission != &chapter.groups.back().missions.back()) {
+                    attempts.push_back(campaign_result(mission.id, mission.id, Preset::Easy));
+                }
+            }
+        }
+        CHECK(Progress(attempts).theme_unlocked(chapter.theme));
+        CHECK(Progress(attempts).total(chapter.id) < campaign::chapter_maximum(chapter));
+    }
+    CHECK(attempts.size() == 74);
+}
+
+TEST_CASE("campaign preset recipes and integer score are deterministic at their bounds") {
+    using campaign::Tier;
+    const std::array expected_difficulties{
+        std::array{Difficulty::Easy, Difficulty::Easy, Difficulty::Medium, Difficulty::Medium},
+        std::array{Difficulty::Easy, Difficulty::Medium, Difficulty::Medium, Difficulty::Hard},
+        std::array{Difficulty::Medium, Difficulty::Medium, Difficulty::Hard, Difficulty::Hard},
+    };
+    const std::array expected_assistance{AssistPreset::High, AssistPreset::Medium, AssistPreset::Low, AssistPreset::None};
+    const std::array expected_points{760, 850, 930, 1000};
+    for (std::size_t phase = 0; phase < expected_difficulties.size(); ++phase) {
+        for (std::size_t index = 0; index < campaign::presets.size(); ++index) {
+            const auto preset = campaign::presets[index];
+            const auto settings = campaign::setup(static_cast<Tier>(phase), preset);
+            CHECK(settings.difficulty == expected_difficulties[phase][index]);
+            CHECK(settings.assistance == expected_assistance[index]);
+            CHECK(settings.assist == gridelium::preset(settings.assistance));
+            CHECK(campaign::preset_maximum(preset) == expected_points[index]);
+            CHECK(campaign::score(preset, settings.difficulty, 0, 0, 0) == expected_points[index]);
+        }
+    }
+    CHECK(campaign::score(Preset::Easy, Difficulty::Easy, 0, 0, 600000) == 760);
+    CHECK(campaign::score(Preset::Easy, Difficulty::Easy, 0, 0, 600001) == 759);
+    CHECK(campaign::score(Preset::Easy, Difficulty::Easy, 1, 1, 1200000) == 685);
+    CHECK(campaign::score(Preset::Medium, Difficulty::Medium, 0, 0, 1800000) == 807);
+    CHECK(campaign::score(Preset::Expert, Difficulty::Hard, 0, 0, 3000000) == 950);
+    CHECK(campaign::score(Preset::Expert, Difficulty::Hard, 0, 0, std::numeric_limits<std::int64_t>::max()) == 900);
+    CHECK(campaign::score(Preset::Hard, Difficulty::Hard, std::numeric_limits<int>::max(),
+                          std::numeric_limits<int>::max(), std::numeric_limits<std::int64_t>::max()) == 711);
+    CHECK(campaign::score(Preset::Easy, Difficulty::Easy, 0, 0, -1) == 0);
+    CHECK(campaign::score(Preset::Easy, Difficulty::Easy, -1, 0, 600000) == 0);
+}
+
+TEST_CASE("campaign records improve per mission without farming and keep independent preset achievements") {
+    std::vector attempts{campaign_result("easy", "classic-01", Preset::Easy),
+                         campaign_result("hard", "classic-01", Preset::Hard),
+                         campaign_result("expert", "classic-01", Preset::Expert, std::numeric_limits<std::int64_t>::max()),
+                         campaign_result("slower", "classic-01", Preset::Hard, 3000000),
+                         campaign_result("another", "classic-02", Preset::Medium)};
+    CHECK(std::ranges::all_of(attempts, campaign::valid_record));
+    const Progress progress(attempts);
+    REQUIRE(progress.best("classic-01"));
+    CHECK(progress.best("classic-01")->attempt_id == "hard");
+    CHECK(progress.highest("classic-01") == Preset::Expert);
+    REQUIRE(progress.best("classic-01", Preset::Easy));
+    CHECK(progress.best("classic-01", Preset::Easy)->points == 760);
+    CHECK_FALSE(progress.best("classic-01", Preset::Medium));
+    CHECK(progress.total() == 1780);
+    attempts.push_back(attempts.front());
+    CHECK(Progress(attempts).total() == 1780);
+    auto corrupt = attempts.front();
+    ++corrupt.points;
+    CHECK_FALSE(campaign::valid_record(corrupt));
+
+    const auto slow = campaign_result("slow", "classic-01", Preset::Easy, 1000, 4);
+    const auto fast = campaign_result("fast", "classic-01", Preset::Easy, 900, 0, 1);
+    const auto fewer_reveals = campaign_result("fewer-reveals", "classic-01", Preset::Easy, 900, 4);
+    CHECK(slow.points == fast.points);
+    CHECK(campaign::better_record(fast, slow));
+    CHECK(campaign::better_record(fewer_reveals, fast));
+    const auto fewer_checks = campaign_result("fewer-checks", "classic-01", Preset::Easy, 900, 15);
+    const auto more_checks = campaign_result("more-checks", "classic-01", Preset::Easy, 900, 20);
+    CHECK(fewer_checks.points == more_checks.points);
+    CHECK(campaign::better_record(fewer_checks, more_checks));
+    const auto exact_tie = campaign_result("aaa-exact-tie", "classic-01", Preset::Easy, 900, 15);
+    const std::vector exact_history{fewer_checks, exact_tie};
+    const Progress exact_progress(exact_history);
+    CHECK_FALSE(campaign::better_record(exact_tie, fewer_checks));
+    CHECK(exact_progress.best("classic-01", Preset::Easy)->attempt_id == "fewer-checks");
+}
+
+TEST_CASE("local rankings use best mission records and competition positions for equal points") {
+    const std::vector first{campaign_result("a", "classic-01", Preset::Hard, 1000),
+                            campaign_result("b", "classic-01", Preset::Easy),
+                            campaign_result("c", "classic-02", Preset::Easy)};
+    const std::vector second{campaign_result("d", "classic-01", Preset::Hard)};
+    const std::vector third{campaign_result("e", "classic-01", Preset::Medium)};
+    const campaign::RatingScope mission{"classic", "classic-01", {}};
+    std::vector<campaign::RatingRow> rows{
+        campaign::rating_row("1", "Amy", Progress(first), mission).value(),
+        campaign::rating_row("2", "Sam", Progress(second), mission).value(),
+        campaign::rating_row("3", "Ben", Progress(third), mission).value(),
+    };
+    campaign::rank(rows);
+    CHECK(rows[0].name == "Amy");
+    CHECK(rows[0].place == 1);
+    CHECK(rows[1].place == 1);
+    CHECK(rows[2].place == 3);
+    CHECK_FALSE(campaign::rating_row("4", "Missing", Progress(), mission));
+    CHECK_FALSE(campaign::rating_row("2", "Sam", Progress(second), {"classic", "classic-01", Preset::Easy}));
+    CHECK(campaign::rating_row("1", "Amy", Progress(first), {"classic", "classic-01", Preset::Easy})->points == 760);
+    const auto total = campaign::rating_row("1", "Amy", Progress(first), {});
+    REQUIRE(total);
+    CHECK(total->points == 1690);
+    CHECK(total->missions == 2);
 }
 
 } // namespace
