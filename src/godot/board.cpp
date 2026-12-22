@@ -134,6 +134,14 @@ void GrideliumApp::_draw() {
         draw_classic_map();
         return;
     }
+    if (classic_victory) {
+        draw_classic_victory();
+        return;
+    }
+    if (classic_record_book) {
+        draw_classic_record_book();
+        return;
+    }
     if (screen == Screen::Pause && uses_classic_presentation()) {
         draw_classic_pause();
         return;

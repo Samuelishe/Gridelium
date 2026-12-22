@@ -17,6 +17,14 @@ enum class Tier { Early, Intermediate, Late };
 enum class Theme { Classic = 0, Blueprint = 1, Neon = 2, Space = 3 };
 enum class Ruleset { Classic9x9 = 0 };
 enum class ContentAccess { Progression, AllContent };
+enum class Medal { Bronze, Silver, Gold, Platinum };
+
+[[nodiscard]] constexpr Medal medal_for_points(int points) {
+    if (points >= 950) return Medal::Platinum;
+    if (points >= 900) return Medal::Gold;
+    if (points >= 800) return Medal::Silver;
+    return Medal::Bronze;
+}
 
 inline constexpr std::array presets{Preset::Easy, Preset::Medium, Preset::Hard, Preset::Expert};
 inline constexpr std::array themes{Theme::Classic, Theme::Blueprint, Theme::Neon, Theme::Space};

@@ -1,0 +1,343 @@
+#include "app.hpp"
+
+#include <godot_cpp/classes/button.hpp>
+#include <godot_cpp/classes/color_rect.hpp>
+#include <godot_cpp/classes/label.hpp>
+#include <godot_cpp/classes/option_button.hpp>
+#include <godot_cpp/classes/panel_container.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/scroll_container.hpp>
+#include <godot_cpp/classes/style_box_flat.hpp>
+#include <godot_cpp/classes/style_box_texture.hpp>
+#include <godot_cpp/classes/v_box_container.hpp>
+
+#include <algorithm>
+
+using namespace godot;
+
+namespace gridelium::presentation {
+namespace {
+
+const Color ink = Color::hex(0x432412ff);
+const Color caption = Color::hex(0x78502fff);
+const Color ivory = Color::hex(0xf6dfb8ff);
+constexpr std::array mission_columns{0.0f, 0.14f, 0.485f, 0.66f, 0.815f, 1.0f};
+constexpr std::array summary_columns{0.0f, 0.14f, 0.49f, 0.73f, 1.0f};
+
+float column_edge(bool mission, int index) {
+    return mission ? mission_columns[index] : summary_columns[index];
+}
+
+String number(std::int64_t value) {
+    return String::num_int64(value);
+}
+
+String elapsed_time(std::int64_t milliseconds) {
+    const auto seconds = milliseconds / 1000;
+    return number(seconds / 60) + ":" + number(seconds % 60).pad_zeros(2);
+}
+
+Ref<Texture2D> book_art(const char* file) {
+    return ResourceLoader::get_singleton()->load(String("res://art/classic/records/") + file, "Texture2D");
+}
+
+Ref<StyleBoxFlat> paper_style(Color fill, Color border, int radius, int width = 1) {
+    Ref<StyleBoxFlat> style;
+    style.instantiate();
+    style->set_bg_color(fill);
+    style->set_border_color(border);
+    style->set_border_width_all(width);
+    style->set_corner_radius_all(radius);
+    return style;
+}
+
+Ref<StyleBoxTexture> paper_texture(const Ref<Texture2D>& art, Color tint, float margin = 0) {
+    Ref<StyleBoxTexture> style;
+    style.instantiate();
+    style->set_texture(art);
+    style->set_modulate(tint);
+    style->set_texture_margin(SIDE_LEFT, margin);
+    style->set_texture_margin(SIDE_RIGHT, margin);
+    if (margin > 0) {
+        style->set_content_margin(SIDE_LEFT, 11);
+        style->set_content_margin(SIDE_RIGHT, 11);
+    }
+    return style;
+}
+
+void bounds(Control& child, float left, float top, float right, float bottom, float inset = 0) {
+    child.set_anchor_and_offset(SIDE_RIGHT, right, -inset);
+    child.set_anchor_and_offset(SIDE_BOTTOM, bottom, 0);
+    child.set_anchor_and_offset(SIDE_LEFT, left, inset);
+    child.set_anchor_and_offset(SIDE_TOP, top, 0);
+}
+
+} // namespace
+
+void GrideliumApp::classic_record_book_form() {
+    load_classic_art();
+    if (classic_book_cover.is_null()) {
+        classic_book_cover = book_art("book.png");
+        classic_book_laurel = book_art("laurel.svg");
+    }
+    form_frame = memnew(Control);
+    form_frame->set_mouse_filter(MOUSE_FILTER_IGNORE);
+    add_child(form_frame);
+    auto& view = classic_record_book.emplace();
+    view.back = classic_paper_button("BACK", Command::Back, "map/back.svg", true, false);
+    view.home = classic_paper_button("MENU", Command::Home, "map/home.svg", true, false);
+
+    const auto wood = book_art("tab.svg");
+    const auto selected_tab = book_art("tab_selected.svg");
+    const auto normal = paper_texture(wood, Color{"ffffff"}, 35);
+    const auto hover = paper_texture(wood, Color{"ffe6c3"}, 35);
+    const auto selected = paper_texture(selected_tab, Color{"ffffff"}, 35);
+    const auto focus = paper_style(Color(0, 0, 0, 0), Color{"e6be78"}, 11, 2);
+    constexpr std::array tab_names{"RECORD_CAMPAIGN", "RECORD_CHAPTERS", "RECORD_MISSIONS"};
+    for (std::size_t index = 0; index < view.tabs.size(); ++index) {
+        auto* tab = action_button(form_frame, tab_names[index], false);
+        tab->set_custom_minimum_size({0, 0});
+        tab->set_clip_text(true);
+        tab->set_toggle_mode(true);
+        tab->add_theme_font_override("font", classic_bold);
+        tab->add_theme_stylebox_override("normal", normal);
+        tab->add_theme_stylebox_override("hover", hover);
+        tab->add_theme_stylebox_override("pressed", selected);
+        tab->add_theme_stylebox_override("hover_pressed", selected);
+        tab->add_theme_stylebox_override("focus", focus);
+        tab->add_theme_color_override("font_color", ivory);
+        tab->add_theme_color_override("font_hover_color", ivory.lightened(0.18f));
+        tab->add_theme_color_override("font_focus_color", ivory);
+        tab->add_theme_color_override("font_pressed_color", ink);
+        tab->connect("pressed", callable_mp(this, &GrideliumApp::ranking_scope_changed).bind(static_cast<int>(index)));
+        view.tabs[index] = tab;
+    }
+    const auto selector = book_art("filter.svg");
+    const auto arrow = book_art("arrow.svg");
+    const auto filter_normal = paper_texture(selector, Color{"ffffff"}, 13);
+    const auto filter_hover = paper_texture(selector, Color{"fff1d8"}, 13);
+    constexpr std::array filter_names{"RATING_CHAPTER", "RATING_MISSION", "RATING_PRESET"};
+    for (std::size_t index = 0; index < view.filters.size(); ++index) {
+        auto* item = memnew(OptionButton);
+        item->set_clip_text(true);
+        item->set_fit_to_longest_item(false);
+        item->set_text_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+        item->set_accessibility_name(text(filter_names[index]));
+        item->set_tooltip_text(text(filter_names[index]));
+        item->add_theme_font_override("font", classic_font);
+        item->add_theme_icon_override("arrow", arrow);
+        item->add_theme_stylebox_override("normal", filter_normal);
+        item->add_theme_stylebox_override("hover", filter_hover);
+        item->add_theme_stylebox_override("pressed", filter_hover);
+        item->add_theme_stylebox_override("focus", focus);
+        for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color"}) {
+            item->add_theme_color_override(state, ink);
+        }
+        form_frame->add_child(item);
+        view.filters[index] = item;
+    }
+    auto* by_chapter = view.filters[0];
+    ranking_chapter_box = by_chapter;
+    for (const auto& chapter : campaign::chapters()) by_chapter->add_item(chapter_name(chapter.theme));
+    by_chapter->select(ranking_chapter);
+    by_chapter->connect("item_selected", callable_mp(this, &GrideliumApp::ranking_chapter_changed));
+    ranking_mission_option = view.filters[1];
+    ranking_mission_box = ranking_mission_option;
+    update_ranking_missions();
+    ranking_mission_option->connect("item_selected", callable_mp(this, &GrideliumApp::ranking_mission_changed));
+    auto* by_preset = view.filters[2];
+    ranking_preset_box = by_preset;
+    by_preset->add_item(text("RECORD_ALL_PRESETS"));
+    for (auto preset : campaign::presets) by_preset->add_item(campaign_preset_name(preset));
+    by_preset->select(ranking_preset);
+    by_preset->connect("item_selected", callable_mp(this, &GrideliumApp::ranking_preset_changed));
+
+    view.scroll = memnew(ScrollContainer);
+    view.scroll->set_horizontal_scroll_mode(ScrollContainer::SCROLL_MODE_DISABLED);
+    view.scroll->set_vertical_scroll_mode(ScrollContainer::SCROLL_MODE_RESERVE);
+    view.scroll->set_follow_focus(true);
+    form_frame->add_child(view.scroll);
+    ranking_body = memnew(VBoxContainer);
+    ranking_body->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+    view.scroll->add_child(ranking_body);
+
+    layout_classic_record_book();
+    refresh_rankings();
+    view.tabs[static_cast<std::size_t>(ranking_scope)]->grab_focus();
+}
+
+void GrideliumApp::layout_classic_record_book() {
+    const auto layout = classic_paper_layout();
+    auto& view = *classic_record_book;
+    form_frame->set_size(get_size());
+    place_classic_paper_control(view.back, layout.rect(53, 19, 83, 83));
+    place_classic_paper_control(view.home, layout.rect(145, 19, 83, 83));
+    for (std::size_t index = 0; index < view.tabs.size(); ++index) {
+        place_classic_paper_control(view.tabs[index], layout.rect(541 + 307 * index, 218, 304, 77));
+        view.tabs[index]->add_theme_font_size_override("font_size", layout.font(35));
+    }
+    for (std::size_t index = 0; index < view.filters.size(); ++index) {
+        place_classic_paper_control(view.filters[index], layout.rect(551 + 310 * index, 313, 274, 54));
+        view.filters[index]->add_theme_font_size_override("font_size", layout.font(28));
+    }
+    const float shift = ranking_scope == 0 ? 52.0f : 0.0f;
+    place_classic_paper_control(view.scroll, layout.rect(512, 479 - shift, 1003, 360 + shift));
+    if (view.row_scale != layout.scale && (view.row_scale > 0 || !view.rows.empty())) {
+        render_classic_record_rows();
+    } else {
+        view.row_scale = layout.scale;
+    }
+    queue_redraw();
+}
+
+void GrideliumApp::render_classic_record_rows() {
+    auto& view = *classic_record_book;
+    const auto layout = classic_paper_layout();
+    view.row_scale = layout.scale;
+    while (ranking_body->get_child_count()) {
+        auto* existing = ranking_body->get_child(0);
+        ranking_body->remove_child(existing);
+        existing->queue_free();
+    }
+    view.scroll->set_v_scroll(0);
+    ranking_body->add_theme_constant_override("separation", layout.font(14) / 2);
+    const auto notice = [&](const String& message, float height) {
+        auto* item = label(ranking_body, message, layout.font(25));
+        item->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+        item->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
+        item->set_custom_minimum_size({0, height * layout.scale});
+        item->add_theme_font_override("font", classic_font);
+        item->add_theme_color_override("font_color", caption);
+    };
+    for (const auto& name : ranking_errors) {
+        notice(text("RATING_PROFILE_ERROR").replace("{name}", String::utf8(name.c_str())), 52);
+    }
+    if (view.rows.empty()) {
+        notice(text("RATING_EMPTY"), 194);
+        return;
+    }
+
+    const bool mission = ranking_scope == 2;
+    const auto wreath = book_art("place.svg");
+    const std::array accents{Color{"9a6a26"}, Color{"7d7770"}, Color{"975d39"}};
+    for (const auto& result : view.rows) {
+        auto* row = memnew(Control);
+        row->set_custom_minimum_size({0, (mission ? 112.0f : 78.0f) * layout.scale});
+        row->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+        row->set_mouse_filter(MOUSE_FILTER_IGNORE);
+        ranking_body->add_child(row);
+        const bool podium = result.place >= 1 && result.place <= 3;
+        const auto metal = podium ? accents[static_cast<std::size_t>(result.place - 1)] : Color{"b48d62"};
+        auto* panel = memnew(PanelContainer);
+        panel->set_mouse_filter(MOUSE_FILTER_IGNORE);
+        panel->add_theme_stylebox_override("panel", paper_style(podium ? Color(0.99f, 0.91f, 0.72f, 0.49f) :
+            Color(0.99f, 0.94f, 0.81f, 0.28f), metal, layout.font(13), podium ? 2 : 1));
+        row->add_child(panel);
+        bounds(*panel, 0, 0, 1, 1);
+        for (int index = 1; index < (mission ? 5 : 4); ++index) {
+            auto* rule = memnew(ColorRect);
+            rule->set_color(Color(0.56f, 0.36f, 0.18f, 0.35f));
+            rule->set_mouse_filter(MOUSE_FILTER_IGNORE);
+            row->add_child(rule);
+            const auto edge = column_edge(mission, index);
+            rule->set_anchor_and_offset(SIDE_RIGHT, edge, 1);
+            rule->set_anchor_and_offset(SIDE_BOTTOM, 0.91f, 0);
+            rule->set_anchor_and_offset(SIDE_LEFT, edge, 0);
+            rule->set_anchor_and_offset(SIDE_TOP, 0.09f, 0);
+        }
+
+        if (podium) {
+            auto* leaves = memnew(PanelContainer);
+            leaves->set_mouse_filter(MOUSE_FILTER_IGNORE);
+            leaves->add_theme_stylebox_override("panel", paper_texture(wreath, metal.lightened(0.25f)));
+            row->add_child(leaves);
+            bounds(*leaves, 0.014f, 0.10f, 0.126f, 0.90f);
+        }
+
+        const auto field = [&](int index, const String& value, float font_size, const Ref<Font>& face,
+                               HorizontalAlignment align, float top = 0, float bottom = 1) {
+            auto* item = memnew(Label);
+            item->set_text(value);
+            item->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+            item->set_clip_text(true);
+            item->set_horizontal_alignment(align);
+            item->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
+            item->add_theme_font_override("font", face);
+            item->add_theme_font_size_override("font_size", layout.font(font_size));
+            item->add_theme_color_override("font_color", ink);
+            row->add_child(item);
+            bounds(*item, column_edge(mission, index), top, column_edge(mission, index + 1), bottom, 9 * layout.scale);
+            return item;
+        };
+        field(0, number(result.place), podium ? 48 : 34, classic_numerals, HORIZONTAL_ALIGNMENT_CENTER);
+        auto* name = field(1, String::utf8(result.name.c_str()), 36, classic_bold, HORIZONTAL_ALIGNMENT_LEFT,
+                           0, mission ? 0.66f : 1.0f);
+        name->set_mouse_filter(MOUSE_FILTER_PASS);
+        name->set_tooltip_text(name->get_text());
+        field(2, number(result.points), podium ? 54 : 39, classic_numerals, HORIZONTAL_ALIGNMENT_CENTER);
+        if (mission && result.record) {
+            const auto& record = *result.record;
+            field(3, elapsed_time(record.elapsed_ms), 35, classic_numerals, HORIZONTAL_ALIGNMENT_CENTER);
+            auto* level = field(4, difficulty_name(record.difficulty), 28, classic_font, HORIZONTAL_ALIGNMENT_CENTER);
+            level->set_mouse_filter(MOUSE_FILTER_PASS);
+            level->set_tooltip_text(text("MISSION_PRESET") + ": " + campaign_preset_name(record.preset));
+            const auto tools = text("RECORD_CHECKS") + ": " + number(record.checks_used) + String::utf8("  ·  ") +
+                text("RECORD_REVEALS") + ": " + number(record.reveals_used);
+            auto* info = field(1, tools, 20, classic_italic, HORIZONTAL_ALIGNMENT_LEFT, 0.60f, 0.96f);
+            info->add_theme_color_override("font_color", caption);
+            info->set_mouse_filter(MOUSE_FILTER_PASS);
+            info->set_tooltip_text(tools);
+        } else {
+            field(3, number(result.missions), 34, classic_numerals, HORIZONTAL_ALIGNMENT_CENTER);
+        }
+    }
+}
+
+void GrideliumApp::draw_classic_record_book() {
+    draw_classic_paper(classic_book_cover);
+    const auto layout = classic_paper_layout();
+    const auto say = [&](const String& value, Rect2 box, float size, Color color, const Ref<Font>& font) {
+        classic_fitted_text(value, box, layout.font(size), color, font, HORIZONTAL_ALIGNMENT_CENTER);
+    };
+    if (classic_book_laurel.is_valid()) {
+        draw_texture_rect(classic_book_laurel, layout.rect(582, 94, 790, 106), false);
+    }
+    say(text("RANKINGS"), layout.rect(698, 87, 582, 101), 76, ink, classic_bold);
+    if (ranking_scope > 0) {
+        const auto& chapter = campaign::chapters()[static_cast<std::size_t>(ranking_chapter)];
+        say(text("RECORD_CHAPTER_NUMBER").replace("{number}", number(ranking_chapter + 1)),
+            layout.rect(245, 246, 217, 42), 30, ivory, classic_regular_numerals);
+        say(chapter_name(chapter.theme), layout.rect(249, 289, 208, 53), 36, ivory, classic_bold);
+    } else {
+        say(text("RECORD_CAMPAIGN"), layout.rect(249, 266, 208, 65), 34, ivory, classic_bold);
+    }
+    const float shift = ranking_scope == 0 ? 52.0f : 0.0f;
+    const auto left = layout.rect(527, 402 - shift, 441, 0);
+    const auto right = layout.rect(1004, 402 - shift, 477, 0);
+    for (const auto& rule : {left, right}) {
+        draw_line(rule.position, rule.get_end(), caption, std::max(1.0f, 1.5f * layout.scale), true);
+    }
+    const auto diamond = layout.rect(986, 402 - shift, 0, 0).position;
+    draw_polyline(PackedVector2Array({diamond + Vector2(0, -9) * layout.scale, diamond + Vector2(7, 0) * layout.scale,
+        diamond + Vector2(0, 9) * layout.scale, diamond + Vector2(-7, 0) * layout.scale,
+        diamond + Vector2(0, -9) * layout.scale}), caption, std::max(1.0f, 1.5f * layout.scale), true);
+
+    const bool mission = ranking_scope == 2;
+    constexpr std::array mission_heads{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "TIME", "DIFFICULTY"};
+    constexpr std::array summary_heads{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "CLASSIC_MISSIONS_CLEARED"};
+    const float width = 1003 * layout.scale - 12;
+    const auto header_x = layout.rect(512, 0, 0, 0).position.x;
+    const auto header_y = layout.rect(0, 423 - shift, 0, 0).position.y;
+    for (int index = 0; index < (mission ? 5 : 4); ++index) {
+        const float left_edge = column_edge(mission, index);
+        const float right_edge = column_edge(mission, index + 1);
+        const Rect2 box(header_x + left_edge * width, header_y, (right_edge - left_edge) * width, 49 * layout.scale);
+        say(text(mission ? mission_heads[index] : summary_heads[index]), box, 29, ink, classic_bold);
+        if (index > 0) {
+            draw_line(box.position + Vector2(0, 8) * layout.scale, box.position + Vector2(0, 42) * layout.scale,
+                      Color(0.47f, 0.30f, 0.15f, 0.57f), 1, true);
+        }
+    }
+}
+
+} // namespace gridelium::presentation

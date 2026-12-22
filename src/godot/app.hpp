@@ -35,6 +35,7 @@ class Label;
 class LineEdit;
 class LinkButton;
 class OptionButton;
+class ScrollContainer;
 class VBoxContainer;
 }
 
@@ -65,7 +66,7 @@ private:
         Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
         ProfileSaveName, ProfileCancelName, CopyCode,
         Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignMap,
-        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration,
+        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration, CampaignNext,
         ClassicMissionLaunch, ClassicMissionSetup,
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
         BookDuplicate, BookDelete, BookQuickEdit, BookQuickCancel
@@ -108,6 +109,35 @@ private:
         int duration_ms;
     };
     enum class ClassicMapArt { Desk, Case, Available, Locked, Selection, Completed, Lock, Bookmark, Back, Home, Action, Count };
+    struct ClassicPaperLayout {
+        godot::Vector2 origin;
+        float scale;
+        godot::Rect2 rect(float x, float y, float width, float height) const;
+        int font(float size) const;
+    };
+    struct ClassicVictoryView {
+        std::optional<int> chapter_points;
+        int chapter_maximum = 0;
+        int best = 0;
+        std::optional<campaign::Preset> highest;
+        bool new_best = false;
+        const campaign::Mission* next = nullptr;
+        std::int64_t started_ms = 0;
+        godot::Button* back = nullptr;
+        godot::Button* home = nullptr;
+        godot::Button* next_button = nullptr;
+        godot::Button* map = nullptr;
+        godot::Button* retry = nullptr;
+    };
+    struct ClassicRecordBook {
+        godot::Button* back = nullptr;
+        godot::Button* home = nullptr;
+        std::array<godot::Button*, 3> tabs{};
+        std::array<godot::OptionButton*, 3> filters{};
+        godot::ScrollContainer* scroll = nullptr;
+        std::vector<campaign::RatingRow> rows;
+        float row_scale = 0;
+    };
     struct ClassicMissionTile {
         const campaign::Mission* mission;
         godot::Button* button;
@@ -207,6 +237,20 @@ private:
     void mission_form();
     void rankings_form();
     void campaign_victory();
+    void classic_victory_form();
+    void layout_classic_victory();
+    void draw_classic_victory();
+    void open_next_campaign_mission();
+    void classic_record_book_form();
+    void layout_classic_record_book();
+    void draw_classic_record_book();
+    void render_classic_record_rows();
+    ClassicPaperLayout classic_paper_layout() const;
+    void draw_classic_paper(const godot::Ref<godot::Texture2D>& image);
+    godot::Button* classic_paper_button(const char* key, Command command, const char* asset, bool icon, bool light);
+    void place_classic_paper_control(godot::Control* control, const godot::Rect2& bounds);
+    void classic_fitted_text(const godot::String& value, const godot::Rect2& box, int size, godot::Color color,
+                             const godot::Ref<godot::Font>& face, godot::HorizontalAlignment alignment);
     void free_theme_form();
     void campaign_pick_chapter(int index);
     void campaign_pick_mission(int index);
@@ -546,6 +590,14 @@ private:
     godot::Ref<godot::Font> classic_numerals;
     godot::Ref<godot::Font> classic_regular_numerals;
     std::optional<ClassicMapView> classic_map;
+    std::optional<ClassicVictoryView> classic_victory;
+    std::optional<ClassicRecordBook> classic_record_book;
+    godot::Ref<godot::Texture2D> classic_award_case;
+    godot::Ref<godot::Texture2D> classic_award_laurel;
+    godot::Ref<godot::Texture2D> classic_award_plaque;
+    std::array<godot::Ref<godot::Texture2D>, 4> classic_medals;
+    godot::Ref<godot::Texture2D> classic_book_cover;
+    godot::Ref<godot::Texture2D> classic_book_laurel;
     std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(ClassicMapArt::Count)> classic_map_art;
     float board_zoom = 1.0f;
     godot::Vector2 board_offset{};

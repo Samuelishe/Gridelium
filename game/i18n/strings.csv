@@ -63,7 +63,7 @@ CLASSIC_CHAPTER_POINTS,Points,Очки
 CLASSIC_MISSION_COMPLETED,Completed,Пройдена
 CLASSIC_MISSION_REPLAY,Replay,Переиграть
 CLASSIC_MISSION_SETUP,Mission setup,Подготовка
-CLASSIC_MISSION_RANKING,Leaderboard,Рейтинг
+CLASSIC_MISSION_RANKING,Records,Рекорды
 UNDO,Undo,Отмена
 REDO,Redo,Повтор
 KEY_HINT,C check   R reveal   E erase   H match,C проверка   R раскрытие   E ластик   H совпадения
@@ -167,7 +167,7 @@ MISSION_START,Start mission,Начать миссию
 MISSION_CONTINUE,Continue mission,Продолжить миссию
 MISSION_RESTART,Restart mission,Начать заново
 MISSION_REPLAY,Replay mission,Пройти повторно
-MISSION_RANKING,Mission leaderboard,Рейтинг миссии
+MISSION_RANKING,Mission records,Рекорды миссии
 MISSION_SCORE,Attempt score: {points},Очки за попытку: {points}
 MISSION_PREVIOUS,Previous best: {points},Предыдущий рекорд: {points}
 MISSION_NEW_RECORD,New personal best,Новый личный рекорд
@@ -176,8 +176,28 @@ MISSION_CHAPTER_POINTS,Chapter total: {points},Очки главы: {points}
 MISSION_THEME_UNLOCKED,Board style unlocked: {theme},Открыто оформление поля «{theme}»
 MISSION_UNSAVED,The result has not been saved yet.,Результат пока не сохранён.
 MISSION_RETRY_SAVE,Try saving again,Повторить сохранение
-RANKINGS,Local leaderboards,Локальные рейтинги
-RATING_SCOPE,Leaderboard,Таблица рейтинга
+RANKINGS,Record Book,Книга рекордов
+RECORD_CAMPAIGN,Campaign,Кампания
+RECORD_CHAPTERS,Chapters,Главы
+RECORD_MISSIONS,Missions,Миссии
+RECORD_PLACE,Place,Место
+RECORD_PLAYER,Player,Игрок
+RECORD_ALL_PRESETS,All presets,Все пресеты
+RECORD_CHAPTER_NUMBER,Chapter {number},Глава {number}
+RECORD_CHECKS,Checks,Проверки
+RECORD_REVEALS,Reveals,Раскрытия
+AWARD_RESULT,Result,Результат
+AWARD_ATTEMPT_POINTS,Attempt points,Очков за попытку
+AWARD_CHAPTER_PROGRESS,Chapter progress,Прогресс главы
+AWARD_GAIN,Points added,Прирост очков
+AWARD_BEST,Personal best,Лучший результат
+AWARD_NEXT,Next mission,Следующая миссия
+AWARD_MAP,Mission map,К карте миссий
+AWARD_BRONZE,Bronze medal,Бронзовая медаль
+AWARD_SILVER,Silver medal,Серебряная медаль
+AWARD_GOLD,Gold medal,Золотая медаль
+AWARD_PLATINUM,Platinum medal,Платиновая медаль
+RATING_SCOPE,Book section,Раздел книги
 RATING_ALL,Overall campaign,Вся кампания
 RATING_BY_CHAPTER,By chapter,По главе
 RATING_BY_MISSION,By mission,По миссии

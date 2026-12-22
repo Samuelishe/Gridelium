@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="112" height="90" viewBox="0 0 112 90">
+  <defs><path id="leaf" d="M0 0C0-10 6-18 13-20C14-11 9-4 0 0Z" fill="#d2b078" stroke="#aa8650" stroke-width=".7"/><g id="side">
+    <path d="M55 83c-25-3-40-18-38-43 1-10 7-21 15-28" fill="none" stroke="#b99559" stroke-width="2"/>
+    <use xlink:href="#leaf" transform="translate(19 35) rotate(-52) scale(.85)"/><use xlink:href="#leaf" transform="translate(17 47) rotate(-84)"/>
+    <use xlink:href="#leaf" transform="translate(21 62) rotate(-100)"/><use xlink:href="#leaf" transform="translate(32 74) rotate(-117)"/>
+    <use xlink:href="#leaf" transform="translate(43 80) rotate(-133)"/><use xlink:href="#leaf" transform="translate(18 47) rotate(34) scale(.72)"/>
+    <use xlink:href="#leaf" transform="translate(23 60) rotate(37) scale(.72)"/><use xlink:href="#leaf" transform="translate(32 71) rotate(43) scale(.76)"/>
+  </g></defs>
+  <use xlink:href="#side"/><use xlink:href="#side" transform="translate(112) scale(-1 1)"/>
+  <path d="m52 80 4-3 5 4-5 4z" fill="#d9b677" stroke="#ac884f"/>
+</svg>

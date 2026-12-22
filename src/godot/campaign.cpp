@@ -143,6 +143,9 @@ bool GrideliumApp::handle_campaign_command(Command command) {
             show(Screen::Victory);
         }
         break;
+    case Command::CampaignNext:
+        open_next_campaign_mission();
+        break;
     case Command::Rankings:
         ranking_from_mission = false;
         ranking_scope = ranking_chapter = ranking_mission = ranking_preset = 0;
@@ -435,6 +438,10 @@ void GrideliumApp::campaign_pick_preset(int index) {
 }
 
 void GrideliumApp::campaign_victory() {
+    if (uses_classic_presentation()) {
+        classic_victory_form();
+        return;
+    }
     column = new_column(620, true);
     label(column, text("VICTORY"), 40);
     if (!mission_result) {
@@ -480,8 +487,8 @@ void GrideliumApp::campaign_victory() {
 }
 
 void GrideliumApp::rankings_form() {
-    column = new_column(745, true);
     if (!player_store) {
+        column = new_column(745, true);
         label(column, text("DATA_ERROR"), 20);
         return;
     }
@@ -495,6 +502,12 @@ void GrideliumApp::rankings_form() {
             ranking_errors.push_back(player.name);
         }
     }
+    const auto& context = campaign::chapters()[static_cast<std::size_t>(ranking_chapter)];
+    if (!ranking_from_mission || context.id == "classic") {
+        classic_record_book_form();
+        return;
+    }
+    column = new_column(745, true);
     auto* by_scope = options(column, "RATING_SCOPE");
     for (const char* key : {"RATING_ALL", "RATING_BY_CHAPTER", "RATING_BY_MISSION"}) {
         by_scope->add_item(text(key));
@@ -546,11 +559,6 @@ void GrideliumApp::refresh_rankings() {
     ranking_chapter_box->set_visible(ranking_scope != 0);
     ranking_mission_box->set_visible(ranking_scope == 2);
     ranking_preset_box->set_visible(ranking_scope == 2);
-    while (ranking_body->get_child_count() > 0) {
-        auto* child = ranking_body->get_child(0);
-        ranking_body->remove_child(child);
-        child->queue_free();
-    }
     campaign::RatingScope scope;
     if (ranking_scope > 0) {
         const auto& chapter = campaign::chapters()[static_cast<std::size_t>(ranking_chapter)];
@@ -562,9 +570,6 @@ void GrideliumApp::refresh_rankings() {
             }
         }
     }
-    for (const auto& name : ranking_errors) {
-        label(ranking_body, text("RATING_PROFILE_ERROR").replace("{name}", String::utf8(name.c_str())), 15, true);
-    }
     std::vector<campaign::RatingRow> rows;
     for (const auto& [player, progress] : ranking_profiles) {
         if (auto row = campaign::rating_row(player.id, player.name, progress, scope)) {
@@ -572,6 +577,24 @@ void GrideliumApp::refresh_rankings() {
         }
     }
     campaign::rank(rows);
+    if (classic_record_book) {
+        classic_record_book->rows = std::move(rows);
+        for (std::size_t index = 0; index < classic_record_book->tabs.size(); ++index) {
+            classic_record_book->tabs[index]->set_pressed_no_signal(static_cast<int>(index) == ranking_scope);
+        }
+        layout_classic_record_book();
+        render_classic_record_rows();
+        queue_redraw();
+        return;
+    }
+    while (ranking_body->get_child_count() > 0) {
+        auto* child = ranking_body->get_child(0);
+        ranking_body->remove_child(child);
+        child->queue_free();
+    }
+    for (const auto& name : ranking_errors) {
+        label(ranking_body, text("RATING_PROFILE_ERROR").replace("{name}", String::utf8(name.c_str())), 15, true);
+    }
     if (rows.empty()) {
         label(ranking_body, text("RATING_EMPTY"), 20, true);
         return;

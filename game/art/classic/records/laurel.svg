@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="790" height="106" viewBox="0 0 790 106">
+  <defs>
+    <linearGradient id="m" x2=".7" y2="1"><stop stop-color="#d9a55b"/><stop offset="1" stop-color="#69401d"/></linearGradient>
+    <path id="leaf" d="M0 0C-1-10 2-20 19-26C18-13 9-4 0 0Z" fill="url(#m)" stroke="#8c5a2b" stroke-width=".75"/>
+    <g id="sprig">
+      <path d="M104 101C67 94 39 69 35 43C32 26 38 14 53 4" fill="none" stroke="#906033" stroke-width="3" stroke-linecap="round"/>
+      <use xlink:href="#leaf" transform="translate(36 42) rotate(-79)"/><use xlink:href="#leaf" transform="translate(41 61) rotate(-91)"/>
+      <use xlink:href="#leaf" transform="translate(53 78) rotate(-103)"/><use xlink:href="#leaf" transform="translate(71 89) rotate(-112)"/>
+      <use xlink:href="#leaf" transform="translate(39 55) rotate(22) scale(.8)"/><use xlink:href="#leaf" transform="translate(51 73) rotate(18) scale(.91)"/>
+      <use xlink:href="#leaf" transform="translate(67 84) rotate(29) scale(.85)"/><use xlink:href="#leaf" transform="translate(40 24) rotate(15) scale(.72)"/>
+    </g>
+  </defs>
+  <use xlink:href="#sprig"/><use xlink:href="#sprig" transform="translate(790 0) scale(-1 1)"/>
+  <path d="M166 103h214m30 0h214m-229-8 7 8-7 3-7-3z" fill="#a16e3c" stroke="#9c6835" stroke-width="1.6"/>
+</svg>

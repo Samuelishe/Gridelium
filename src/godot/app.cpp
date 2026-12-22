@@ -336,6 +336,10 @@ void GrideliumApp::_process(double delta) {
         print_preview();
     }
     const auto now = now_ms();
+    if (classic_victory && classic_victory->started_ms) {
+        if (now >= classic_victory->started_ms + 620) classic_victory->started_ms = 0;
+        queue_redraw();
+    }
     if (display_restore) {
         if (now >= confirm_until_ms) {
             decline();
@@ -402,6 +406,14 @@ void GrideliumApp::layout_changed() {
     }
     if (classic_map) {
         layout_classic_map();
+        return;
+    }
+    if (classic_victory) {
+        layout_classic_victory();
+        return;
+    }
+    if (classic_record_book) {
+        layout_classic_record_book();
         return;
     }
     if (screen == Screen::BookEdit || !column) {
@@ -500,6 +512,8 @@ LineEdit* GrideliumApp::field(VBoxContainer* parent, const char* caption, const 
 
 void GrideliumApp::show(Screen next) {
     classic_map.reset();
+    classic_victory.reset();
+    classic_record_book.reset();
     if (navigation) {
         remove_child(navigation);
         navigation->queue_free();
