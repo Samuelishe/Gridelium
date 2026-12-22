@@ -561,6 +561,7 @@ TEST_CASE("help spends separate limits and protects notes and history") {
     CHECK(incorrect.changed);
     CHECK(game.state().cells[first] == Cell{static_cast<std::uint8_t>(wrong), 1U << 7, false});
     REQUIRE(game.apply({ActionKind::AddNote, second, 7}, 5).changed);
+    REQUIRE(game.apply({ActionKind::Erase, first}, 6).changed);
     REQUIRE(game.apply({ActionKind::Enter, first, correct}, 6).changed);
     CHECK(game.apply({ActionKind::Check, first}, 7).feedback == Feedback::CheckCorrect);
     CHECK(game.state().cells[first] == Cell{static_cast<std::uint8_t>(correct), 0, true});
@@ -654,6 +655,7 @@ TEST_CASE("an incorrect full grid remains editable and completion stops time") {
         CHECK(result.incorrect_full == (cell == incorrect_cell));
     }
     CHECK_FALSE(game.won());
+    REQUIRE(game.apply({ActionKind::Erase, incorrect_cell}, 1340).changed);
     CHECK(game.apply({ActionKind::Enter, incorrect_cell, puzzle.solution[incorrect_cell]}, 1350).feedback ==
           Feedback::Won);
     CHECK(game.won());

@@ -100,7 +100,7 @@ struct SessionSnapshot {
     bool operator==(const SessionSnapshot&) const = default;
 };
 
-enum class ActionKind { Enter, AddNote, RemoveNote, ClearNotes, Erase, Promote, Check, Reveal, Undo, Redo };
+enum class ActionKind { Enter, AddNote, RemoveNote, ClearNotes, Erase, Promote, Check, Reveal, Undo, Redo, ToggleNote, EraseAt };
 
 struct Action {
     ActionKind kind;
@@ -108,7 +108,7 @@ struct Action {
     int digit = 0;
 };
 
-enum class Feedback { None, Changed, Blocked, CheckCorrect, CheckWrong, Revealed, IncorrectFull, Won };
+enum class Feedback { None, Changed, Blocked, CheckCorrect, CheckWrong, Revealed, IncorrectFull, Won, Occupied };
 
 struct ActionResult {
     Feedback feedback = Feedback::None;

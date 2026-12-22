@@ -191,8 +191,13 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         if (!valid_digit(action.digit, format)) {
             return {};
         }
-        if (action.kind == ActionKind::Promote &&
-            (current.value != 0 || (current.notes & topology::bit(action.digit)) == 0)) {
+        if (current.value != 0) {
+            if (action.kind == ActionKind::Enter && current.value != action.digit) {
+                return {Feedback::Occupied, false, {}};
+            }
+            return {};
+        }
+        if (action.kind == ActionKind::Promote && (current.notes & topology::bit(action.digit)) == 0) {
             return {};
         }
         ActionResult blocked{Feedback::Blocked, false, {}};
@@ -212,23 +217,31 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
     }
     case ActionKind::AddNote:
     case ActionKind::RemoveNote:
+    case ActionKind::ToggleNote: {
         if (!valid_digit(action.digit, format) || current.value != 0) {
             return {};
         }
+        const auto mask = topology::bit(action.digit);
         if (action.kind == ActionKind::AddNote) {
-            after.notes |= topology::bit(action.digit);
+            after.notes |= mask;
+        } else if (action.kind == ActionKind::ToggleNote) {
+            after.notes ^= mask;
         } else {
-            after.notes &= ~topology::bit(action.digit);
+            after.notes &= ~mask;
         }
         break;
+    }
     case ActionKind::ClearNotes:
         after.notes = 0;
         break;
     case ActionKind::Erase:
+    case ActionKind::EraseAt:
         if (current.value != 0) {
             after.value = 0;
-        } else {
+        } else if (action.kind == ActionKind::Erase) {
             after.notes = 0;
+        } else if (valid_digit(action.digit, format)) {
+            after.notes &= ~topology::bit(action.digit);
         }
         break;
     default:

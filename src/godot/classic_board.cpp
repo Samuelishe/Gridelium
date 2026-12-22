@@ -171,9 +171,11 @@ void GrideliumApp::draw_classic_target(const ClassicLayout& layout, TargetKind k
     const float s = layout.scale;
     const bool enabled = target_enabled(kind);
     const bool hovered = enabled && bounds.has_point(pointer);
-    const bool pressed = hovered && press && !press->dragging && press->target.kind == kind && press->target.digit == digit;
+    const bool pressed = hovered && press && press->gesture == Gesture::Click && press->target.kind == kind &&
+        press->target.digit == digit;
     const bool active = (kind == TargetKind::Pencil && pencil) ||
-        (kind == TargetKind::Digit && session->state().cells[selected].value == digit);
+        (kind == TargetKind::Erase && eraser_active) ||
+        (kind == TargetKind::Digit && selection_active && session->state().cells[selected].value == digit);
     const auto shade = !enabled ? Color(0.62f, 0.53f, 0.45f, 0.57f) : pressed ? Color{"c39468"} :
         (hovered || active) ? Color{"fff0d2"} : Color{"ffffff"};
     const auto texture = [&](ClassicArt item, Rect2 box, Color tint) {
@@ -219,6 +221,10 @@ void GrideliumApp::draw_classic_target(const ClassicLayout& layout, TargetKind k
         }
         texture(ClassicArt::Pencil, layout.box(1248, 225, 273, 48), shade);
     } else if (kind == TargetKind::Erase) {
+        if (active) {
+            const auto halo = layout.box(1298, 322, 187, 63);
+            fill_panel(halo, Color(0.82f, 0.47f, 0.15f, 0.13f), gold, font_size(30, s));
+        }
         texture(ClassicArt::Eraser, layout.box(1304, 324, 175, 58), shade);
     } else {
         const bool check = kind == TargetKind::Check;
@@ -318,7 +324,7 @@ void GrideliumApp::draw_classic_board() {
 }
 
 void GrideliumApp::draw_classic_drag() {
-    if (!press || !press->dragging) {
+    if (!press || press->gesture != Gesture::Drag) {
         return;
     }
     const auto drag = press->target;
@@ -346,6 +352,7 @@ void GrideliumApp::draw_classic_drag() {
     }
     const auto& art = classic_texture(item);
     const auto extent = contain(Rect2(Vector2(), size * step), art).size;
+    // Рабочая точка предмета остаётся на указателе, по которому определяется цель на поле.
     const Rect2 ghost(pointer - extent * hotspot, extent);
     if (art.is_valid()) {
         classic_drag_layer->draw_texture_rect(art, ghost, false, Color(1, 1, 1, 0.94f));
@@ -355,83 +362,12 @@ void GrideliumApp::draw_classic_drag() {
     }
 }
 
-void GrideliumApp::start_classic_feedback(ActionKind action, int cell, Cell before, const ActionResult& result,
-                                          std::int64_t now) {
-    if (!result.changed || cell < 0 || cell >= cell_count) {
-        return;
-    }
-    auto& visual = classic_feedback[cell];
-    visual.reset();
-    switch (action) {
-    case ActionKind::Enter:
-    case ActionKind::Promote:
-        visual = ClassicFeedback{ClassicEffect::Place, {}, now, 180};
-        break;
-    case ActionKind::Erase:
-    case ActionKind::RemoveNote:
-    case ActionKind::ClearNotes: {
-        const auto& after = session->state().cells[cell];
-        before.value = before.value != after.value ? before.value : 0;
-        before.notes &= ~after.notes;
-        if (before.value || before.notes) {
-            visual = ClassicFeedback{ClassicEffect::Erase, before, now, 275};
-        }
-        break;
-    }
-    case ActionKind::Reveal:
-        visual = ClassicFeedback{ClassicEffect::Reveal, {}, now, 320};
-        break;
-    case ActionKind::Check:
-        if (result.feedback == Feedback::CheckCorrect || result.feedback == Feedback::CheckWrong) {
-            const auto mark = result.feedback == Feedback::CheckCorrect ? ClassicEffect::CheckCorrect : ClassicEffect::CheckWrong;
-            visual = ClassicFeedback{mark, {}, now, 280};
-        }
-        break;
-    default: break;
-    }
-}
-
-void GrideliumApp::clear_classic_feedback() {
-    classic_feedback.fill(std::nullopt);
-    if (uses_classic_presentation()) {
-        effect_until_ms = 0;
-        incorrect_until_ms = 0;
-    }
-}
-
-void GrideliumApp::draw_classic_feedback(const ClassicFeedback& feedback, const Rect2& square, float progress) {
+void GrideliumApp::draw_classic_feedback(CellEffect effect, const Rect2& square, float progress) {
     auto& canvas = *board_canvas;
     const float step = square.size.x;
     const float fade = 1.0f - progress;
-    if (feedback.effect == ClassicEffect::Erase) {
-        auto erased = square;
-        erased.position += Vector2(0.065f, -0.025f) * (step * progress);
-        const Color ink(0.22f, 0.15f, 0.10f, fade * fade * 0.66f);
-        if (feedback.erased.value) {
-            centered_on(canvas, number(feedback.erased.value), erased, font_size(0.76f, step), ink, classic_numerals);
-        } else {
-            const Vector2 slot = erased.size / 3.0f;
-            for (int digit = 1; digit <= 9; ++digit) {
-                if ((feedback.erased.notes & (1u << digit)) == 0) continue;
-                const int index = digit - 1;
-                const Rect2 note(erased.position + Vector2(index % 3, index / 3) * slot, slot);
-                centered_on(canvas, number(digit), note, font_size(0.26f, step), ink, classic_numerals);
-            }
-        }
-        constexpr std::array<Vector2, 5> dust{{{0.40f, 0.53f}, {0.52f, 0.42f}, {0.64f, 0.50f},
-                                               {0.58f, 0.59f}, {0.72f, 0.41f}}};
-        for (const auto& offset : dust) {
-            const auto drift = Vector2(0.14f + offset.x * 0.12f, -0.09f - offset.y * 0.10f) * progress;
-            const auto center = square.position + (offset + drift) * step;
-            const float radius = step * (0.013f + 0.021f * progress);
-            canvas.draw_circle(center, radius * 1.65f, Color(0.67f, 0.48f, 0.28f, fade * 0.13f), true, -1, true);
-            canvas.draw_circle(center, radius, Color(0.38f, 0.30f, 0.21f, fade * 0.34f), true, -1, true);
-        }
-        return;
-    }
-
-    if (feedback.effect == ClassicEffect::CheckCorrect || feedback.effect == ClassicEffect::CheckWrong) {
-        const bool correct = feedback.effect == ClassicEffect::CheckCorrect;
+    if (effect == CellEffect::CheckCorrect || effect == CellEffect::CheckWrong) {
+        const bool correct = effect == CellEffect::CheckCorrect;
         auto accent = correct ? Color{"43806a"} : Color{"a44036"};
         accent.a = std::min(1.0f, fade * 2.0f);
         const auto corner = square.position + square.size * 0.79f;
@@ -445,7 +381,7 @@ void GrideliumApp::draw_classic_feedback(const ClassicFeedback& feedback, const 
             canvas.draw_line(corner + Vector2(-unit, unit), corner + Vector2(unit, -unit), accent, line, true);
         }
     }
-    if (feedback.effect == ClassicEffect::Reveal) {
+    if (effect == CellEffect::Reveal) {
         const auto rim = square.grow(-step * 0.046f);
         canvas.draw_rect(rim, Color(0.94f, 0.65f, 0.20f, fade * 0.32f), false, step * 0.075f);
         canvas.draw_rect(rim, Color(1.0f, 0.88f, 0.44f, fade * 0.89f), false, step * 0.027f);

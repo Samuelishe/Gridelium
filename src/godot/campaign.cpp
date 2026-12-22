@@ -757,9 +757,10 @@ bool GrideliumApp::tutorial_accepts_action(ActionKind action, int cell, int digi
     case TutorialStep::Reenter:
         return action == ActionKind::Enter && cell == tutorial_cell && digit == expected;
     case TutorialStep::Erase:
-        return action == ActionKind::Erase && cell == tutorial_cell;
+        return (action == ActionKind::Erase || action == ActionKind::EraseAt) && cell == tutorial_cell;
     case TutorialStep::Note:
-        return action == ActionKind::AddNote && cell == tutorial_cell && digit == expected;
+        return (action == ActionKind::AddNote || action == ActionKind::ToggleNote) &&
+            cell == tutorial_cell && digit == expected;
     case TutorialStep::Undo:
         return action == ActionKind::Undo;
     case TutorialStep::Redo:
@@ -781,6 +782,7 @@ void GrideliumApp::tutorial_action(ActionKind, int, const ActionResult& result) 
     ++tutorial_stage;
     if (static_cast<TutorialStep>(tutorial_stage) == TutorialStep::Reveal) {
         selected = tutorial_reveal_cell;
+        selection_active = true;
     }
     if (static_cast<TutorialStep>(tutorial_stage) == TutorialStep::Done) {
         finish_tutorial();

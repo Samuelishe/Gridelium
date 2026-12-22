@@ -65,6 +65,7 @@ void GrideliumApp::apply_profile(PlayerPreferences preferences, std::optional<Ac
         generation->worker.request_stop();
     }
     selected = 0;
+    selection_active = true;
     pencil = false;
     board_zoom = 1.0f;
     board_offset = {};

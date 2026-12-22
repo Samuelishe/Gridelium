@@ -307,8 +307,7 @@ void GrideliumApp::_notification(int what) {
         else if (screen == Screen::Game) update_grid_view();
         else if (form_frame) layout_changed();
     }
-    if (what == NOTIFICATION_EXIT_TREE ||
-        (what == NOTIFICATION_WM_MOUSE_EXIT && classic_drag_layer && classic_drag_layer->is_visible())) {
+    if (what == NOTIFICATION_EXIT_TREE || (what == NOTIFICATION_WM_MOUSE_EXIT && press)) {
         clear_board_press();
     }
     if (what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
@@ -553,7 +552,8 @@ void GrideliumApp::show(Screen next) {
     message_key = nullptr;
     message_until_ms = 0;
     clear_board_press();
-    clear_classic_feedback();
+    clear_cell_feedback();
+    eraser_active = false;
     decimal_input.reset();
     board_panning = false;
     hover_value = 0;
@@ -1035,6 +1035,7 @@ void GrideliumApp::start_puzzle() {
     board_zoom = 1.0f;
     board_offset = {};
     selected = 0;
+    selection_active = true;
     pencil = false;
     effect = Feedback::None;
     effect_until_ms = 0;
@@ -1106,6 +1107,7 @@ void GrideliumApp::enter_campaign_play(Session next, std::string id, std::string
     mission_previous_best.reset();
     mission_score_gain = 0;
     selected = tutorial_playing ? tutorial_cell : 0;
+    selection_active = true;
     pencil = false;
     effect = Feedback::None;
     effect_until_ms = 0;
@@ -1240,7 +1242,7 @@ void GrideliumApp::pause() {
     session->pause(now_ms());
     pause_ui_pending = true;
     clear_board_press();
-    clear_classic_feedback();
+    clear_cell_feedback();
     decimal_input.reset();
     board_panning = false;
     if (board_clip) {

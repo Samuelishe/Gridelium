@@ -79,12 +79,15 @@ private:
         int digit = 0;
         godot::Rect2 bounds{};
     };
+    enum class Gesture { Click, Drag, Canceled };
     struct Press {
         Target target;
         godot::Vector2 start;
-        bool note = false;
+        int cell = -1;
+        ActionKind digit_action = ActionKind::Enter;
+        std::optional<Action> cell_action;
         bool right = false;
-        bool dragging = false;
+        Gesture gesture = Gesture::Click;
     };
     struct GameLayout {
         godot::Rect2 board;
@@ -103,12 +106,13 @@ private:
     };
     enum class ClassicArt { Desk, Frame, Ceramic, Tray, Keycap, Pencil, Eraser, Check, Reveal, Watch,
                             Medallion, Back, Pause, Undo, Redo, Count };
-    enum class ClassicEffect { Place, Erase, Reveal, CheckCorrect, CheckWrong };
-    struct ClassicFeedback {
-        ClassicEffect effect;
-        Cell erased;
+    enum class CellEffect { Place, Erase, Reveal, CheckCorrect, CheckWrong, Rebound };
+    struct CellFeedback {
+        CellEffect effect;
         std::int64_t started_ms;
         int duration_ms;
+        Cell erased{};
+        int rejected_digit = 0;
     };
     enum class ClassicMapArt { Desk, Case, Available, Locked, Selection, Completed, Lock, Bookmark, Back, Home, Action, Count };
     struct ClassicPaperLayout {
@@ -438,9 +442,11 @@ private:
     void draw_classic_desk();
     void draw_classic_board();
     void draw_classic_drag();
-    void start_classic_feedback(ActionKind action, int cell, Cell before, const ActionResult& result, std::int64_t now);
-    void clear_classic_feedback();
-    void draw_classic_feedback(const ClassicFeedback& feedback, const godot::Rect2& square, float progress);
+    void start_cell_feedback(Action action, Cell before, const ActionResult& result, std::int64_t now);
+    void clear_cell_feedback();
+    void draw_erase_effect(const Cell& erased, const godot::Rect2& square, float progress, bool classic);
+    void draw_rebound(int digit, const godot::Rect2& square, float progress, bool classic);
+    void draw_classic_feedback(CellEffect effect, const godot::Rect2& square, float progress);
     void draw_classic_target(const ClassicLayout& layout, TargetKind kind, const char* label_key = nullptr,
                              int digit = 0, int uses_left = 0);
     void draw_classic_tile(const godot::Rect2& bounds, float tint, godot::Color highlight);
@@ -470,7 +476,7 @@ private:
     Target target_at(godot::Vector2 cursor) const;
     godot::Rect2 target_rect(TargetKind kind, int digit = 0) const;
     bool target_enabled(TargetKind kind) const;
-    bool accepts_drop(Target target, int cell, bool note) const;
+    bool accepts_drop(TargetKind kind, int cell) const;
     int cell_at(godot::Vector2 cursor) const;
     int note_at(int cell, godot::Vector2 cursor) const;
     int value_at(int cell, godot::Vector2 cursor) const;
@@ -479,8 +485,8 @@ private:
     void update_board_press();
     void clear_board_press();
     void handle_key(const godot::Ref<godot::InputEventKey>& event);
-    void perform_target(Target target, int cell, bool note);
-    void dispatch(ActionKind action, int cell = -1, int digit = 0);
+    void perform_target(Target target, int cell, ActionKind digit_action = ActionKind::Enter, bool mouse_input = false);
+    void dispatch(ActionKind action, int cell = -1, int digit = 0, bool mouse_input = false);
     void play_sound(int sound);
     static std::int64_t now_ms();
 
@@ -647,7 +653,9 @@ private:
     std::int64_t next_background_save_ms = 0;
 
     int selected = 0;
+    bool selection_active = true;
     bool pencil = false;
+    bool eraser_active = false;
     struct DecimalInput {
         ActionKind action;
         int value = 0;
@@ -657,7 +665,7 @@ private:
     godot::Control* board_clip = nullptr;
     godot::Control* board_canvas = nullptr;
     godot::Control* classic_drag_layer = nullptr;
-    std::array<std::optional<ClassicFeedback>, cell_count> classic_feedback;
+    std::array<std::optional<CellFeedback>, max_side * max_side> cell_feedback;
     std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(ClassicArt::Count)> classic_art;
     godot::Ref<godot::Font> classic_font;
     godot::Ref<godot::Font> classic_bold;

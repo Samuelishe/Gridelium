@@ -244,7 +244,7 @@ RATING_PROFILE_ERROR,Could not read the results for {name}.,Не удалось 
 FREE_THEME,Board style,Оформление поля
 FREE_THEME_SHOW_ALL,Show all styles,Показывать все стили
 TUTORIAL_NUMBER,"Digits 1–9 appear once in each row, column and block. Enter {digit} in the marked cell.","Цифры 1–9 встречаются по разу в каждой строке, столбце и блоке. Введите {digit} в отмеченную клетку."
-TUTORIAL_ERASE,Select Erase or press Backspace to clear the scratch cell.,Выберите ластик или нажмите Backspace для очистки клетки.
+TUTORIAL_ERASE,Use the eraser on the scratch cell or press Backspace.,Примените ластик к учебной клетке или нажмите Backspace.
 TUTORIAL_NOTE,Use Pencil or Ctrl + {digit} to put a small {digit} in the marked cell.,Выберите карандаш или нажмите Ctrl + {digit} для добавления маленькой цифры {digit}.
 TUTORIAL_UNDO,Use Undo or Ctrl+Z to remove the last note.,Отмените последнюю заметку кнопкой «Отмена» или Ctrl+Z.
 TUTORIAL_REDO,Use Redo or Ctrl+Y to restore the note.,Верните заметку кнопкой «Повтор» или Ctrl+Y.
