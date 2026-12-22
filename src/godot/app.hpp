@@ -19,7 +19,9 @@
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <map>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <thread>
 
@@ -67,7 +69,7 @@ private:
         ProfileSaveName, ProfileCancelName, CopyCode,
         Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignMap,
         CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration, CampaignNext,
-        ClassicMissionLaunch, ClassicMissionSetup,
+        ClassicMissionLaunch, ClassicMissionSetup, JournalOlder, JournalNewer,
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
         BookDuplicate, BookDelete, BookQuickEdit, BookQuickCancel
     };
@@ -129,6 +131,24 @@ private:
         godot::Button* map = nullptr;
         godot::Button* retry = nullptr;
     };
+    struct ClassicPresetCard {
+        godot::Button* button = nullptr;
+        bool held = false;
+        float hover = 0;
+        float press = 0;
+    };
+    struct ClassicPreparationView {
+        const campaign::Mission* mission = nullptr;
+        std::optional<campaign::Record> best;
+        std::optional<campaign::Preset> saved_preset;
+        godot::String saved_time;
+        std::array<ClassicPresetCard, campaign::presets.size()> cards;
+        godot::Button* back = nullptr;
+        godot::Button* home = nullptr;
+        godot::Button* start = nullptr;
+        godot::Button* resume = nullptr;
+        godot::Button* records = nullptr;
+    };
     struct ClassicRecordBook {
         godot::Button* back = nullptr;
         godot::Button* home = nullptr;
@@ -137,6 +157,52 @@ private:
         godot::ScrollContainer* scroll = nullptr;
         std::vector<campaign::RatingRow> rows;
         float row_scale = 0;
+    };
+    enum class JournalPage { Overview, Campaign, Free };
+    struct JournalRow {
+        std::array<godot::String, 5> fields;
+        std::optional<campaign::Medal> medal;
+        godot::String tooltip;
+    };
+    struct JournalChapter {
+        int points = 0;
+        int maximum = 0;
+        int cleared = 0;
+        int missions = 0;
+        std::size_t attempts = 0;
+        std::array<int, 4> medals{};
+        const campaign::Record* best = nullptr;
+    };
+    struct PlayerJournal {
+        JournalPage page = JournalPage::Overview;
+        godot::String name;
+        bool free_missing = false;
+        bool campaign_missing = false;
+        ResultStatistics overview;
+        ResultStatistics free_summary;
+        std::array<int, 4> medals{};
+        std::array<int, 3> distribution{};
+        campaign::Progress progress;
+        std::map<std::string, std::size_t, std::less<>> mission_attempts;
+        std::vector<JournalChapter> chapters;
+        std::size_t chapter = 0;
+        std::size_t current_chapter = 0;
+        std::vector<AttemptResult> free;
+        std::vector<ResultsFilter> assistance_filters;
+        std::vector<JournalRow> recent;
+        std::vector<JournalRow> rows;
+        std::array<godot::String, 5> headings;
+        godot::String notice;
+        int history_page = 0;
+        int history_pages = 1;
+        godot::Button* back = nullptr;
+        godot::Button* home = nullptr;
+        godot::Button* previous = nullptr;
+        godot::Button* next = nullptr;
+        std::array<godot::Button*, 3> tabs{};
+        std::array<godot::OptionButton*, 4> filters{};
+        godot::ScrollContainer* scroll = nullptr;
+        godot::VBoxContainer* list = nullptr;
     };
     struct ClassicMissionTile {
         const campaign::Mission* mission;
@@ -227,14 +293,27 @@ private:
     void change_language();
     void profiles_form();
     void statistics_form();
-    void select_statistics_filter(int index, int filter);
-    void refresh_statistics();
+    void load_journal_overview(std::span<const campaign::Record> records);
+    void select_journal_tab(int index);
+    void select_journal_filter(int index, int filter);
+    void turn_journal_history(int step);
+    void refresh_journal();
+    void layout_player_journal();
+    void render_journal_rows();
+    void draw_player_journal();
     void manage_profile(Command command);
     bool handle_campaign_command(Command command);
     void campaign_intro();
     void chapters_form();
     void missions_form();
     void mission_form();
+    void classic_preparation_form(const campaign::Mission& mission, const CampaignState& data);
+    void layout_classic_preparation();
+    void draw_classic_preparation();
+    void refresh_classic_preparation();
+    void animate_classic_preparation(float delta);
+    void hold_classic_preset(int index, bool held);
+    const godot::Ref<godot::Texture2D>& classic_medal_texture(campaign::Medal medal);
     void rankings_form();
     void campaign_victory();
     void classic_victory_form();
@@ -248,6 +327,7 @@ private:
     ClassicPaperLayout classic_paper_layout() const;
     void draw_classic_paper(const godot::Ref<godot::Texture2D>& image);
     godot::Button* classic_paper_button(const char* key, Command command, const char* asset, bool icon, bool light);
+    godot::OptionButton* classic_paper_filter(const char* key);
     void place_classic_paper_control(godot::Control* control, const godot::Rect2& bounds);
     void classic_fitted_text(const godot::String& value, const godot::Rect2& box, int size, godot::Color color,
                              const godot::Ref<godot::Font>& face, godot::HorizontalAlignment alignment);
@@ -268,6 +348,7 @@ private:
     campaign::Theme free_board_theme() const;
     godot::String chapter_name(campaign::Theme theme) const;
     godot::String campaign_preset_name(campaign::Preset preset) const;
+    godot::String campaign_puzzle_description(Difficulty difficulty) const;
     godot::String mission_name(int number) const;
     godot::String gate_text(const campaign::Gate& gate, const campaign::Progress& progress) const;
     void draw_tutorial_hint();
@@ -453,12 +534,6 @@ private:
     std::optional<Command> profile_name_action;
     godot::OptionButton* profile_option = nullptr;
     godot::LineEdit* profile_name = nullptr;
-    godot::VBoxContainer* statistics_body = nullptr;
-    std::vector<AttemptResult> player_results;
-    std::vector<ResultsFilter> assistance_filters;
-    int difficulty_filter = 0;
-    int assistance_filter = 0;
-    int format_filter = 0;
     bool pending_finish = false;
     bool pause_ui_pending = false;
     bool close_on_confirm = false;
@@ -590,12 +665,22 @@ private:
     godot::Ref<godot::Font> classic_numerals;
     godot::Ref<godot::Font> classic_regular_numerals;
     std::optional<ClassicMapView> classic_map;
+    std::optional<ClassicPreparationView> classic_preparation;
     std::optional<ClassicVictoryView> classic_victory;
     std::optional<ClassicRecordBook> classic_record_book;
+    std::optional<PlayerJournal> player_journal;
+    godot::Ref<godot::Texture2D> journal_desk;
+    godot::Ref<godot::Texture2D> journal_nameplate;
     godot::Ref<godot::Texture2D> classic_award_case;
     godot::Ref<godot::Texture2D> classic_award_laurel;
     godot::Ref<godot::Texture2D> classic_award_plaque;
     std::array<godot::Ref<godot::Texture2D>, 4> classic_medals;
+    godot::Ref<godot::Texture2D> classic_preparation_desk;
+    godot::Ref<godot::Texture2D> classic_preset_ceramic;
+    godot::Ref<godot::Texture2D> classic_preset_brass;
+    godot::Ref<godot::Texture2D> classic_preset_checkmark;
+    godot::Ref<godot::Texture2D> classic_mission_chip;
+    godot::Ref<godot::Texture2D> classic_preparation_laurel;
     godot::Ref<godot::Texture2D> classic_book_cover;
     godot::Ref<godot::Texture2D> classic_book_laurel;
     std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(ClassicMapArt::Count)> classic_map_art;

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="312" height="72" viewBox="0 0 312 72">
+  <defs>
+    <linearGradient id="rim" x2=".35" y2="1"><stop stop-color="#927052"/><stop offset=".48" stop-color="#382317"/><stop offset="1" stop-color="#130a05"/></linearGradient>
+    <linearGradient id="leather" x2=".43" y2="1"><stop stop-color="#543a2c"/><stop offset=".62" stop-color="#40291f"/><stop offset="1" stop-color="#271710"/></linearGradient>
+  </defs>
+  <path d="M2 71 11 17Q15 2 30 2h253q15 0 19 16l8 53z" fill="url(#rim)" stroke="#2a150c" stroke-width="2"/>
+  <path d="M7 70l8-52Q18 7 31 7h251q12 0 15 12l9 51z" fill="url(#leather)" stroke="#b18660" stroke-opacity=".65"/>
+  <path d="m13 68 7-48Q23 12 33 12h247q9 0 12 9l8 47" fill="none" stroke="#c69a69" stroke-opacity=".58" stroke-dasharray="3 3"/>
+</svg>

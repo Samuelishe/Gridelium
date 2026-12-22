@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="310" height="70" viewBox="0 0 310 70">
+  <defs>
+    <linearGradient id="edge" x2=".23" y2="1"><stop stop-color="#ffedaa"/><stop offset=".37" stop-color="#b6853f"/><stop offset=".64" stop-color="#7e4a1a"/><stop offset="1" stop-color="#e1ae65"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1=".1" x2="1" y2=".78"><stop stop-color="#a27637"/><stop offset=".3" stop-color="#e5be77"/><stop offset=".56" stop-color="#ffdfa1"/><stop offset="1" stop-color="#a67837"/></linearGradient>
+    <radialGradient id="rivet" cx=".28" cy=".22"><stop stop-color="#fff2b7"/><stop offset=".65" stop-color="#bd8e43"/><stop offset="1" stop-color="#643714"/></radialGradient>
+  </defs>
+  <path d="M22 6h266l8 12q11 8 11 19t-11 19l-8 13H22l-8-13Q3 48 3 37t11-19z" fill="#160c06" opacity=".57"/>
+  <path d="M22 2h266l8 12q11 8 11 19t-11 19l-8 13H22l-8-13Q3 44 3 33t11-19z" fill="url(#edge)" stroke="#7e5228" stroke-width="2"/>
+  <path d="M25 7h260l8 12q9 6 9 14t-9 14l-8 13H25l-8-13Q8 41 8 33t9-14z" fill="url(#gold)" stroke="#ffe6a7" stroke-width="1.5"/>
+  <circle cx="20" cy="33" r="5.5" fill="url(#rivet)" stroke="#88541d"/>
+  <circle cx="290" cy="33" r="5.5" fill="url(#rivet)" stroke="#88541d"/>
+</svg>

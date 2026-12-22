@@ -8,9 +8,6 @@
 #include <godot_cpp/classes/v_box_container.hpp>
 
 #include <algorithm>
-#include <array>
-#include <ctime>
-#include <limits>
 #include <utility>
 
 using namespace godot;
@@ -25,35 +22,6 @@ std::string profile_utf8(const String& value) {
 
 String from_utf8(const std::string& value) {
     return String::utf8(value.data(), static_cast<std::int64_t>(value.size()));
-}
-
-String duration_text(std::int64_t ms) {
-    const auto elapsed = ms / 1000;
-    const auto hours = elapsed / 3600;
-    auto minutes = String::num_int64((elapsed / 60) % 60).pad_zeros(2);
-    const auto seconds = String::num_int64(elapsed % 60).pad_zeros(2);
-    if (hours != 0) {
-        minutes = String::num_int64(hours) + String(":") + minutes;
-    }
-    return minutes + String(":") + seconds;
-}
-
-String date_text(std::int64_t unix_ms) {
-    if (unix_ms < 0 || unix_ms / 1000 > std::numeric_limits<std::time_t>::max()) {
-        return {};
-    }
-    const auto seconds = static_cast<std::time_t>(unix_ms / 1000);
-    std::tm date{};
-#ifdef _WIN32
-    if (localtime_s(&date, &seconds) != 0) {
-#else
-    if (!localtime_r(&seconds, &date)) {
-#endif
-        return {};
-    }
-    return String::num_int64(date.tm_mday).pad_zeros(2) + String(".") +
-        String::num_int64(date.tm_mon + 1).pad_zeros(2) + String(".") +
-        String::num_int64(date.tm_year + 1900);
 }
 
 const char* name_error(const std::error_code& error) {
@@ -263,150 +231,6 @@ void GrideliumApp::select_profile(const std::string& id, bool discard_unsaved) {
     }
     apply_profile(*preferences, std::move(*attempt));
     show(Screen::Menu);
-}
-
-void GrideliumApp::statistics_form() {
-    column = new_column(640, true);
-    player_results.clear();
-    assistance_filters.clear();
-    if (!player_store) {
-        return;
-    }
-    auto results = player_store->history();
-    if (!results) {
-        label(column, text("DATA_ERROR"), 21);
-        return;
-    }
-    player_results = std::move(*results);
-    if (player_results.empty()) {
-        label(column, text("STATS_EMPTY"), 23);
-        return;
-    }
-
-    auto* by_format = options(column, "PUZZLE_FORMAT");
-    by_format->add_item(text("STATS_ALL_FORMATS"));
-    for (const auto format : {Format::Classic, Format::Large, Format::ExtraLarge}) {
-        by_format->add_item(format_name(format));
-    }
-    by_format->select(format_filter);
-    by_format->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(2));
-
-    auto* by_difficulty = options(column, "DIFFICULTY");
-    by_difficulty->add_item(text("FILTER_ALL"));
-    for (const auto difficulty : {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard}) {
-        by_difficulty->add_item(difficulty_name(difficulty));
-    }
-    by_difficulty->select(difficulty_filter);
-    by_difficulty->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(0));
-
-    auto* by_assist = options(column, "ASSISTANCE");
-    by_assist->set_clip_text(true);
-    by_assist->add_item(text("FILTER_ALL"));
-    assistance_filters.push_back({});
-    for (const auto& result : player_results) {
-        const auto matching = std::ranges::find_if(assistance_filters, [&](const auto& filter) {
-            return filter.preset == result.preset && filter.assist == result.assist;
-        });
-        if (matching != assistance_filters.end()) {
-            continue;
-        }
-        assistance_filters.push_back({std::nullopt, result.preset, result.assist});
-        const auto value = [](int limit) {
-            return limit < 0 ? String::utf8("∞") : String::num_int64(limit);
-        };
-        auto title = assistance_name(result.preset);
-        title += String("  /  ") + text("CHECK") + String(" ") + value(result.assist.checks);
-        title += String("  /  ") + text("REVEAL") + String(" ") + value(result.assist.reveals);
-        if (result.preset == AssistPreset::Custom || result.assist != preset(result.preset)) {
-            title += String("  /  ") + text("STATS_BLOCK") + String(" ") + text(result.assist.block_conflicts ? "YES" : "NO");
-            title += String("  /  ") + text("STATS_MATCH") + String(" ") + text(result.assist.highlight ? "YES" : "NO");
-        }
-        by_assist->add_item(title);
-    }
-    by_assist->select(assistance_filter);
-    by_assist->connect("item_selected", callable_mp(this, &GrideliumApp::select_statistics_filter).bind(1));
-    statistics_body = memnew(VBoxContainer);
-    statistics_body->add_theme_constant_override("separation", 8);
-    column->add_child(statistics_body);
-    refresh_statistics();
-    by_difficulty->grab_focus();
-}
-
-void GrideliumApp::select_statistics_filter(int index, int filter) {
-    switch (filter) {
-    case 0: difficulty_filter = index; break;
-    case 1: assistance_filter = index; break;
-    case 2: format_filter = index; break;
-    }
-    refresh_statistics();
-}
-
-void GrideliumApp::refresh_statistics() {
-    while (statistics_body->get_child_count() != 0) {
-        auto* old = statistics_body->get_child(0);
-        statistics_body->remove_child(old);
-        old->queue_free();
-    }
-    auto filters = assistance_filters[static_cast<std::size_t>(assistance_filter)];
-    constexpr std::array formats{Format::Classic, Format::Large, Format::ExtraLarge};
-    if (format_filter > 0 && std::cmp_less_equal(format_filter, formats.size())) {
-        filters.format = formats[format_filter - 1];
-    }
-    if (difficulty_filter > 0) {
-        filters.difficulty = static_cast<Difficulty>(difficulty_filter - 1);
-    }
-    const auto matched = filter_results(player_results, filters);
-    const auto summary = summarize_results(matched);
-    if (matched.empty()) {
-        label(statistics_body, text("STATS_NO_MATCH"), 21, true);
-        return;
-    }
-    auto* metrics = memnew(HBoxContainer);
-    metrics->add_theme_constant_override("separation", 12);
-    statistics_body->add_child(metrics);
-    const auto metric = [&](const char* title, const String& value) {
-        auto* item = memnew(VBoxContainer);
-        item->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-        metrics->add_child(item);
-        label(item, text(title), 15, true);
-        label(item, value, 28);
-    };
-    metric("STATS_SOLVED", String::num_uint64(summary.solved));
-    metric("STATS_TOTAL", duration_text(summary.total_elapsed_ms));
-    if (summary.average_elapsed_ms) {
-        metric("STATS_AVERAGE", duration_text(*summary.average_elapsed_ms));
-    }
-    if (summary.best_elapsed_ms) {
-        metric("STATS_BEST", duration_text(*summary.best_elapsed_ms));
-    } else {
-        label(statistics_body, text("STATS_COMPARABLE"), 15, true);
-    }
-    std::array<unsigned, 3> distribution{};
-    for (const auto& result : matched) {
-        const auto tier = static_cast<std::size_t>(result.difficulty);
-        if (tier < distribution.size()) {
-            ++distribution[tier];
-        }
-    }
-    String spread;
-    for (std::size_t tier = 0; tier < distribution.size(); ++tier) {
-        if (!spread.is_empty()) {
-            spread += String("   /   ");
-        }
-        spread += difficulty_name(static_cast<Difficulty>(tier)) + String(" ") + String::num_int64(distribution[tier]);
-    }
-    label(statistics_body, spread, 17);
-    label(statistics_body, text("CHECKS_USED") + String(" ") + String::num_int64(summary.checks_used) +
-        String("   /   ") + text("REVEALS_USED") + String(" ") + String::num_int64(summary.reveals_used), 17, true);
-    label(statistics_body, text("STATS_RECENT"), 23);
-    for (std::size_t row = 0; row < std::min<std::size_t>(6, matched.size()); ++row) {
-        const auto& result = matched[row];
-        const auto date = result.completed_unix_ms ? date_text(*result.completed_unix_ms) : text("STATS_IMPORTED");
-        label(statistics_body, format_name(static_cast<Format>(result.size)) + String("   /   ") +
-            duration_text(result.elapsed_ms) + String("   /   ") +
-            difficulty_name(result.difficulty) + String("   /   ") + assistance_name(result.preset) +
-            (date.is_empty() ? String{} : String("   /   ") + date), 16, true);
-    }
 }
 
 } // namespace gridelium::presentation

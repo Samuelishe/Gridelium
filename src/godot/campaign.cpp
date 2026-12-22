@@ -62,6 +62,11 @@ String GrideliumApp::campaign_preset_name(campaign::Preset preset) const {
     return text(keys[static_cast<std::size_t>(preset)]);
 }
 
+String GrideliumApp::campaign_puzzle_description(Difficulty difficulty) const {
+    constexpr std::array keys{"CAMPAIGN_PUZZLE_EASY", "CAMPAIGN_PUZZLE_MEDIUM", "CAMPAIGN_PUZZLE_HARD"};
+    return text(keys[static_cast<std::size_t>(difficulty)]);
+}
+
 String GrideliumApp::mission_name(int mission) const {
     return text("MISSION_NAME").replace("{number}", number(mission));
 }
@@ -152,7 +157,7 @@ bool GrideliumApp::handle_campaign_command(Command command) {
         show(Screen::Rankings);
         break;
     case Command::CampaignMissionRank: {
-        if (classic_map && generation) break;
+        if ((classic_map || classic_preparation) && generation) break;
         const auto& chapters = campaign::chapters();
         const auto found_chapter = std::ranges::find(chapters, selected_chapter_id, &campaign::Chapter::id);
         if (found_chapter == chapters.end()) {
@@ -350,18 +355,24 @@ void GrideliumApp::campaign_pick_mission(int number) {
 }
 
 void GrideliumApp::mission_form() {
-    column = new_column(640, true);
     const auto* chapter = campaign::find_chapter(selected_chapter_id);
     const auto* mission = campaign::find_mission(selected_mission_id);
     if (!chapter || !mission || !player_store) {
+        column = new_column(640, true);
         label(column, text("DATA_ERROR"), 20);
         return;
     }
     const auto data = player_store->campaign_state();
     if (!data) {
+        column = new_column(640, true);
         label(column, text("DATA_ERROR"), 20);
         return;
     }
+    if (chapter->theme == campaign::Theme::Classic && mission->rules == campaign::Ruleset::Classic9x9) {
+        classic_preparation_form(*mission, *data);
+        return;
+    }
+    column = new_column(640, true);
     const campaign::Progress progress(data->records);
     label(column, chapter_name(chapter->theme) + separator() + mission_name(mission->number), 27);
     if (const auto* best = progress.best(mission->id)) {
@@ -409,25 +420,24 @@ void GrideliumApp::campaign_pick_preset(int index) {
         return;
     }
     const auto choice = campaign::presets[static_cast<std::size_t>(index)];
-    if (choice != selected_campaign_preset) {
-        if (generation) {
-            mission_preset_option->select(static_cast<int>(selected_campaign_preset));
-            return;
-        }
+    if (choice != selected_campaign_preset && !generation) {
         auto data = player_store->campaign_state();
         if (!data) {
-            mission_preset_option->select(static_cast<int>(selected_campaign_preset));
             notify_message("DATA_ERROR");
-            return;
+        } else {
+            data->preferences.last_preset = choice;
+            if (player_store->save_campaign_preferences(data->preferences)) {
+                selected_campaign_preset = choice;
+            } else {
+                notify_message("SAVE_ERROR");
+            }
         }
-        data->preferences.last_preset = choice;
-        if (!player_store->save_campaign_preferences(data->preferences)) {
-            mission_preset_option->select(static_cast<int>(selected_campaign_preset));
-            notify_message("SAVE_ERROR");
-            return;
-        }
-        selected_campaign_preset = choice;
     }
+    if (classic_preparation) {
+        refresh_classic_preparation();
+        return;
+    }
+    mission_preset_option->select(static_cast<int>(selected_campaign_preset));
     if (const auto* mission = campaign::find_mission(selected_mission_id)) {
         const auto setup = campaign::setup(mission->tier, selected_campaign_preset);
         mission_setup_description->set_text(text("MISSION_SETUP")

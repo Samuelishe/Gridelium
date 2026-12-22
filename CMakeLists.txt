@@ -68,8 +68,10 @@ if(GRIDELIUM_BUILD_GODOT)
         src/godot/board.cpp
         src/godot/classic_board.cpp
         src/godot/classic_map.cpp
+        src/godot/classic_preparation.cpp
         src/godot/classic_victory.cpp
         src/godot/classic_record_book.cpp
+        src/godot/player_journal.cpp
         src/godot/book_editor.cpp
         src/godot/campaign.cpp
         src/godot/players.cpp

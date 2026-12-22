@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="208" height="342" viewBox="0 0 208 342">
+  <defs>
+    <linearGradient id="side" x2=".29" y2="1"><stop stop-color="#e6d0a5"/><stop offset=".5" stop-color="#b29260"/><stop offset="1" stop-color="#584024"/></linearGradient>
+    <linearGradient id="bevel" x2=".76" y2="1"><stop stop-color="#fffae4"/><stop offset=".29" stop-color="#f2e2be"/><stop offset=".59" stop-color="#b6996c"/><stop offset=".78" stop-color="#fff1ca"/><stop offset="1" stop-color="#ae9062"/></linearGradient>
+    <radialGradient id="face" cx=".30" cy=".17" r=".98"><stop stop-color="#fff6e1"/><stop offset=".58" stop-color="#f4e7c8"/><stop offset="1" stop-color="#d8c299"/></radialGradient>
+  </defs>
+  <path d="M30 12h150l24 23v278l-24 25H30L6 315V35z" fill="#080501" opacity=".46"/>
+  <path d="M30 5h149l23 23v281l-24 26H30L5 311V29z" fill="url(#side)" stroke="#61452a" stroke-width="2"/>
+  <path d="M31 4h146l24 23v274l-24 25H31L6 303V28z" fill="url(#bevel)" stroke="#ffefd0" stroke-width="2"/>
+  <path d="M34 12h140l19 19v266l-20 20H34l-20-18V31z" fill="url(#face)" stroke="#ad9064"/>
+  <path d="M36 15h135l18 18v262l-18 18H36l-18-17V33z" fill="none" stroke="#fff5dc" stroke-opacity=".92"/>
+  <g fill="#ae8954" stroke="#fff7df" stroke-width=".8">
+    <path d="M20 49c3-15 12-23 27-28-4 6-9 10-16 12 6-3 11-3 17-2-4 4-10 7-19 6 3 4 1 9-5 14l1-10z"/>
+    <path d="M188 49c-3-15-12-23-27-28 4 6 9 10 16 12-6-3-11-3-17-2 4 4 10 7 19 6-3 4-1 9 5 14l-1-10z"/>
+    <path d="M20 280c3 15 12 23 27 28-4-6-9-10-16-12 6 3 11 3 17 2-4-4-10-7-19-6 3-4 1-9-5-14l1 10z"/>
+    <path d="M188 280c-3 15-12 23-27 28 4-6 9-10 16-12-6 3-11 3-17 2 4-4 10-7 19-6-3-4-1-9 5-14l-1 10z"/>
+  </g>
+</svg>

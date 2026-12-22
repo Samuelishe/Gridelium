@@ -134,12 +134,20 @@ void GrideliumApp::_draw() {
         draw_classic_map();
         return;
     }
+    if (classic_preparation) {
+        draw_classic_preparation();
+        return;
+    }
     if (classic_victory) {
         draw_classic_victory();
         return;
     }
     if (classic_record_book) {
         draw_classic_record_book();
+        return;
+    }
+    if (player_journal) {
+        draw_player_journal();
         return;
     }
     if (screen == Screen::Pause && uses_classic_presentation()) {

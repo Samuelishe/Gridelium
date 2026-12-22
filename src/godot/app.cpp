@@ -331,6 +331,7 @@ void GrideliumApp::_process(double delta) {
     if (quick_job || screen == Screen::Workshop) collect_quick_book();
     if (screen == Screen::BookEdit) book_editor.process();
     if (classic_map) animate_classic_map(static_cast<float>(delta));
+    if (classic_preparation) animate_classic_preparation(static_cast<float>(delta));
     if (print_requested) {
         print_requested = false;
         print_preview();
@@ -408,12 +409,20 @@ void GrideliumApp::layout_changed() {
         layout_classic_map();
         return;
     }
+    if (classic_preparation) {
+        layout_classic_preparation();
+        return;
+    }
     if (classic_victory) {
         layout_classic_victory();
         return;
     }
     if (classic_record_book) {
         layout_classic_record_book();
+        return;
+    }
+    if (player_journal) {
+        layout_player_journal();
         return;
     }
     if (screen == Screen::BookEdit || !column) {
@@ -512,8 +521,10 @@ LineEdit* GrideliumApp::field(VBoxContainer* parent, const char* caption, const 
 
 void GrideliumApp::show(Screen next) {
     classic_map.reset();
+    classic_preparation.reset();
     classic_victory.reset();
     classic_record_book.reset();
+    player_journal.reset();
     if (navigation) {
         remove_child(navigation);
         navigation->queue_free();
@@ -536,6 +547,8 @@ void GrideliumApp::show(Screen next) {
     column = nullptr;
     form_actions = nullptr;
     status = nullptr;
+    mission_preset_option = nullptr;
+    mission_setup_description = nullptr;
     generation_cancel_button = nullptr;
     message_key = nullptr;
     message_until_ms = 0;
@@ -817,6 +830,8 @@ void GrideliumApp::handle_command(int raw_command) {
         show(Screen::Settings);
         break;
     case Command::Back: navigate_back(); break;
+    case Command::JournalOlder: turn_journal_history(1); break;
+    case Command::JournalNewer: turn_journal_history(-1); break;
     case Command::Home: go_home(); break;
     case Command::Profiles:
         profile_name_action.reset();
@@ -824,9 +839,6 @@ void GrideliumApp::handle_command(int raw_command) {
         show(Screen::Profiles);
         break;
     case Command::Statistics:
-        difficulty_filter = 0;
-        assistance_filter = 0;
-        format_filter = 0;
         show(Screen::Statistics);
         break;
     case Command::ProfileCreate:

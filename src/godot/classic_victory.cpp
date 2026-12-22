@@ -132,14 +132,22 @@ Button* GrideliumApp::classic_paper_button(const char* key, Command command, con
     return item;
 }
 
+const Ref<Texture2D>& GrideliumApp::classic_medal_texture(campaign::Medal medal) {
+    constexpr std::array files{"award/bronze.png", "award/silver.png", "award/gold.png", "award/platinum.png"};
+    const auto index = static_cast<std::size_t>(medal);
+    auto& texture = classic_medals[index];
+    if (texture.is_null()) {
+        texture = artwork(files[index]);
+    }
+    return texture;
+}
+
 void GrideliumApp::classic_victory_form() {
     load_classic_art();
     if (classic_award_case.is_null()) {
         classic_award_case = artwork("award/case.png");
         classic_award_laurel = artwork("award/laurel.svg");
         classic_award_plaque = artwork("award/plaque.svg");
-        constexpr std::array files{"award/bronze.png", "award/silver.png", "award/gold.png", "award/platinum.png"};
-        for (std::size_t i = 0; i < files.size(); ++i) classic_medals[i] = artwork(files[i]);
     }
     form_frame = memnew(Control);
     form_frame->set_mouse_filter(MOUSE_FILTER_IGNORE);
@@ -160,6 +168,7 @@ void GrideliumApp::classic_victory_form() {
     form_frame->add_child(status);
     if (mission_result) {
         const auto& record = *mission_result;
+        classic_medal_texture(campaign::medal_for_points(record.points));
         view.started_ms = now_ms();
         view.new_best = !mission_previous_best || campaign::better_record(record, *mission_previous_best);
         view.best = std::max(record.points, mission_previous_best ? mission_previous_best->points : 0);
@@ -270,7 +279,7 @@ void GrideliumApp::draw_classic_victory() {
     }
 
     const std::array rows{
-        std::pair{"DIFFICULTY", difficulty_name(record.difficulty)},
+        std::pair{"MISSION_PRESET", campaign_preset_name(record.preset)},
         std::pair{"TIME", elapsed_time(record.elapsed_ms)},
         std::pair{"RECORD_CHECKS", number(record.checks_used)},
         std::pair{"RECORD_REVEALS", number(record.reveals_used)},
@@ -304,7 +313,7 @@ void GrideliumApp::draw_classic_victory() {
         say(text("DATA_ERROR"), pane.rect(1000, 572, 436, 72), 22, ink, classic_font);
     }
     const auto best_preset = view.highest.value_or(record.preset);
-    say(text("MISSION_PRESET") + ": " + campaign_preset_name(record.preset),
+    say(campaign_puzzle_description(record.difficulty),
         pane.rect(998, 668, 450, 23), 18, ink, classic_font);
     say(text("MISSION_HIGHEST").replace("{preset}", campaign_preset_name(best_preset)),
         pane.rect(998, 691, 450, 23), 18, ink, classic_font);

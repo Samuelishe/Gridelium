@@ -123,19 +123,43 @@ DEFAULT_PLAYER,Player,Игрок
 PROFILE_NAME_INVALID,Enter a nonempty player name.,Введите допустимое непустое имя игрока.
 PROFILE_NAME_DUPLICATE,That player name is already in use.,Игрок с таким именем уже существует.
 PROFILE_BUSY,Another Gridelium window is using this data.,Данные открыты в другом окне Gridelium.
-STATISTICS,My statistics,Личная статистика
+STATISTICS,Player Journal,Дневник игрока
 FILTER_ALL,All,Все
 STATS_EMPTY,Your solved puzzles will appear here.,Здесь появятся ваши решённые головоломки.
 STATS_NO_MATCH,No completed puzzles match these filters.,Нет завершённых головоломок с такими параметрами.
 STATS_SOLVED,Solved,Решено
-STATS_TOTAL,Active time,Активное время
+STATS_TOTAL,Solve time,Время решений
 STATS_AVERAGE,Average time,Среднее время
 STATS_BEST,Best time,Лучшее время
 STATS_COMPARABLE,Choose one size and difficulty with the same assistance policy to compare best times.,Для сравнения лучших времён выберите один размер и сложность с одинаковой помощью.
-STATS_RECENT,Recent puzzles,Недавние игры
+STATS_RECENT,Recent solves,Последние решения
 STATS_IMPORTED,Imported from R1,Импорт из R1
 STATS_BLOCK,Conflicts,Конфликты
 STATS_MATCH,Matching,Совпадения
+JOURNAL_OVERVIEW,Overview,Обзор
+JOURNAL_FREE,Free play,Свободная игра
+JOURNAL_CHAPTER_PROGRESS,Chapter progress,Прогресс главы
+JOURNAL_MISSION_COUNT,{done} of {total} missions,{done} из {total} миссий
+JOURNAL_AWARDS,Awards,Награды
+JOURNAL_BRONZE,Bronze,Бронза
+JOURNAL_SILVER,Silver,Серебро
+JOURNAL_GOLD,Gold,Золото
+JOURNAL_PLATINUM,Platinum,Платина
+JOURNAL_NO_MEDALS,No medals earned yet,Медалей пока нет
+JOURNAL_CAMPAIGN_UNAVAILABLE,Campaign results could not be loaded,Не удалось загрузить результаты кампании
+JOURNAL_PARTIAL,Some results could not be loaded,Часть результатов недоступна
+JOURNAL_ATTEMPTS,Attempts,Попытки
+JOURNAL_ATTEMPT_TOTAL,Completed attempts: {count},Завершённые попытки: {count}
+JOURNAL_THEME_EARNED,Chapter board style earned,Получено оформление поля главы
+JOURNAL_CHAPTER_COMPLETE,All missions completed,Все миссии пройдены
+JOURNAL_DISTRIBUTION,Solves by difficulty,Решения по сложности
+JOURNAL_HISTORY,Solve history,История решений
+JOURNAL_DATE,Date,Дата
+JOURNAL_ALL_DIFFICULTIES,All difficulties,Все сложности
+JOURNAL_ALL_ASSISTANCE,All assistance settings,Любая помощь
+JOURNAL_FREE_EMPTY,Your free play solves will appear here.,Здесь появятся решения в свободной игре.
+JOURNAL_OLDER,Older,Раньше
+JOURNAL_NEWER,Newer,Позже
 YES,On,Вкл.
 NO,Off,Выкл.
 CAMPAIGN,Campaign,Кампания
@@ -163,6 +187,15 @@ MISSION_HIGHEST,Highest cleared preset: {preset},Лучший пройденны
 MISSION_SAVED_PRESET,Ongoing attempt: {preset},Текущая попытка: {preset}
 MISSION_PRESET,Mission preset,Пресет миссии
 MISSION_SETUP,Puzzle: {difficulty}   ·   Assistance: {assistance}   ·   Up to {points} pts,Задача: {difficulty}   ·   Помощь: {assistance}   ·   До {points} очк.
+PREPARATION_TITLE,Choose difficulty,Выбери сложность
+PREPARATION_MAXIMUM,Maximum points and potential medals,Максимум очков и возможные медали
+PREPARATION_POTENTIAL,Potential medal: {medal},Возможная награда: {medal}
+PREPARATION_UP_TO,Up to {points} points,До {points} очков
+CAMPAIGN_PUZZLE_EASY,Puzzle: Easy,Задача: Лёгкая
+CAMPAIGN_PUZZLE_MEDIUM,Puzzle: Medium,Задача: Средняя
+CAMPAIGN_PUZZLE_HARD,Puzzle: Hard,Задача: Сложная
+PREPARATION_HELP,Assistance: {assistance},Помощь: {assistance}
+PREPARATION_NO_RESULT,No completed attempt yet,Миссия ещё не пройдена
 MISSION_START,Start mission,Начать миссию
 MISSION_CONTINUE,Continue mission,Продолжить миссию
 MISSION_RESTART,Restart mission,Начать заново
@@ -182,6 +215,7 @@ RECORD_CHAPTERS,Chapters,Главы
 RECORD_MISSIONS,Missions,Миссии
 RECORD_PLACE,Place,Место
 RECORD_PLAYER,Player,Игрок
+RECORD_PRESET,Preset,Пресет
 RECORD_ALL_PRESETS,All presets,Все пресеты
 RECORD_CHAPTER_NUMBER,Chapter {number},Глава {number}
 RECORD_CHECKS,Checks,Проверки

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="208" height="342" viewBox="0 0 208 342">
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2=".86" y2="1"><stop stop-color="#fff9c6"/><stop offset=".16" stop-color="#d99436"/><stop offset=".30" stop-color="#fff2a6"/><stop offset=".48" stop-color="#8e4e17"/><stop offset=".62" stop-color="#f5b64c"/><stop offset=".78" stop-color="#fcdf83"/><stop offset="1" stop-color="#6d370c"/></linearGradient>
+    <linearGradient id="rim" x2=".37" y2="1"><stop stop-color="#774510"/><stop offset=".25" stop-color="#ffd781"/><stop offset=".65" stop-color="#8b531a"/><stop offset=".88" stop-color="#c58b36"/><stop offset="1" stop-color="#ffeb9c"/></linearGradient>
+  </defs>
+  <path d="M29 4h152l25 26v279l-25 29H28L2 311V30zm8 12L16 37v262l21 23h136l20-23V37l-20-21z" fill-rule="evenodd" fill="url(#metal)" stroke="#64360d" stroke-width="2"/>
+  <path d="M31 7h147l24 24v276l-24 27H30L5 309V31z" fill="none" stroke="#ffe9ad" stroke-width="2"/>
+  <path d="M34 12h140l24 23v268l-23 25H33l-23-24V35z" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <path d="M37 16h136l20 21v262l-20 23H37l-21-23V37z" fill="none" stroke="#fff0b0" stroke-width="1.5"/>
+</svg>

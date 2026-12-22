@@ -74,6 +74,29 @@ void bounds(Control& child, float left, float top, float right, float bottom, fl
 
 } // namespace
 
+OptionButton* GrideliumApp::classic_paper_filter(const char* key) {
+    const auto selector = book_art("filter.svg");
+    const auto normal = paper_texture(selector, Color{"ffffff"}, 13);
+    const auto hover = paper_texture(selector, Color{"fff1d8"}, 13);
+    auto* item = memnew(OptionButton);
+    item->set_clip_text(true);
+    item->set_fit_to_longest_item(false);
+    item->set_text_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+    item->set_accessibility_name(text(key));
+    item->set_tooltip_text(text(key));
+    item->add_theme_font_override("font", classic_font);
+    item->add_theme_icon_override("arrow", book_art("arrow.svg"));
+    item->add_theme_stylebox_override("normal", normal);
+    item->add_theme_stylebox_override("hover", hover);
+    item->add_theme_stylebox_override("pressed", hover);
+    item->add_theme_stylebox_override("focus", paper_style(Color(0, 0, 0, 0), Color{"e6be78"}, 11, 2));
+    for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color"}) {
+        item->add_theme_color_override(state, ink);
+    }
+    form_frame->add_child(item);
+    return item;
+}
+
 void GrideliumApp::classic_record_book_form() {
     load_classic_art();
     if (classic_book_cover.is_null()) {
@@ -112,29 +135,9 @@ void GrideliumApp::classic_record_book_form() {
         tab->connect("pressed", callable_mp(this, &GrideliumApp::ranking_scope_changed).bind(static_cast<int>(index)));
         view.tabs[index] = tab;
     }
-    const auto selector = book_art("filter.svg");
-    const auto arrow = book_art("arrow.svg");
-    const auto filter_normal = paper_texture(selector, Color{"ffffff"}, 13);
-    const auto filter_hover = paper_texture(selector, Color{"fff1d8"}, 13);
     constexpr std::array filter_names{"RATING_CHAPTER", "RATING_MISSION", "RATING_PRESET"};
     for (std::size_t index = 0; index < view.filters.size(); ++index) {
-        auto* item = memnew(OptionButton);
-        item->set_clip_text(true);
-        item->set_fit_to_longest_item(false);
-        item->set_text_alignment(HORIZONTAL_ALIGNMENT_CENTER);
-        item->set_accessibility_name(text(filter_names[index]));
-        item->set_tooltip_text(text(filter_names[index]));
-        item->add_theme_font_override("font", classic_font);
-        item->add_theme_icon_override("arrow", arrow);
-        item->add_theme_stylebox_override("normal", filter_normal);
-        item->add_theme_stylebox_override("hover", filter_hover);
-        item->add_theme_stylebox_override("pressed", filter_hover);
-        item->add_theme_stylebox_override("focus", focus);
-        for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color"}) {
-            item->add_theme_color_override(state, ink);
-        }
-        form_frame->add_child(item);
-        view.filters[index] = item;
+        view.filters[index] = classic_paper_filter(filter_names[index]);
     }
     auto* by_chapter = view.filters[0];
     ranking_chapter_box = by_chapter;
@@ -278,9 +281,9 @@ void GrideliumApp::render_classic_record_rows() {
         if (mission && result.record) {
             const auto& record = *result.record;
             field(3, elapsed_time(record.elapsed_ms), 35, classic_numerals, HORIZONTAL_ALIGNMENT_CENTER);
-            auto* level = field(4, difficulty_name(record.difficulty), 28, classic_font, HORIZONTAL_ALIGNMENT_CENTER);
+            auto* level = field(4, campaign_preset_name(record.preset), 25, classic_font, HORIZONTAL_ALIGNMENT_CENTER);
             level->set_mouse_filter(MOUSE_FILTER_PASS);
-            level->set_tooltip_text(text("MISSION_PRESET") + ": " + campaign_preset_name(record.preset));
+            level->set_tooltip_text(campaign_puzzle_description(record.difficulty));
             const auto tools = text("RECORD_CHECKS") + ": " + number(record.checks_used) + String::utf8("  ·  ") +
                 text("RECORD_REVEALS") + ": " + number(record.reveals_used);
             auto* info = field(1, tools, 20, classic_italic, HORIZONTAL_ALIGNMENT_LEFT, 0.60f, 0.96f);
@@ -323,7 +326,7 @@ void GrideliumApp::draw_classic_record_book() {
         diamond + Vector2(0, -9) * layout.scale}), caption, std::max(1.0f, 1.5f * layout.scale), true);
 
     const bool mission = ranking_scope == 2;
-    constexpr std::array mission_heads{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "TIME", "DIFFICULTY"};
+    constexpr std::array mission_heads{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "TIME", "RECORD_PRESET"};
     constexpr std::array summary_heads{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "CLASSIC_MISSIONS_CLEARED"};
     const float width = 1003 * layout.scale - 12;
     const auto header_x = layout.rect(512, 0, 0, 0).position.x;

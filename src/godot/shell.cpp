@@ -200,7 +200,8 @@ void GrideliumApp::draw_menu() {
 }
 
 void GrideliumApp::build_navigation() {
-    if (screen == Screen::Menu || screen == Screen::Game || classic_map || classic_victory || classic_record_book ||
+    if (screen == Screen::Menu || screen == Screen::Game || classic_map || classic_preparation || classic_victory ||
+        classic_record_book || player_journal ||
         (screen == Screen::Profiles && loaded_profile_id.empty())) {
         return;
     }
