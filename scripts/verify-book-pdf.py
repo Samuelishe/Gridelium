@@ -560,16 +560,17 @@ def raster(page, output, dpi=144):
 
 
 def crop_paper(path, aspect):
-    image = Image.open(path).convert("RGB")
-    rgb = image.crop((int(image.width * 0.37), int(image.height * 0.10), image.width, image.height))
+    rgb = Image.open(path).convert("RGB")
     r, g, b = rgb.split()
     colored = ImageChops.lighter(ImageChops.difference(r, g), ImageChops.difference(g, b))
     bright = r.point(lambda sample: 255 if sample >= 243 else 0)
     neutral = colored.point(lambda delta: 255 if delta <= 2 else 0)
     mask = ImageChops.multiply(bright, neutral)
-    box = mask.getbbox()
+    # Убираем отдельные глифы интерфейса, сохраняя границы светлого листа.
+    box = mask.filter(ImageFilter.MinFilter(5)).getbbox()
     require(box is not None, f"{path.name}: no paper found")
-    crop = rgb.crop(box).convert("L")
+    left, top, right, bottom = box
+    crop = rgb.crop((left - 2, top - 2, right + 2, bottom + 2)).convert("L")
     require(crop.width >= 160 and abs(crop.width / crop.height - aspect) < 0.012,
             f"{path.name}: found {crop.width}×{crop.height}, not an A4 preview")
     return crop

@@ -34,9 +34,9 @@ using namespace godot;
 namespace gridelium::presentation {
 namespace {
 
-const Color ink = Color::hex(0x12282eff);
-const Color panel = Color::hex(0x173137ff);
-const Color guide = Color::hex(0x408879ff);
+const Color ink = Color::hex(0x241911ff);
+const Color panel = Color::hex(0x4d3526ff);
+const Color guide = Color::hex(0xb28159ff);
 const Color handle = Color::hex(0xf0bd86ff);
 constexpr float rotate_offset = 22;
 constexpr std::array puzzle_formats{Format::Classic, Format::Large, Format::ExtraLarge};
@@ -189,7 +189,9 @@ void BookEditor::enter() {
 
     canvas_clip = memnew(Control);
     canvas_clip->set_clip_contents(true);
-    canvas_clip->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
+    canvas_clip->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+    canvas_clip->set_focus_mode(Control::FOCUS_CLICK);
+    canvas_clip->set_tooltip_text(app.text("EDITOR_PAN_HINT"));
     root->add_child(canvas_clip);
     canvas = memnew(Control);
     canvas->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);
@@ -226,8 +228,9 @@ void BookEditor::enter() {
 
     auto* toolbar = row(root, 6);
     top = toolbar;
-    auto* back = button(toolbar, "BK_BACK", Action::Leave);
     save_button = button(toolbar, "BK_SAVE", Action::Save);
+    save_button->set_text(app.text("BK_SAVE_SHORT"));
+    save_button->set_accessibility_name(app.text("BK_SAVE"));
     preview_button = button(toolbar, "BK_PREVIEW", Action::Preview);
     undo_button = button(toolbar, "UNDO", Action::Undo, "↶");
     redo_button = button(toolbar, "REDO", Action::Redo, "↷");
@@ -240,8 +243,8 @@ void BookEditor::enter() {
     auto* zoom_in = button(toolbar, "BK_ZOOM_IN", Action::ZoomIn, "+");
     auto* fit = button(toolbar, "BK_FIT", Action::Fit);
     cancel_button = button(toolbar, "CANCEL", Action::Cancel);
-    for (const auto& [item, width] : std::array<std::pair<Button*, float>, 9>{
-             std::pair{back, 86.0f}, {save_button, 134}, {preview_button, 155}, {undo_button, 38}, {redo_button, 38},
+    for (const auto& [item, width] : std::array<std::pair<Button*, float>, 8>{
+             std::pair{save_button, 120.0f}, {preview_button, 145}, {undo_button, 38}, {redo_button, 38},
              {zoom_out, 38}, {zoom_in, 38}, {fit, 106}, {cancel_button, 90}}) {
         item->set_h_size_flags(Control::SIZE_FILL);
         item->set_custom_minimum_size({width, 34});
@@ -271,6 +274,7 @@ void BookEditor::leave() {
     if (!root) {
         return;
     }
+    space_pan = false;
     if (job) {
         job->worker.request_stop();
     }
@@ -302,11 +306,11 @@ void BookEditor::layout() {
     const Vector2 gap{14, 14};
     const float side_left = std::clamp(window.x * 0.13f, 122.0f, 184.0f);
     const float side_right = std::clamp(window.x * 0.29f, 234.0f, 315.0f);
-    const float body_top = 61;
+    const float body_top = 68;
     const float body_height = std::max(180.0f, window.y - body_top - 34);
     root->set_size(window);
-    top->set_position({gap.x, gap.y});
-    top->set_size({window.x - 2 * gap.x, 34});
+    top->set_position({126, 18});
+    top->set_size({window.x - 126 - gap.x, 40});
     panel_left->set_position({gap.x, body_top});
     panel_left->set_size({side_left, body_height});
     panel_right->set_position({window.x - side_right - gap.x, body_top});
@@ -1036,7 +1040,7 @@ void BookEditor::redraw_canvas() {
     }
     const auto paper = paper_rect();
     canvas->draw_rect(Rect2({}, canvas->get_size()), ink);
-    canvas->draw_rect(Rect2(paper.position + Vector2(3, 4), paper.size), Color{"0a1a1e"});
+    canvas->draw_rect(Rect2(paper.position + Vector2(3, 4), paper.size), Color{"140d08"});
     if (texture.is_valid()) {
         texture->draw_rect(canvas->get_canvas_item(), paper, false);
     } else {
@@ -1046,7 +1050,7 @@ void BookEditor::redraw_canvas() {
     const auto margin = current().margin_mm * canvas_scale();
     const auto inner = paper.grow(-static_cast<float>(margin));
     if (margin > 0 && inner.size.x > 2 && inner.size.y > 2) {
-        canvas->draw_rect(inner, Color(0.25f, 0.55f, 0.52f, 0.56f), false, 1);
+        canvas->draw_rect(inner, Color(0.65f, 0.46f, 0.31f, 0.56f), false, 1);
     }
     const auto* selected = object();
     if (!selected) {
@@ -1168,6 +1172,17 @@ void BookEditor::finish_drag() {
     draw();
 }
 
+void BookEditor::cancel_pointer() {
+    space_pan = false;
+    if (drag) {
+        if (drag->mode == DragMode::Pan) pan = drag->pan;
+        drag.reset();
+        refresh_texture = true;
+        draw();
+    }
+    if (canvas_clip) canvas_clip->set_default_cursor_shape(Control::CURSOR_ARROW);
+}
+
 bool BookEditor::input(const Ref<InputEvent>& event) {
     if (!root || !canvas_clip) {
         return false;
@@ -1185,12 +1200,16 @@ bool BookEditor::input(const Ref<InputEvent>& event) {
         }
         if (button == MOUSE_BUTTON_LEFT || button == MOUSE_BUTTON_MIDDLE) {
             if (mouse->is_pressed() && is_inside && !drag) {
-                begin_drag(local, button == MOUSE_BUTTON_MIDDLE);
+                canvas_clip->grab_focus();
+                middle_drag = button == MOUSE_BUTTON_MIDDLE;
+                begin_drag(local, middle_drag || space_pan);
+                if (drag && drag->mode == DragMode::Pan) canvas_clip->set_default_cursor_shape(Control::CURSOR_DRAG);
                 return true;
             }
-            if (!mouse->is_pressed() && drag && ((button == MOUSE_BUTTON_MIDDLE) == (drag->mode == DragMode::Pan))) {
+            if (!mouse->is_pressed() && drag && ((button == MOUSE_BUTTON_MIDDLE) == middle_drag)) {
                 update_drag(local);
                 finish_drag();
+                canvas_clip->set_default_cursor_shape(space_pan ? Control::CURSOR_CAN_DROP : Control::CURSOR_ARROW);
                 return true;
             }
         }
@@ -1200,18 +1219,28 @@ bool BookEditor::input(const Ref<InputEvent>& event) {
         return true;
     }
     const Ref<InputEventKey> key = event;
-    if (!key.is_valid() || !key->is_pressed()) {
+    if (!key.is_valid()) {
         return false;
     }
+    const auto code = key->get_physical_keycode() == KEY_NONE ? key->get_keycode() : key->get_physical_keycode();
+    if (code == KEY_ESCAPE && key->is_pressed() && drag) {
+        cancel_pointer();
+        return true;
+    }
+    if (code == KEY_SPACE && !key->is_pressed() && space_pan) {
+        space_pan = false;
+        if (!drag) canvas_clip->set_default_cursor_shape(Control::CURSOR_ARROW);
+        return true;
+    }
+    if (!key->is_pressed()) return false;
     auto* focused = app.get_viewport()->gui_get_focus_owner();
     if (Object::cast_to<LineEdit>(focused) || Object::cast_to<TextEdit>(focused)) {
         return false;
     }
-    const auto code = key->get_physical_keycode() == KEY_NONE ? key->get_keycode() : key->get_physical_keycode();
-    if (code == KEY_ESCAPE && drag) {
-        drag.reset();
-        refresh_texture = true;
-        draw();
+    if (code == KEY_SPACE && !key->is_ctrl_pressed() && !key->is_alt_pressed()) {
+        if (focused != canvas_clip && !area.has_point(app.get_global_mouse_position())) return false;
+        space_pan = true;
+        if (!drag) canvas_clip->set_default_cursor_shape(Control::CURSOR_CAN_DROP);
         return true;
     }
     if (key->is_ctrl_pressed() && !key->is_echo()) {

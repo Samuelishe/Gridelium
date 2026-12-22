@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'Workshop', 'WorkshopR5', 'LargeBoards', 'All')]
+    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'Workshop', 'WorkshopR5', 'LargeBoards', 'Interface', 'All')]
     [string] $Scenario = 'All',
     [switch] $UsePackage
 )
@@ -17,6 +17,7 @@ $nativeArtifactFolder = switch ($Scenario) {
     'Campaign' { '.local/r3-native/' }
     'LargeBoards' { '.local/r5-native/' }
     'WorkshopR5' { '.local/r5-native/' }
+    'Interface' { '.local/interface-native/' }
     default { '.local/r2-native/' }
 }
 $artifact = Join-Path $project ($nativeArtifactFolder + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + "-$PID")
@@ -100,7 +101,8 @@ function Field-Text([string] $Key, [string] $Value) {
     $control = Require-NativeElement $script:window (T $Key) -Interactive
     Click-NativeElement $script:window $control
     Wait-Until { $control.Current.HasKeyboardFocus } "The field $Key did not receive keyboard focus."
-    Press-NativeKey $script:window 65 17
+    Press-NativeKey $script:window 36
+    Press-NativeKey $script:window 35 16
     if ($Value.Length -eq 0) { Press-NativeKey $script:window 8 }
     else { [GrideliumNative]::TypeText($Value) }
     $pattern = $null
@@ -111,10 +113,13 @@ function Field-Text([string] $Key, [string] $Value) {
     }
 }
 function Choose([string] $Field, [string] $Value) {
+    $tab = switch ($Field) { 'LANGUAGE' { 'TAB_INTERFACE' } 'PANEL_MODE' { 'TAB_CONTROLS' }
+        'WINDOW_MODE' { 'TAB_DISPLAY' } 'RESOLUTION' { 'TAB_DISPLAY' } }
+    if ($tab) { Click-Key $tab }
     Click-Key $Field
     Click-Name $Value
 }
-function Profile-Button([string] $Name) { (T 'PROFILE_ACTIVE') + '  /  ' + $Name }
+function Profile-Button([string] $Name) { $Name }
 
 function Read-TestDataLines([string] $Path) {
     # Дескриптор проверки даёт приложению атомарно заменить файл во время чтения.
@@ -191,7 +196,7 @@ function Cell([int] $Index, [int] $Size = 9) {
                     [int]($top + $board.Step * 0.16), 0, 0, $sample.Size)
                 $color = $sample.GetPixel(0, 0)
                 $rgb = '{0:x2}{1:x2}{2:x2}' -f $color.R, $color.G, $color.B
-                if ($rgb -in @('bbd9c2', 'a9c8ed', 'eaaed4', 'e7c9a5')) { return }
+                if ($rgb -in @('edd2a6', 'a9c8ed', 'eaaed4', 'e7c9a5')) { return }
                 Start-Sleep -Milliseconds 25
             }
         }
@@ -269,6 +274,7 @@ function Test-Profiles {
     Photo '04-empty-stats'
     Click-Key 'MENU'
     Click-Key 'SETTINGS'
+    Click-Key 'TAB_SOUND'
     Click-Key 'SOUND'
     Click-Key 'SAVE_SETTINGS'
     Click-Key 'MENU'
@@ -293,6 +299,7 @@ function Test-Profiles {
     Click-Key 'MENU'
     Open-Player 'Boris' $alice
     $script:language = 'en'
+    Click-Key 'PLAY'
     Require-NativeElement $script:window (T 'CONTINUE') | Out-Null
     $aRestored = Read-Player $a
     Assert ($aRestored.Attempt -eq $aPaused.Attempt -and $aRestored.History -eq $aPaused.History -and
@@ -325,8 +332,9 @@ function Test-Profiles {
 
 function Test-Focus {
     if ((Active-Profile) -eq '-') { Create-First 'Focus Player' | Out-Null }
+    Click-Key 'PLAY'
     if (Find-NativeElement $script:window (T 'CONTINUE') 250) { Click-Key 'CONTINUE' }
-    else { New-Game }
+    else { Click-Key 'START'; Wait-FittedBoard 9 }
     $id = Active-Profile
     Wait-Until { (Read-Player $id).Active } 'Cannot start the focus game.'
     $helperWindow = [GrideliumNative]::OpenFocusProbe()
@@ -419,6 +427,7 @@ function Test-Migration {
     $legacyHash = (Get-FileHash -LiteralPath $play).Hash
     $script:language = 'en'
     Start-Game
+    Click-Key 'PLAY'
     Require-NativeElement $script:window (T 'CONTINUE') | Out-Null
     $id = Active-Profile
     $result = Read-Player $id
@@ -459,7 +468,7 @@ function Assert-A4Grid([string] $Image, [double] $GridMm) {
         $paperTop = -1
         for ($y = 112; $y -lt 200 -and $paperTop -lt 0; $y++) {
             $start = -1
-            for ($x = [int]($bitmap.Width / 2); $x -lt $bitmap.Width; $x++) {
+            for ($x = 0; $x -lt $bitmap.Width; $x++) {
                 $pixel = $bitmap.GetPixel($x, $y)
                 if ($pixel.R -gt 242 -and $pixel.G -gt 242 -and $pixel.B -gt 242) {
                     if ($start -lt 0) { $start = $x }
@@ -501,7 +510,7 @@ function Assert-A4Grid([string] $Image, [double] $GridMm) {
 }
 
 function Set-QuickPreviewDisplay([string] $Mode) {
-    Click-Key 'WORK_BACK'
+    Click-Key 'BACK'
     Click-Key 'MENU'
     Click-Key 'SETTINGS'
     Choose 'WINDOW_MODE' (T $Mode)
@@ -663,6 +672,7 @@ function Test-CustomHelp {
     Pause-Game
     Stop-Game
     Start-Game
+    Click-Key 'PLAY'
     Click-Key 'CONTINUE'
     $policy = (Read-Player $id).Policy.Split(' ')
     Assert ($policy[4] -eq '0' -and $policy[5] -eq '-1') 'Restart changed the assistance policy.'
@@ -712,24 +722,25 @@ function Mission-Id([int] $Number, [string] $Chapter = 'classic') { '{0}-{1:00}'
 
 function Return-ToMissionMap {
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
-        if (Find-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') 250 -Interactive) { return }
-        Click-Key 'CAMPAIGN_MAP'
-        if (Find-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') 700 -Interactive) { return }
+        if (Find-NativeElement $script:window (Mission-Name 1) 250 -Interactive) { return }
+        if (Find-NativeElement $script:window (T 'LEAVE_ATTEMPT') 250 -Interactive) { Click-Key 'LEAVE_ATTEMPT' }
+        else { Click-Key 'BACK' }
+        if (Find-NativeElement $script:window (Mission-Name 1) 700 -Interactive) { return }
     }
     throw 'The mission map did not open after native input.'
 }
 
 function Open-Mission([int] $Number) {
     $name = Mission-Name $Number
-    $footer = (Require-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') -Interactive).Current.BoundingRectangle
     $bounds = Get-NativeClient $script:window
-    $scrollX = [int]($footer.Left + $footer.Width / 2)
-    $scrollY = [int]($footer.Top - 50)
+    $bottom = $bounds.Y + $bounds.Height - 40
+    $scrollX = [int]($bounds.X + $bounds.Width / 2)
+    $scrollY = [int]($bounds.Y + $bounds.Height * 0.67)
     for ($step = 0; $step -lt 9; $step++) {
         $item = Find-NativeElement $script:window $name 200 -Interactive
         if ($item) {
             $rect = $item.Current.BoundingRectangle
-            if ($rect.Top -ge ($bounds.Y + 112) -and $rect.Bottom -le ($footer.Top - 10)) {
+            if ($rect.Top -ge ($bounds.Y + 112) -and $rect.Bottom -le $bottom) {
                 Assert ($item.Current.IsEnabled) "The next mission is still locked: $name."
                 Click-NativeElement $script:window $item
                 if (Find-NativeElement $script:window (T 'MISSION_PRESET') 1000 -Interactive) { return }
@@ -870,7 +881,7 @@ function Test-Campaign {
     # Все победы здесь получены обычным нативным вводом. Снимок поставляет только подсказку решателю сценария.
     foreach ($number in @(2, 5, 6, 7, 8, 9, 10, 13, 14, 15)) {
         if ($number -eq 15) {
-            Click-Key 'CAMPAIGN_CHAPTERS'
+            Click-Key 'BACK'
             Require-NativeElement $script:window $gate | Out-Null
             Click-Key 'CHAPTER_CLASSIC'
         }
@@ -881,7 +892,7 @@ function Test-Campaign {
     }
     $route = Read-Campaign $a
     Assert ($route.Records.Count -eq 12 -and $route.Active.Count -eq 2) 'Campaign history or unfinished attempts changed unexpectedly.'
-    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'BACK'
     Photo '09-chapter-unlocked'
     Click-Key 'CHAPTER_BLUEPRINT'
     Open-Mission 1
@@ -890,10 +901,10 @@ function Test-Campaign {
     $null = Win-Mission $a $blueprint 760
     Return-ToMissionMap
     Resize-Game 964 541
-    Require-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') -Interactive | Out-Null
+    Require-NativeElement $script:window (T 'BACK') -Interactive | Out-Null
     Photo '11-map-compact'
     Resize-Game 1280 720
-    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'BACK'
     Click-Key 'MENU'
     Assert ((Read-Player $a).Results -eq 0 -and -not (Read-Player $a).Active) 'Campaign scores leaked into free play.'
     Click-Key 'PLAY'
@@ -946,7 +957,7 @@ function Test-Campaign {
     Photo '13-mission-leaderboard'
     Click-Key 'BACK'
     Return-ToMissionMap
-    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'BACK'
     Click-Key 'MENU'
     Click-Key 'RANKINGS'
     Require-NativeElement $script:window ((T 'MISSION_POINTS').Replace('{points}', '11760')) | Out-Null
@@ -979,7 +990,7 @@ function Test-Campaign {
         'Redo did not work after restoring the earlier mission.'
     Photo '15-restored-mission-pause'
     Return-ToMissionMap
-    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'BACK'
     Click-Key 'MENU'
     Click-Key 'WORKSHOP'
     Click-Key 'WORK_QUICK'
@@ -1095,6 +1106,7 @@ function Test-LargeBoards {
     $before = Read-Player $player
     Stop-Game
     Start-Game
+    Click-Key 'PLAY'
     Click-Key 'CONTINUE'
     $after = Read-Player $player
     $restored = $after.Attempt -eq $before.Attempt -and ($after.Cells -join ' ') -eq ($before.Cells -join ' ')
@@ -1112,11 +1124,159 @@ function Test-LargeBoards {
     Require-NativeElement $script:window (T 'KEEP_DISPLAY') | Out-Null
     Click-Key 'CONFIRM'
     Click-Key 'MENU'
-    Require-NativeElement $script:window (T 'CONTINUE') -Interactive | Out-Null
-    Press-NativeKey $script:window 13
+    Click-Key 'PLAY'
+    Click-Key 'CONTINUE'
     Wait-FittedBoard 16
     Photo 'r5-16-fullscreen-en'
     Write-Host 'PASS 12x12 and 16x16 native notes, pan and zoom, drag, erase, undo, check, restart, compact and English fullscreen layout'
+}
+
+function Test-Interface {
+    $owner = Create-First 'Irwyn'
+    foreach ($size in @(@(964, 541), @(1280, 720), @(1440, 900))) {
+        Resize-Game $size[0] $size[1]
+        Start-Sleep -Milliseconds 340
+        Photo "menu-$($size[0])x$($size[1])-ru"
+    }
+    Resize-Game 1280 720
+    Start-Sleep -Milliseconds 260
+    Press-NativeKey $script:window 9
+    Photo 'menu-keyboard-focus'
+    $campaign = (Require-NativeElement $script:window (T 'CAMPAIGN') -Interactive).Current.BoundingRectangle
+    [GrideliumNative]::SetCursorPos([int]($campaign.Left + $campaign.Width / 2),
+        [int]($campaign.Top + $campaign.Height / 2)) | Out-Null
+    Photo 'menu-hover'
+    [GrideliumNative]::Mouse(2, 0)
+    try {
+        Photo 'menu-pressed'
+        $client = Get-NativeClient $script:window
+        [GrideliumNative]::SetCursorPos($client.X + $client.Width - 22, $client.Y + $client.Height - 20) | Out-Null
+        Start-Sleep -Milliseconds 60
+    } finally {
+        [GrideliumNative]::Mouse(4, 0)
+    }
+
+    Click-Name 'Irwyn'
+    Require-NativeElement $script:window (T 'PROFILE_CHOOSE') -Interactive | Out-Null
+    Photo 'profiles'
+    Press-NativeKey $script:window 27
+    Click-Key 'CAMPAIGN'
+    Click-Key 'CAMPAIGN_SKIP'
+    $locked = Require-NativeElement $script:window (T 'CHAPTER_BLUEPRINT') -Interactive
+    Assert (-not $locked.Current.IsEnabled) 'A locked chapter became enabled.'
+    Photo 'campaign-disabled'
+    Click-Key 'CHAPTER_CLASSIC'
+    Require-NativeElement $script:window (Mission-Name 1) -Interactive | Out-Null
+    Photo 'campaign-missions'
+    Click-Key 'MENU'
+    Click-Key 'RANKINGS'
+    Photo 'rankings'
+    Click-Key 'BACK'
+    Click-Key 'STATISTICS'
+    Require-NativeElement $script:window (T 'STATS_EMPTY') | Out-Null
+    Photo 'statistics'
+    Click-Key 'MENU'
+    Click-Key 'PLAY'
+    Photo 'free-play'
+    Press-NativeKey $script:window 27
+
+    Click-Key 'SETTINGS'
+    Photo 'settings-display'
+    Click-Key 'ABOUT'
+    Require-NativeElement $script:window (T 'LICENSE') | Out-Null
+    Photo 'settings-about'
+    Click-Key 'TAB_DATA'
+    Require-NativeElement $script:window (T 'OPEN_DATA') -Interactive | Out-Null
+    Click-Key 'TAB_SOUND'
+    Photo 'settings-sound-on'
+    Click-Key 'SOUND'
+    Photo 'settings-sound-off'
+    Choose 'LANGUAGE' (T 'LANG_EN')
+    Choose 'WINDOW_MODE' (T 'FULLSCREEN')
+    Click-Key 'SAVE_SETTINGS'
+    $script:language = 'en'
+    Require-NativeElement $script:window (T 'KEEP_DISPLAY') | Out-Null
+    Photo 'display-confirmation'
+    Click-Key 'CONFIRM'
+    Click-Key 'MENU'
+    Photo 'menu-fullscreen-en'
+    Click-Key 'SETTINGS'
+    Choose 'WINDOW_MODE' (T 'WINDOWED')
+    Click-Key 'SAVE_SETTINGS'
+    Click-Key 'CONFIRM'
+    Click-Key 'MENU'
+    Assert ((Read-Player $owner).Preferences -match '^0 0 ') 'Language and sound preferences did not persist.'
+
+    Click-Key 'WORKSHOP'
+    Click-Key 'WORK_QUICK'
+    Wait-QuickOutput
+    Click-Key 'BACK'
+    Require-NativeElement $script:window (T 'WORK_QUICK') -Interactive | Out-Null
+    Click-Key 'WORK_QUICK'
+    Wait-QuickOutput
+    Photo 'workshop-fit'
+    Click-Key 'BK_ZOOM_IN'
+    Click-Key 'BK_ZOOM_IN'
+    $client = Get-NativeClient $script:window
+    $x = [int]($client.X + $client.Width * 0.73)
+    $y = [int]($client.Y + $client.Height * 0.50)
+    Photo 'workshop-before-pan'
+    Drag-NativeAt $script:window $x $y ($x - 55) ($y + 105)
+    Photo 'workshop-zoom-pan'
+    Assert-CanvasMoved 'workshop-before-pan' 'workshop-zoom-pan' 0.58 0.85
+    Click-Key 'BK_FIT'
+    Click-Key 'MENU'
+    Require-NativeElement $script:window (T 'PLAY') -Interactive | Out-Null
+    Click-Key 'WORKSHOP'
+    Click-Key 'WORK_QUICK'
+    Wait-QuickOutput
+    Click-Key 'WORK_OPEN_EDITOR'
+    Click-Key 'MENU'
+    Require-NativeElement $script:window (T 'WORK_UNSAVED') | Out-Null
+    Photo 'unsaved-confirmation'
+    Press-NativeKey $script:window 27
+    Require-NativeElement $script:window (T 'BK_PREVIEW') -Interactive | Out-Null
+    $before = Save-WorkshopBook $owner
+    Click-Key 'BK_ZOOM_IN'
+    $canvas = Book-Canvas
+    $x = [int]($canvas.X + 105 * $canvas.Scale)
+    $y = [int]($canvas.Y + 145 * $canvas.Scale)
+    [GrideliumNative]::SetCursorPos($x, $y) | Out-Null
+    Photo 'editor-before-space-pan'
+    [GrideliumNative]::Key(32, $false)
+    try {
+        Start-Sleep -Milliseconds 80
+        Drag-NativeAt $script:window $x $y ($x + 60) ($y + 35)
+    } finally {
+        [GrideliumNative]::Key(32, $true)
+    }
+    Photo 'editor-space-pan'
+    Assert-CanvasMoved 'editor-before-space-pan' 'editor-space-pan' 0.34 0.66
+    Click-Key 'BK_FIT'
+    Assert ((Save-WorkshopBook $owner).Layout -ceq $before.Layout) 'Canvas movement changed the saved book layout.'
+    Click-Key 'BK_PREVIEW'
+    Press-NativeKey $script:window 27
+    Require-NativeElement $script:window (T 'BK_PREVIEW') -Interactive | Out-Null
+    Click-Key 'MENU'
+    Require-NativeElement $script:window (T 'PLAY') -Interactive | Out-Null
+    Write-Host 'PASS interface artwork, navigation, settings, display rollback controls, print zoom and editor pan'
+}
+
+function Assert-CanvasMoved([string] $Before, [string] $After, [double] $Left, [double] $Right) {
+    $a = [Drawing.Bitmap]::new((Join-Path $artifact "$Before.png"))
+    $b = [Drawing.Bitmap]::new((Join-Path $artifact "$After.png"))
+    try {
+        $changed = 0
+        for ($y = [int]($a.Height * 0.30); $y -lt $a.Height * 0.72; $y += 7) {
+            for ($x = [int]($a.Width * $Left); $x -lt $a.Width * $Right; $x += 7) {
+                if ([Math]::Abs($a.GetPixel($x, $y).R - $b.GetPixel($x, $y).R) -ge 50) { $changed++ }
+            }
+        }
+        Assert ($changed -gt 35) "Dragging did not visibly move the canvas in $After."
+    } finally {
+        $a.Dispose()
+        $b.Dispose()
+    }
 }
 
 try {
@@ -1133,6 +1293,7 @@ try {
         if ($Scenario -eq 'Workshop') { Test-Workshop }
         if ($Scenario -eq 'WorkshopR5') { Test-WorkshopR5 }
         if ($Scenario -eq 'LargeBoards') { Test-LargeBoards }
+        if ($Scenario -eq 'Interface') { Test-Interface }
     }
     Stop-Game
     $errors = Get-ChildItem -LiteralPath $artifact -Filter 'game-*.log' | Select-String -Pattern 'ERROR:'
@@ -1145,7 +1306,8 @@ try {
     Write-Host "Artifacts: $artifact"
 } catch {
     Write-Host "Failure artifacts: $artifact"
-    if ($Scenario -in @('Campaign','Workshop','WorkshopR5','LargeBoards') -and $script:process -and -not $script:process.HasExited) {
+    Write-Host $_.ScriptStackTrace
+    if ($Scenario -in @('Campaign','Workshop','WorkshopR5','LargeBoards','Interface') -and $script:process -and -not $script:process.HasExited) {
         $dialog = [GrideliumNative]::OwnedDialog($script:window, [uint32]$script:process.Id, '')
         if ($dialog -ne [IntPtr]::Zero) {
             try {

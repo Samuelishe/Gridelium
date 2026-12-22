@@ -8,6 +8,7 @@
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/file_dialog.hpp>
 #include <godot_cpp/classes/h_box_container.hpp>
+#include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/line_edit.hpp>
 #include <godot_cpp/classes/option_button.hpp>
@@ -34,6 +35,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 
 using namespace godot;
@@ -41,11 +43,11 @@ using namespace godot;
 namespace gridelium::presentation {
 namespace {
 
-const Color paper = Color::hex(0xefe8d8ff);
-const Color quiet = Color::hex(0xa6b9b6ff);
-const Color teal = Color::hex(0x96d2b7ff);
-const Color ink = Color::hex(0x142a28ff);
-const Color border = Color::hex(0x416064ff);
+const Color paper = Color::hex(0xf2e2c9ff);
+const Color quiet = Color::hex(0xc8ad94ff);
+const Color brass = Color::hex(0xe4b778ff);
+const Color ink = Color::hex(0x2b170dff);
+const Color border = Color::hex(0x775134ff);
 
 const std::array<Vector2i, 6> window_sizes{{
     {960, 540}, {1024, 576}, {1280, 720}, {1440, 900}, {1600, 900}, {1920, 1080}
@@ -143,30 +145,81 @@ void GrideliumApp::create_theme() {
     ui_theme.instantiate();
     ui_theme->set_default_font_size(20);
     for (const auto& control : {StringName("Button"), StringName("OptionButton"), StringName("CheckButton")}) {
-        ui_theme->set_stylebox("normal", control, style(Color{"183137"}, border));
-        ui_theme->set_stylebox("hover", control, style(Color{"284b4d"}, teal));
-        ui_theme->set_stylebox("pressed", control, style(Color{"294e49"}, teal));
-        ui_theme->set_stylebox("disabled", control, style(Color{"11262a"}, Color{"2c4547"}));
-        ui_theme->set_stylebox("focus", control, style(Color(0, 0, 0, 0), teal, 2));
+        ui_theme->set_stylebox("normal", control, style(Color{"332219"}, border));
+        ui_theme->set_stylebox("hover", control, style(Color{"493121"}, brass));
+        ui_theme->set_stylebox("pressed", control, style(Color{"281912"}, brass));
+        ui_theme->set_stylebox("disabled", control, style(Color{"221814"}, Color{"503a2c"}));
+        auto keyboard = style(Color(0, 0, 0, 0), Color{"ffe4b0"}, 2);
+        keyboard->set_expand_margin_all(-2);
+        ui_theme->set_stylebox("focus", control, keyboard);
         ui_theme->set_color("font_color", control, paper);
         ui_theme->set_color("font_hover_color", control, paper);
         ui_theme->set_color("font_pressed_color", control, paper);
         ui_theme->set_color("font_disabled_color", control, quiet.darkened(0.3f));
     }
-    ui_theme->set_stylebox("normal", "LineEdit", style(Color{"102327"}, border));
-    ui_theme->set_stylebox("focus", "LineEdit", style(Color(0, 0, 0, 0), teal, 2));
+    ui_theme->set_stylebox("normal", "LineEdit", style(Color{"211510"}, border));
+    ui_theme->set_stylebox("focus", "LineEdit", style(Color(0, 0, 0, 0), brass, 2));
     ui_theme->set_color("font_color", "LineEdit", paper);
-    ui_theme->set_color("caret_color", "LineEdit", teal);
-    ui_theme->set_stylebox("panel", "PopupMenu", style(Color{"172c31"}, border));
-    ui_theme->set_stylebox("hover", "PopupMenu", style(Color{"315752"}, teal));
+    ui_theme->set_color("caret_color", "LineEdit", brass);
+    ui_theme->set_stylebox("panel", "PopupMenu", style(Color{"2c1e17"}, border));
+    ui_theme->set_stylebox("hover", "PopupMenu", style(Color{"63432b"}, brass));
     ui_theme->set_color("font_color", "PopupMenu", paper);
     ui_theme->set_color("font_hover_color", "PopupMenu", paper);
     ui_theme->set_constant("v_separation", "PopupMenu", 9);
-    ui_theme->set_stylebox("scroll", "VScrollBar", scroll_style(Color{"142b30"}));
-    ui_theme->set_stylebox("grabber", "VScrollBar", scroll_style(Color{"5d8782"}));
-    ui_theme->set_stylebox("grabber_highlight", "VScrollBar", scroll_style(Color{"7fae9f"}));
-    ui_theme->set_stylebox("grabber_pressed", "VScrollBar", scroll_style(teal));
+    ui_theme->set_stylebox("scroll", "VScrollBar", scroll_style(Color{"251914"}));
+    ui_theme->set_stylebox("grabber", "VScrollBar", scroll_style(Color{"8c6245"}));
+    ui_theme->set_stylebox("grabber_highlight", "VScrollBar", scroll_style(Color{"b28056"}));
+    ui_theme->set_stylebox("grabber_pressed", "VScrollBar", scroll_style(brass));
     ui_theme->set_constant("scrollbar_h_separation", "ScrollContainer", 10);
+    for (const auto* type : {"TooltipPanel", "PanelContainer", "PopupPanel"}) {
+        ui_theme->set_stylebox("panel", type, style(Color{"302118"}, border));
+    }
+    ui_theme->set_color("font_color", "TooltipLabel", paper);
+    ui_theme->set_stylebox("normal", "TextEdit", style(Color{"211510"}, border));
+    ui_theme->set_stylebox("focus", "TextEdit", ui_theme->get_stylebox("focus", "LineEdit"));
+    ui_theme->set_color("font_color", "TextEdit", paper);
+    ui_theme->set_color("font_placeholder_color", "LineEdit", quiet);
+    ui_theme->set_color("selection_color", "LineEdit", Color{"78502a"});
+    ui_theme->set_color("selection_color", "TextEdit", Color{"78502a"});
+
+    const auto bare = style(Color(0, 0, 0, 0), Color(0, 0, 0, 0), 0);
+    const auto row_hover = style(Color(0.95f, 0.73f, 0.48f, 0.085f), Color(0, 0, 0, 0), 0);
+    const auto row_press = style(Color(0.50f, 0.26f, 0.13f, 0.19f), Color(0, 0, 0, 0), 0);
+    for (const auto* state : {"normal", "pressed", "disabled"}) {
+        ui_theme->set_stylebox(state, "CheckButton", bare);
+    }
+    for (const auto* state : {"hover", "hover_pressed"}) {
+        ui_theme->set_stylebox(state, "CheckButton", row_hover);
+    }
+    for (const auto* id : {"checked", "unchecked", "checked_disabled", "unchecked_disabled"}) {
+        const auto path = String("res://art/switch_") + String(id) + String(".svg");
+        const Ref<Texture2D> icon = ResourceLoader::get_singleton()->load(path, "Texture2D");
+        ui_theme->set_icon(id, "CheckButton", icon);
+    }
+    ui_theme->set_type_variation("MenuBadge", "Button");
+    ui_theme->set_stylebox("normal", "MenuBadge", bare);
+    ui_theme->set_stylebox("hover", "MenuBadge", row_hover);
+    ui_theme->set_stylebox("pressed", "MenuBadge", row_press);
+    ui_theme->set_stylebox("focus", "LinkButton", ui_theme->get_stylebox("focus", "Button"));
+    ui_theme->set_type_variation("CompactButton", "Button");
+    const std::array<std::tuple<const char*, Color, Color>, 4> compact_states{{
+        {"normal", Color{"332219"}, border}, {"hover", Color{"493121"}, brass},
+        {"pressed", Color{"281912"}, border}, {"disabled", Color{"221814"}, Color{"503a2c"}}
+    }};
+    for (const auto& [state, fill, rim] : compact_states) {
+        auto compact = style(fill, rim);
+        compact->set_content_margin(SIDE_LEFT, 6);
+        compact->set_content_margin(SIDE_RIGHT, 6);
+        compact->set_content_margin(SIDE_TOP, 4);
+        compact->set_content_margin(SIDE_BOTTOM, 4);
+        ui_theme->set_stylebox(state, "CompactButton", compact);
+    }
+    auto tab_selected = style(Color{"493220"}, Color{"956647"});
+    tab_selected->set_border_width(SIDE_BOTTOM, 3);
+    tab_selected->set_border_color(brass);
+    ui_theme->set_type_variation("ActiveTab", "Button");
+    ui_theme->set_stylebox("normal", "ActiveTab", tab_selected);
+    ui_theme->set_stylebox("hover", "ActiveTab", tab_selected);
     set_theme(ui_theme);
 }
 
@@ -222,6 +275,11 @@ void GrideliumApp::_ready() {
     }
     change_language();
     create_theme();
+    for (const auto& [shape, path] : {std::pair{Input::CURSOR_CAN_DROP, "res://art/hand_open.svg"},
+                                     {Input::CURSOR_DRAG, "res://art/hand_closed.svg"}}) {
+        const Ref<Texture2D> cursor = ResourceLoader::get_singleton()->load(path, "Texture2D");
+        if (cursor.is_valid()) Input::get_singleton()->set_custom_mouse_cursor(cursor, shape, {13, 12});
+    }
     audio = memnew(AudioStreamPlayer);
     add_child(audio);
     show(player_store && !player_store->active_id().empty() && !load_error ? Screen::Menu : Screen::Profiles);
@@ -240,6 +298,11 @@ void GrideliumApp::_notification(int what) {
         else if (form_frame) layout_changed();
     }
     if (what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
+        if (screen == Screen::BookEdit) book_editor.cancel_pointer();
+        if (print_panning) {
+            print_panning = false;
+            layout_print_preview();
+        }
         pause();
     }
 }
@@ -286,7 +349,7 @@ void GrideliumApp::_process(double) {
     }
 }
 
-VBoxContainer* GrideliumApp::new_column(float width, bool centered, bool fixed_actions) {
+VBoxContainer* GrideliumApp::new_column(float width, bool fixed_actions) {
     auto* frame = memnew(VBoxContainer);
     frame->add_theme_constant_override("separation", 10);
     frame->set_mouse_filter(MOUSE_FILTER_IGNORE);
@@ -300,7 +363,6 @@ VBoxContainer* GrideliumApp::new_column(float width, bool centered, bool fixed_a
     frame->add_child(scroll);
     form_frame = frame;
     form_width = width;
-    form_centered = centered;
     auto* result = memnew(VBoxContainer);
     result->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     result->add_theme_constant_override("separation", 8);
@@ -311,7 +373,7 @@ VBoxContainer* GrideliumApp::new_column(float width, bool centered, bool fixed_a
         form_actions->add_theme_constant_override("separation", 8);
         frame->add_child(form_actions);
     }
-    layout_changed();
+    result->connect("minimum_size_changed", callable_mp(this, &GrideliumApp::layout_changed), CONNECT_DEFERRED);
     return result;
 }
 
@@ -319,15 +381,28 @@ void GrideliumApp::layout_changed() {
     if (!form_frame) {
         return;
     }
+    if (screen == Screen::Menu) {
+        layout_menu();
+        return;
+    }
+    if (screen == Screen::BookEdit || !column) {
+        return;
+    }
     const auto window = get_size();
     const bool paper = screen == Screen::Workshop || screen == Screen::BookPreview;
-    const float available = paper ? window.x * 0.46f : window.x - 96.0f;
-    const float width = std::min(form_width, available);
-    const float left = form_centered ? (window.x - width) * 0.5f : std::max(48.0f, (window.x - 1088.0f) * 0.5f);
-    const float menu_scale = std::clamp(window.y / 720.0f, 0.70f, 1.0f);
-    const float top = screen == Screen::Menu ? 270.0f * menu_scale : 112.0f;
-    form_frame->set_position(Vector2(left, top));
-    form_frame->set_size(Vector2(width, std::max(100.0f, window.y - top - 40.0f)));
+    const float scale = std::clamp(window.y / 720.0f, 0.92f, 1.22f);
+    const float width = std::min(form_width * scale, paper ? window.x * 0.44f : window.x - 100.0f);
+    const float left = paper ? std::clamp(window.x * 0.043f, 24.0f, 54.0f) :
+        std::max(24.0f, (window.x - width) * 0.5f);
+    constexpr float header = 110.0f;
+    const float available_height = std::max(100.0f, window.y - header - 26.0f);
+    const float actions = form_actions ? form_actions->get_combined_minimum_size().y + 10.0f : 0.0f;
+    const float content = std::max(column->get_combined_minimum_size().y + actions + 12.0f,
+        screen == Screen::Settings ? 360.0f * scale : 96.0f);
+    const float height = paper ? available_height : std::min(available_height, std::max(96.0f, content));
+    const float top = paper ? header : header + std::max(0.0f, (available_height - height) * 0.35f);
+    form_frame->set_position({std::round(left), std::round(top)});
+    form_frame->set_size({width, height});
     if (paper && print_preview_controls) layout_print_preview();
     queue_redraw();
 }
@@ -349,9 +424,9 @@ Button* GrideliumApp::action_button(Control* parent, const char* key, bool prima
     node->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
     if (primary) {
-        node->add_theme_stylebox_override("normal", style(teal, teal));
-        node->add_theme_stylebox_override("hover", style(Color{"bce9cb"}, Color{"bce9cb"}));
-        node->add_theme_stylebox_override("pressed", style(Color{"7bbb9d"}, Color{"7bbb9d"}));
+        node->add_theme_stylebox_override("normal", style(brass, brass));
+        node->add_theme_stylebox_override("hover", style(Color{"f8d69a"}, Color{"f8d69a"}));
+        node->add_theme_stylebox_override("pressed", style(Color{"c18d52"}, Color{"c18d52"}));
         node->add_theme_color_override("font_color", ink);
         node->add_theme_color_override("font_hover_color", ink);
         node->add_theme_color_override("font_pressed_color", ink);
@@ -372,6 +447,8 @@ OptionButton* GrideliumApp::options(VBoxContainer* parent, const char* caption) 
     label(parent, title, 15, true);
     auto* node = memnew(OptionButton);
     node->set_accessibility_name(title);
+    node->set_fit_to_longest_item(false);
+    node->set_clip_text(true);
     node->set_custom_minimum_size(Vector2(0, 40));
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
     parent->add_child(node);
@@ -401,6 +478,11 @@ LineEdit* GrideliumApp::field(VBoxContainer* parent, const char* caption, const 
 }
 
 void GrideliumApp::show(Screen next) {
+    if (navigation) {
+        remove_child(navigation);
+        navigation->queue_free();
+        navigation = nullptr;
+    }
     if (screen == Screen::BookEdit) book_editor.leave();
     if (form_frame) {
         remove_child(form_frame);
@@ -411,6 +493,9 @@ void GrideliumApp::show(Screen next) {
         remove_child(print_preview_controls);
         print_preview_controls->queue_free();
         print_preview_controls = nullptr;
+        print_clip = nullptr;
+        print_canvas = nullptr;
+        print_panning = false;
     }
     column = nullptr;
     form_actions = nullptr;
@@ -428,49 +513,7 @@ void GrideliumApp::show(Screen next) {
         board_clip->set_visible(screen == Screen::Game);
     }
     switch (screen) {
-    case Screen::Menu: {
-        column = new_column(400);
-        auto* players = button(column, "PROFILES", Command::Profiles);
-        if (player_store) {
-            const auto& all = player_store->profiles();
-            const auto active = std::find_if(all.begin(), all.end(), [this](const auto& player) {
-                return player.id == player_store->active_id();
-            });
-            if (active != all.end()) {
-                players->set_text(text("PROFILE_ACTIVE") + String("  /  ") + String::utf8(active->name.c_str()));
-                players->set_clip_text(true);
-            }
-        }
-        Button* first = nullptr;
-        if (session && !session->won() && playing_mission_id.empty() && !tutorial_playing) {
-            first = button(column, "CONTINUE", Command::Continue, true);
-        }
-        auto* campaign = button(column, "CAMPAIGN", Command::Campaign, first == nullptr);
-        auto* modes = memnew(HBoxContainer);
-        modes->add_theme_constant_override("separation", 8);
-        column->add_child(modes);
-        button(modes, "PLAY", Command::Play);
-        button(modes, "RANKINGS", Command::Rankings);
-        button(column, "WORKSHOP", Command::Workshop);
-        auto* player_actions = memnew(HBoxContainer);
-        player_actions->add_theme_constant_override("separation", 8);
-        column->add_child(player_actions);
-        button(player_actions, "STATISTICS", Command::Statistics);
-        button(player_actions, "SETTINGS", Command::Settings);
-        auto* links = memnew(HBoxContainer);
-        links->add_theme_constant_override("separation", 8);
-        column->add_child(links);
-        for (const auto& pair : {std::pair{"ABOUT", Command::About}, std::pair{"QUIT", Command::Quit}}) {
-            auto* item = memnew(Button);
-            item->set_text(text(pair.first));
-            item->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-            item->set_custom_minimum_size(Vector2(0, 42));
-            item->connect("pressed", callable_mp(this, &GrideliumApp::handle_command).bind(static_cast<int>(pair.second)));
-            links->add_child(item);
-        }
-        (first ? first : campaign)->grab_focus();
-        break;
-    }
+    case Screen::Menu: menu_form(); break;
     case Screen::Setup: setup_form(); break;
     case Screen::WorkshopHome: workshop_home(); break;
     case Screen::Workshop: quick_print_form(); break;
@@ -492,16 +535,15 @@ void GrideliumApp::show(Screen next) {
     case Screen::Mission: mission_form(); break;
     case Screen::Rankings: rankings_form(); break;
     case Screen::Pause:
-        column = new_column(360, true);
+        column = new_column(360);
         label(column, text("PAUSED"), 48);
         button(column, "RESUME", Command::Resume, true)->grab_focus();
         if (!tutorial_playing) {
             button(column, "COPY_CODE", Command::CopyCode);
         }
         if (tutorial_playing || !playing_mission_id.empty()) {
-            button(column, "CAMPAIGN_MAP", Command::CampaignMap);
-        } else {
-            button(column, "MENU", Command::Menu);
+            auto* leave = button(column, "LEAVE_ATTEMPT", Command::CampaignMap);
+            leave->set_h_size_flags(Control::SIZE_SHRINK_BEGIN);
         }
         break;
     case Screen::Victory: {
@@ -509,7 +551,7 @@ void GrideliumApp::show(Screen next) {
             campaign_victory();
             break;
         }
-        column = new_column(525, true);
+        column = new_column(525);
         label(column, text("VICTORY"), 43);
         const auto& state = session->state();
         label(column, text("TIME") + "   " + time_text(session->elapsed_ms(now_ms())), 27);
@@ -520,15 +562,8 @@ void GrideliumApp::show(Screen next) {
         label(column, text("REVEALS_USED") + "   " + String::num_int64(state.reveals_used), 20, true);
         button(column, "COPY_CODE", Command::CopyCode);
         button(column, "PLAY", Command::Play, true)->grab_focus();
-        button(column, "MENU", Command::Menu);
         break;
     }
-    case Screen::About:
-        column = new_column(440);
-        label(column, text("TECH_BUILD"), 24);
-        label(column, text("LICENSE"), 18, true);
-        button(column, "MENU", Command::Menu, true)->grab_focus();
-        break;
     case Screen::Game:
         update_grid_view();
         next_background_save_ms = now_ms() + 15000;
@@ -536,12 +571,14 @@ void GrideliumApp::show(Screen next) {
     }
     if (column) {
         status = label(form_actions ? form_actions : column, "", 16, true);
+        layout_changed();
     }
+    build_navigation();
     queue_redraw();
 }
 
 void GrideliumApp::setup_form() {
-    column = new_column(420, false, true);
+    column = new_column(420, true);
     difficulty_option = options(column, "DIFFICULTY");
     for (int index = 0; index < 3; ++index) {
         difficulty_option->add_item(difficulty_name(static_cast<Difficulty>(index)));
@@ -594,20 +631,38 @@ void GrideliumApp::setup_form() {
     button(starts, "RANDOM", Command::Random);
     generation_cancel_button = button(form_actions, "CANCEL_GENERATION", Command::CancelGeneration);
     generation_cancel_button->hide();
-    button(form_actions, "MENU", Command::Menu);
-    difficulty_option->grab_focus();
+    if (session && !session->won()) {
+        button(form_actions, "CONTINUE", Command::Continue, true)->grab_focus();
+    } else {
+        difficulty_option->grab_focus();
+    }
 }
 
 void GrideliumApp::settings_form() {
-    column = new_column(440, false, true);
-    display_option = options(column, "WINDOW_MODE");
+    column = new_column(760, true);
+    auto* tabs = memnew(HBoxContainer);
+    tabs->add_theme_constant_override("separation", 6);
+    column->add_child(tabs);
+    constexpr std::array names{"TAB_DISPLAY", "TAB_INTERFACE", "TAB_CONTROLS", "TAB_SOUND", "TAB_DATA", "ABOUT"};
+    for (std::size_t index = 0; index < names.size(); ++index) {
+        auto* tab = action_button(tabs, names[index], false);
+        tab->add_theme_font_size_override("font_size", 16);
+        tab->connect("pressed", callable_mp(this, &GrideliumApp::select_settings_tab).bind(static_cast<int>(index)));
+        settings_tabs[index] = tab;
+        auto* page = memnew(VBoxContainer);
+        page->add_theme_constant_override("separation", 9);
+        column->add_child(page);
+        settings_pages[index] = page;
+    }
+    const auto page = [this](int index) { return static_cast<VBoxContainer*>(settings_pages[index]); };
+    display_option = options(page(0), "WINDOW_MODE");
     for (const auto* key : {"WINDOWED", "FULLSCREEN", "BORDERLESS"}) {
         display_option->add_item(text(key));
     }
     display_option->select(static_cast<int>(settings.display));
     resolution_fields = memnew(VBoxContainer);
     resolution_fields->add_theme_constant_override("separation", 8);
-    column->add_child(resolution_fields);
+    page(0)->add_child(resolution_fields);
     resolution_option = options(resolution_fields, "RESOLUTION");
     for (std::size_t i = 0; i < window_sizes.size(); ++i) {
         const auto& size = window_sizes[i];
@@ -618,22 +673,37 @@ void GrideliumApp::settings_form() {
     }
     update_resolution_visibility(display_option->get_selected());
     display_option->connect("item_selected", callable_mp(this, &GrideliumApp::update_resolution_visibility));
-    language_option = options(column, "LANGUAGE");
+    language_option = options(page(1), "LANGUAGE");
     language_option->add_item(text("LANG_RU"));
     language_option->add_item(text("LANG_EN"));
     language_option->select(settings.russian ? 0 : 1);
-    panel_option = options(column, "PANEL_MODE");
+    panel_option = options(page(2), "PANEL_MODE");
     panel_option->add_item(text("PANEL_CLICK"));
     panel_option->add_item(text("PANEL_DRAG"));
     panel_option->select(settings.drag_digits ? 1 : 0);
-    sound_option = toggle(column, "SOUND", settings.sound);
-    button(column, "OPEN_DATA", Command::OpenData);
+    sound_option = toggle(page(3), "SOUND", settings.sound);
+    button(page(4), "OPEN_DATA", Command::OpenData);
+    label(page(5), text("GAME_TITLE"), 30);
+    label(page(5), text("TECH_BUILD"), 20);
+    label(page(5), text("LICENSE"), 17, true);
     auto* actions = memnew(HBoxContainer);
-    actions->add_theme_constant_override("separation", 8);
+    actions->set_alignment(BoxContainer::ALIGNMENT_END);
     form_actions->add_child(actions);
-    button(actions, "MENU", Command::Menu);
-    button(actions, "SAVE_SETTINGS", Command::SaveSettings, true);
-    display_option->grab_focus();
+    settings_apply = button(actions, "SAVE_SETTINGS", Command::SaveSettings, true);
+    settings_apply->set_h_size_flags(Control::SIZE_SHRINK_END);
+    select_settings_tab(settings_tab);
+    settings_tabs[settings_tab]->grab_focus();
+}
+
+void GrideliumApp::select_settings_tab(int index) {
+    settings_tab = index;
+    for (std::size_t item = 0; item < settings_tabs.size(); ++item) {
+        const bool current = static_cast<int>(item) == index;
+        settings_pages[item]->set_visible(current);
+        settings_tabs[item]->set_theme_type_variation(current ? "ActiveTab" : "Button");
+    }
+    settings_apply->set_visible(index < 4);
+    layout_changed();
 }
 
 void GrideliumApp::update_resolution_visibility(int mode) {
@@ -698,8 +768,12 @@ void GrideliumApp::handle_command(int raw_command) {
     switch (command) {
     case Command::Play: show(Screen::Setup); break;
     case Command::Continue: resume(); break;
-    case Command::Settings: show(Screen::Settings); break;
-    case Command::About: show(Screen::About); break;
+    case Command::Settings:
+        settings_tab = 0;
+        show(Screen::Settings);
+        break;
+    case Command::Back: navigate_back(); break;
+    case Command::Home: go_home(); break;
     case Command::Profiles:
         profile_name_action.reset();
         chosen_profile_id.clear();
@@ -723,16 +797,6 @@ void GrideliumApp::handle_command(int raw_command) {
         copy_puzzle_code();
         break;
     case Command::Quit: close_requested(); break;
-    case Command::Menu:
-        if (generation) {
-            generation->worker.request_stop();
-        }
-        if ((tutorial_playing || !playing_mission_id.empty()) && !return_to_campaign_map()) {
-            break;
-        }
-        show(player_store && !player_store->active_id().empty() ? Screen::Menu : Screen::Profiles);
-        persist();
-        break;
     case Command::Generate: request_puzzle(false); break;
     case Command::Random: request_puzzle(true); break;
     case Command::CancelGeneration: cancel_generation(); break;
@@ -1195,8 +1259,12 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
     confirmation_accept = std::move(on_accept);
     confirmation_alternative = std::move(on_extra);
 
+    if (navigation) {
+        navigation->set_focus_behavior_recursive(FOCUS_BEHAVIOR_DISABLED);
+        navigation->set_mouse_behavior_recursive(MOUSE_BEHAVIOR_DISABLED);
+    }
     auto* shade = memnew(ColorRect);
-    shade->set_color(Color(0.02f, 0.06f, 0.07f, 0.82f));
+    shade->set_color(Color(0.07f, 0.035f, 0.024f, 0.84f));
     shade->set_mouse_filter(MOUSE_FILTER_STOP);
     shade->set_force_pass_scroll_events(false);
     add_child(shade);
@@ -1209,7 +1277,7 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
     center->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
     auto* card = memnew(PanelContainer);
     card->set_custom_minimum_size(Vector2(424, 0));
-    const auto card_style = style(Color{"183137"}, Color{"6a938b"});
+    const auto card_style = style(Color{"332219"}, Color{"96704e"});
     card_style->set_corner_radius_all(12);
     card_style->set_content_margin(SIDE_LEFT, 24);
     card_style->set_content_margin(SIDE_RIGHT, 24);
@@ -1255,6 +1323,10 @@ void GrideliumApp::dismiss_confirmation() {
     confirmation_countdown = nullptr;
     confirmation_seconds_shown = -1;
     confirmation_accept = {};
+    if (navigation) {
+        navigation->set_focus_behavior_recursive(FOCUS_BEHAVIOR_INHERITED);
+        navigation->set_mouse_behavior_recursive(MOUSE_BEHAVIOR_INHERITED);
+    }
     if (form_frame) {
         form_frame->set_focus_behavior_recursive(FOCUS_BEHAVIOR_INHERITED);
         form_frame->set_mouse_behavior_recursive(MOUSE_BEHAVIOR_INHERITED);

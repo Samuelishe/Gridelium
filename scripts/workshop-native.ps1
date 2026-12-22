@@ -69,11 +69,11 @@ function Book-Canvas {
     $left = [Math]::Max(122, [Math]::Min(184, $window.Width * 0.13))
     $right = [Math]::Max(234, [Math]::Min(315, $window.Width * 0.29))
     $width = [Math]::Max(100, $window.Width - $left - $right - 56)
-    $height = [Math]::Max(180, $window.Height - 95)
+    $height = [Math]::Max(180, $window.Height - 102)
     $scale = [Math]::Min(($width - 38) / 210, ($height - 38) / 297)
     @{
         X = $window.X + $left + 28 + ($width - $scale * 210) / 2
-        Y = $window.Y + 61 + ($height - $scale * 297) / 2
+        Y = $window.Y + 68 + ($height - $scale * 297) / 2
         Scale = $scale
     }
 }
@@ -89,7 +89,7 @@ function Book-InspectorControl([string] $Key) {
         if ($element) {
             $rect = $element.Current.BoundingRectangle
             if ($rect.Left -ge $inspectorLeft - 1 -and $rect.Right -le $inspectorRight + 1 -and
-                $rect.Top -ge $window.Y + 61 -and $rect.Bottom -le $window.Y + $window.Height - 34) {
+                $rect.Top -ge $window.Y + 68 -and $rect.Bottom -le $window.Y + $window.Height - 34) {
                 return $element
             }
         }
@@ -109,7 +109,8 @@ function Click-BookInspector([string] $Key) {
 
 function Set-BookNumber([string] $Key, [string] $Value) {
     Click-BookInspector $Key
-    Press-NativeKey $script:window 65 17
+    Press-NativeKey $script:window 36
+    Press-NativeKey $script:window 35 16
     [GrideliumNative]::TypeText($Value)
     Press-NativeKey $script:window 13
     Start-Sleep -Milliseconds 85
@@ -159,12 +160,12 @@ function Pick-WorkshopPage([int] $Page) {
 }
 
 function Get-QuickFormControl([string] $Key) {
-    $footer = Require-NativeElement $script:window (T 'WORK_BACK') -Interactive
+    $footer = Require-NativeElement $script:window (T 'WORK_OPEN_EDITOR') -Interactive
     $bounds = $footer.Current.BoundingRectangle
     $label = T $Key
     $top = (Get-NativeClient $script:window).Y + 112
     $scrollX = [int]($bounds.Left + 50)
-    $scrollY = [int]($bounds.Top - 130)
+    $scrollY = [int]($bounds.Top - 55)
     Scroll-NativeAt $script:window $scrollX $scrollY 15
     Start-Sleep -Milliseconds 150
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
@@ -172,7 +173,7 @@ function Get-QuickFormControl([string] $Key) {
         $direction = -2
         if ($control) {
             $rect = $control.Current.BoundingRectangle
-            if ($rect.Top -ge $top -and $rect.Bottom -le $bounds.Top - 108) { return $control }
+            if ($rect.Top -ge $top -and $rect.Bottom -le $bounds.Top - 10) { return $control }
             if ($rect.Top -lt $top) { $direction = 2 }
         }
         Scroll-NativeAt $script:window $scrollX $scrollY $direction
@@ -182,14 +183,16 @@ function Get-QuickFormControl([string] $Key) {
 }
 
 function Set-QuickPuzzleCode([string] $Value) {
-    Click-NativeElement $script:window (Get-QuickFormControl 'PUZZLE_CODE')
-    Press-NativeKey $script:window 65 17
-    [GrideliumNative]::TypeText($Value)
+    $null = Get-QuickFormControl 'PUZZLE_CODE'
+    Field-Text 'PUZZLE_CODE' $Value
 }
 
 function Go-PreviewPage([int] $Page) {
     Field-Text 'PAGE' "$Page"
     Press-NativeKey $script:window 13
+    $client = Get-NativeClient $script:window
+    # Подсказка поля номера может закрыть край листа на снимке.
+    [GrideliumNative]::SetCursorPos(($client.X + 4), ($client.Y + 4)) | Out-Null
     Start-Sleep -Milliseconds 100
 }
 
@@ -251,7 +254,7 @@ function Test-WorkshopR5 {
     Go-PreviewPage 3
     Photo 'r5-16-answers'
     Save-WorkshopPdf 'r5-decorated-with-answers.pdf'
-    Click-Key 'WORK_RETURN_EDITOR'
+    Click-Key 'BACK'
     $null = Save-WorkshopBook $owner
     Write-Host 'PASS automatic two-page layout, duplex preview, 12x12 and 16x16 PDFs, book and decorative catalog'
 }
@@ -269,7 +272,7 @@ function Test-Workshop {
     $firstMission = Start-Mission $owner (Mission-Id 1) 'EASY'
     $null = Win-Mission $owner $firstMission 760
     Return-ToMissionMap
-    Click-Key 'CAMPAIGN_CHAPTERS'
+    Click-Key 'BACK'
     Click-Key 'MENU'
     $freeBefore = Read-Player $owner
     $campaignPath = Join-Path $data "profiles/$owner/campaign.gsv"
@@ -437,10 +440,10 @@ function Test-Workshop {
         Photo "r4-preview-answer-$page"
     }
     Save-WorkshopPdf 'r4-with-answers.pdf'
-    Click-Key 'WORK_RETURN_EDITOR'
+    Click-Key 'BACK'
     $null = Save-WorkshopBook $owner
-    Click-Key 'BK_BACK'
-    Click-Key 'WORK_BACK'
+    Click-Key 'BACK'
+    Click-Key 'BACK'
     Click-Key 'MENU'
 
     Click-Key 'STATISTICS'

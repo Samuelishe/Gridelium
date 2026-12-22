@@ -70,6 +70,7 @@ if(GRIDELIUM_BUILD_GODOT)
         src/godot/campaign.cpp
         src/godot/players.cpp
         src/godot/register_types.cpp
+        src/godot/shell.cpp
         src/godot/workshop.cpp
     )
     gridelium_configure_cpp(gridelium_extension)

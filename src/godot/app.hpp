@@ -28,9 +28,11 @@ class BaseButton;
 class Button;
 class CheckButton;
 class FileDialog;
+class Font;
 class InputEventMouseMotion;
 class Label;
 class LineEdit;
+class LinkButton;
 class OptionButton;
 class VBoxContainer;
 }
@@ -53,18 +55,18 @@ protected:
 private:
     friend class BookEditor;
     enum class Screen {
-        Menu, Setup, Game, Pause, Victory, Settings, Workshop, About, Profiles, Statistics,
+        Menu, Setup, Game, Pause, Victory, Settings, Workshop, Profiles, Statistics,
         CampaignIntro, Chapters, Missions, Mission, Rankings, WorkshopHome, BookLibrary, BookEdit, BookPreview
     };
     enum class Command {
-        Play, Continue, Workshop, Settings, About, Quit, Menu, BackToSetup,
+        Play, Continue, Workshop, Settings, Quit, Back, Home,
         Generate, Random, Advanced, Resume, SaveSettings, OpenData, Export, Print,
         Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
         ProfileSaveName, ProfileCancelName, CopyCode,
-        Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignChapters, CampaignMap,
-        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRankingBack, CampaignRetrySave, CancelGeneration,
+        Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignMap,
+        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration,
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
-        BookDuplicate, BookDelete, BookQuickEdit, BookPreviewBack, BookQuickCancel
+        BookDuplicate, BookDelete, BookQuickEdit, BookQuickCancel
     };
     enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause, Fit };
     struct Target {
@@ -127,6 +129,13 @@ private:
                          std::optional<std::uint64_t> previous_puzzle = {}, Format format = Format::Classic);
     void cancel_generation();
     void collect_generation();
+    void menu_form();
+    void layout_menu();
+    void draw_menu();
+    void build_navigation();
+    void navigate_back();
+    void go_home();
+    void select_settings_tab(int index);
     void start_puzzle();
     void start_mission(const MissionRequest& request, Puzzle puzzle);
     void enter_campaign_play(Session next, std::string id, std::string mission_id,
@@ -187,6 +196,12 @@ private:
     void enter_print_page(const godot::String& value);
     void build_print_preview_controls();
     void layout_print_preview();
+    [[nodiscard]] godot::Rect2 print_view() const;
+    [[nodiscard]] godot::Rect2 print_spread() const;
+    [[nodiscard]] bool print_is_spread() const;
+    void change_print_zoom(int direction);
+    void zoom_print_at(float factor, godot::Vector2 anchor);
+    bool handle_preview_input(const godot::Ref<godot::InputEvent>& event);
     bool handle_preview_key(const godot::Ref<godot::InputEventKey>& key);
     void change_print_sides(int index);
     void choose_answer(bool checked);
@@ -228,7 +243,7 @@ private:
     godot::String assistance_name(AssistPreset preset) const;
     godot::String difficulty_name(Difficulty difficulty) const;
     godot::String format_name(Format format) const;
-    godot::VBoxContainer* new_column(float width, bool centered = false, bool fixed_actions = false);
+    godot::VBoxContainer* new_column(float width, bool fixed_actions = false);
     godot::Label* label(godot::VBoxContainer* parent, const godot::String& name, int size, bool subdued = false);
     godot::Button* button(godot::Control* parent, const char* key, Command command, bool primary = false);
     godot::Button* action_button(godot::Control* parent, const char* key, bool primary);
@@ -240,7 +255,6 @@ private:
     void create_theme();
 
     void draw_background();
-    void draw_cover();
     void draw_board();
     void draw_grid();
     void update_grid_view();
@@ -356,11 +370,24 @@ private:
     godot::String workshop_code;
 
     godot::Ref<godot::Theme> ui_theme;
+    godot::Ref<godot::Font> display_font;
+    godot::Ref<godot::Texture2D> menu_art;
+    godot::Ref<godot::Texture2D> menu_mark;
+    godot::Control* navigation = nullptr;
+    godot::Label* menu_title = nullptr;
+    godot::Label* greeting = nullptr;
+    godot::LinkButton* player_link = nullptr;
+    std::vector<godot::Button*> menu_items;
+    godot::Button* menu_rankings = nullptr;
+    godot::Button* menu_statistics = nullptr;
+    std::array<godot::Control*, 6> settings_pages{};
+    std::array<godot::Button*, 6> settings_tabs{};
+    godot::Button* settings_apply = nullptr;
+    int settings_tab = 0;
     godot::VBoxContainer* column = nullptr;
     godot::VBoxContainer* form_actions = nullptr;
     godot::Control* form_frame = nullptr;
     float form_width = 0;
-    bool form_centered = false;
     godot::VBoxContainer* advanced = nullptr;
     godot::CheckButton* advanced_toggle = nullptr;
     godot::OptionButton* difficulty_option = nullptr;
@@ -376,6 +403,15 @@ private:
     godot::CheckButton* highlight_toggle = nullptr;
     godot::CheckButton* paper_answer = nullptr;
     godot::Control* print_preview_controls = nullptr;
+    godot::Control* print_clip = nullptr;
+    godot::Control* print_footer = nullptr;
+    godot::Control* print_canvas = nullptr;
+    godot::Button* print_zoom_out = nullptr;
+    godot::Button* print_zoom_in = nullptr;
+    godot::Button* print_fit = nullptr;
+    float print_zoom = 1.0f;
+    godot::Vector2 print_pan{};
+    bool print_panning = false;
     godot::Button* previous_page_button = nullptr;
     godot::Button* next_page_button = nullptr;
     godot::LineEdit* print_page_field = nullptr;

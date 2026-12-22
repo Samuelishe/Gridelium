@@ -44,6 +44,7 @@ public:
     void draw();
     bool input(const godot::Ref<godot::InputEvent>& event);
     void process();
+    void cancel_pointer();
     const book::Book& current() const;
     bool dirty() const;
     void mark_saved(std::string id, std::string name);
@@ -126,6 +127,8 @@ private:
     Difficulty new_difficulty = Difficulty::Easy;
     Format new_format = Format::Classic;
     std::optional<Drag> drag;
+    bool space_pan = false;
+    bool middle_drag = false;
     std::optional<Job> job;
     double zoom = 1;
     godot::Vector2 pan;

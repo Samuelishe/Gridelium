@@ -116,9 +116,6 @@ bool GrideliumApp::handle_campaign_command(Command command) {
         show(Screen::Chapters);
         break;
     }
-    case Command::CampaignChapters:
-        show(Screen::Chapters);
-        break;
     case Command::CampaignMap: {
         const bool tutorial = tutorial_playing;
         if (return_to_campaign_map()) {
@@ -163,9 +160,6 @@ bool GrideliumApp::handle_campaign_command(Command command) {
         show(Screen::Rankings);
         break;
     }
-    case Command::CampaignRankingBack:
-        show(ranking_from_mission ? Screen::Mission : Screen::Menu);
-        break;
     default:
         return false;
     }
@@ -173,17 +167,15 @@ bool GrideliumApp::handle_campaign_command(Command command) {
 }
 
 void GrideliumApp::campaign_intro() {
-    column = new_column(520, false, true);
+    column = new_column(520, true);
     label(column, text("CAMPAIGN_WELCOME"), 29);
     label(column, text("CAMPAIGN_TUTORIAL_DESC"), 19, true);
     button(column, "CAMPAIGN_TUTORIAL", Command::CampaignTutorial, true)->grab_focus();
     button(column, "CAMPAIGN_SKIP", Command::CampaignSkip);
-    button(form_actions, "MENU", Command::Menu);
 }
 
 void GrideliumApp::chapters_form() {
-    column = new_column(675, false, true);
-    button(form_actions, "MENU", Command::Menu);
+    column = new_column(675, true);
     if (!player_store) {
         label(column, text("DATA_ERROR"), 20);
         return;
@@ -240,8 +232,7 @@ void GrideliumApp::campaign_pick_chapter(int index) {
 }
 
 void GrideliumApp::missions_form() {
-    column = new_column(820, false, true);
-    button(form_actions, "CAMPAIGN_CHAPTERS", Command::CampaignChapters);
+    column = new_column(820, true);
     const auto* chapter = campaign::find_chapter(selected_chapter_id);
     if (!chapter || !player_store) {
         label(column, text("DATA_ERROR"), 20);
@@ -339,8 +330,7 @@ void GrideliumApp::campaign_pick_mission(int number) {
 }
 
 void GrideliumApp::mission_form() {
-    column = new_column(640, false, true);
-    button(form_actions, "CAMPAIGN_MAP", Command::CampaignMap);
+    column = new_column(640, true);
     const auto* chapter = campaign::find_chapter(selected_chapter_id);
     const auto* mission = campaign::find_mission(selected_mission_id);
     if (!chapter || !mission || !player_store) {
@@ -428,15 +418,13 @@ void GrideliumApp::campaign_pick_preset(int index) {
 }
 
 void GrideliumApp::campaign_victory() {
-    column = new_column(620, true, true);
-    auto* map = button(form_actions, "CAMPAIGN_MAP", Command::CampaignMap, mission_result.has_value());
+    column = new_column(620, true);
     label(column, text("VICTORY"), 40);
     if (!mission_result) {
         label(column, text("MISSION_UNSAVED"), 18, true);
         button(form_actions, "MISSION_RETRY_SAVE", Command::CampaignRetrySave, true)->grab_focus();
         return;
     }
-    map->grab_focus();
     const auto& record = *mission_result;
     const auto* chapter = campaign::chapter_for(record.mission_id);
     const auto* mission = campaign::find_mission(record.mission_id);
@@ -475,8 +463,7 @@ void GrideliumApp::campaign_victory() {
 }
 
 void GrideliumApp::rankings_form() {
-    column = new_column(745, false, true);
-    button(form_actions, ranking_from_mission ? "BACK" : "MENU", Command::CampaignRankingBack);
+    column = new_column(745, true);
     if (!player_store) {
         label(column, text("DATA_ERROR"), 20);
         return;

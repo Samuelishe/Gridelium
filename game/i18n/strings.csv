@@ -8,7 +8,6 @@ QUIT,Quit,Выход
 MENU,Main menu,Главное меню
 BACK,Back,Назад
 GAME_TITLE,Gridelium,Gridelium
-TAGLINE,Classic Sudoku,Классическое судоку
 SETUP_TITLE,New puzzle,Новая головоломка
 DIFFICULTY,Difficulty,Сложность
 EASY,Easy,Легко
@@ -97,7 +96,7 @@ PDF_ERROR,Couldn't write the PDF.,Не удалось записать PDF.
 PRINT_OK,Document sent to the printer.,Документ отправлен на принтер.
 PRINT_ERROR,Printing is unavailable or failed.,Печать недоступна или завершилась ошибкой.
 PREVIEW_EMPTY,Generate a puzzle to preview the sheet.,Создайте задачу для предпросмотра листа.
-TECH_BUILD,R5 · Preview build,R5 · Техническая сборка
+TECH_BUILD,R6 · Preview build,R6 · Техническая сборка
 LICENSE,Gridelium · 0BSD / Godot · MIT,Gridelium · 0BSD / Godot · MIT
 PROFILES,Players,Игроки
 PROFILE_ACTIVE,Player,Игрок
@@ -366,3 +365,13 @@ WORK_BLANK_REVERSE,Blank back,Пустая оборотная сторона
 WORK_PRINT_JOB,"Pages per copy: {pages}. Copies: {copies}. Total sheets: {sheets}. Print?","Страниц в копии: {pages}. Копий: {copies}. Всего листов: {sheets}. Печатать?"
 WORK_DUPLEX_UNSUPPORTED,The driver rejected the requested sides. Choose another mode or printer.,Драйвер отклонил режим печати. Выберите другой режим или принтер.
 WORK_SMALL_LAYOUT,Cells are {size} mm wide. Try 1 or 2 puzzles per page for pencil solving.,Ширина клетки {size} мм. Для решения карандашом попробуйте 1 или 2 задачи на странице.
+GREETING,Hello,Привет
+TAB_DISPLAY,Display,Экран
+TAB_INTERFACE,Interface,Интерфейс
+TAB_CONTROLS,Controls,Управление
+TAB_SOUND,Sound,Звук
+TAB_DATA,Data,Данные
+PREVIEW_PAN_HINT,Drag the sheet · Scroll to zoom,Перетащите лист · Колесо меняет масштаб
+EDITOR_PAN_HINT,Middle drag or Space + drag,СКМ или пробел + ЛКМ
+LEAVE_ATTEMPT,Leave attempt,Отложить попытку
+BK_SAVE_SHORT,Save,Сохранить

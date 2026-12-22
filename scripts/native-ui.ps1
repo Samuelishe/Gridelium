@@ -385,7 +385,7 @@ function Find-NativeElement([IntPtr] $Window, [string] $Name, [int] $TimeoutMs=3
                 $currentName = [string]$current.Name
                 if ($currentName -ne $Name -and -not $currentName.StartsWith($Name + ': ')) { continue }
                 if ($current.ControlType.ProgrammaticName -notmatch
-                    'ControlType\.(Button|CheckBox|ComboBox|Document|Edit|MenuItem|RadioButton|ListItem)$') { continue }
+                    'ControlType\.(Button|CheckBox|ComboBox|Document|Edit|Hyperlink|MenuItem|RadioButton|ListItem)$') { continue }
             }
             return $element
         }

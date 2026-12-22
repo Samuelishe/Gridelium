@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 using namespace godot;
 
@@ -24,11 +23,10 @@ namespace {
 const Color field_a = Color::hex(0xf5f0e2ff);
 const Color field_b = Color::hex(0xe8e5d6ff);
 const Color cream = Color::hex(0xf4eee0ff);
-const Color subtle = Color::hex(0xa6bbb7ff);
-const Color mint = Color::hex(0x9bd5b9ff);
+const Color subtle = Color::hex(0xc9b29aff);
+const Color mint = Color::hex(0xe1b281ff);
 const Color copper = Color::hex(0xf0bd86ff);
-const Color deep = Color::hex(0x193437ff);
-const Color slate = Color::hex(0x416266ff);
+const Color slate = Color::hex(0x805c3fff);
 const Color errors = Color::hex(0xb3413bff);
 const Color focus = Color::hex(0x287963ff);
 
@@ -55,8 +53,8 @@ BoardColors board_colors(campaign::Theme theme) {
         return {Color{"fff4df"}, Color{"e4e0f6"}, Color{"232047"}, Color{"8b82c3"},
                 Color{"f2d1a5"}, Color{"e7c9a5"}, Color{"9b89ad"}, Color{"55447e"}};
     default:
-        return {field_a, field_b, Color{"173236"}, Color{"587673"}, Color{"c3dfcb"},
-                Color{"bbd9c2"}, Color{"9baaa0"}, Color{"335049"}};
+        return {field_a, field_b, Color{"473020"}, Color{"966b42"}, Color{"e9d2b0"},
+                Color{"edd2a6"}, Color{"b39a79"}, Color{"624533"}};
     }
 }
 
@@ -122,85 +120,27 @@ void GrideliumApp::draw_centered(const String& title, const Rect2& rect, int siz
 
 void GrideliumApp::draw_background() {
     const auto size = get_size();
-    for (int band = 0; band < 36; ++band) {
-        const float fraction = static_cast<float>(band) / 36.0f;
-        draw_rect(Rect2(0, size.y * fraction, size.x, std::ceil(size.y / 36.0f) + 1),
-            Color{"112a2f"}.lerp(Color{"091b21"}, fraction));
+    for (int band = 0; band < 32; ++band) {
+        const float fraction = static_cast<float>(band) / 32.0f;
+        draw_rect(Rect2(0, size.y * fraction, size.x, std::ceil(size.y / 32.0f) + 1),
+            Color{"2b1d16"}.lerp(Color{"170e0b"}, fraction));
     }
-    for (float x = 18; x < size.x; x += 32) {
-        for (float y = 18; y < size.y; y += 32) {
-            draw_circle(Vector2(x, y), 0.8, Color(0.48, 0.68, 0.64, 0.16));
-        }
-    }
-}
-
-void GrideliumApp::draw_cover() {
-    const auto window = get_size();
-    const float scale = std::min(window.x * 0.41f, window.y * 0.77f);
-    const Vector2 hub(window.x * 0.73f, window.y * 0.49f);
-    const Color line(0.51, 0.74, 0.68, 0.21);
-    draw_circle(hub, scale * 0.50f, Color(0.14, 0.27, 0.26, 0.78));
-    draw_circle(hub, scale * 0.44f, Color(0.16, 0.30, 0.29, 0.60));
-    for (int orbit = 0; orbit < 4; ++orbit) {
-        draw_arc(hub, scale * (0.52f + orbit * 0.037f), orbit * 0.36f,
-            5.35f + orbit * 0.23f, 100, line, 1.15, true);
-    }
-    for (int i = 0; i < 24; ++i) {
-        const float angle = i * std::numbers::pi_v<float> / 12.0f;
-        const Vector2 direction(std::cos(angle), std::sin(angle));
-        draw_line(hub + direction * scale * 0.52f, hub + direction * scale * 0.56f, line, 1, true);
-    }
-
-    const float squares = scale * 0.63f;
-    const auto top_left = hub - Vector2(squares, squares) * 0.5f;
-    const float gap = squares * 0.017f;
-    const float unit = squares / 3.0f;
-    const std::array<int, 9> numbers{0, 7, 0, 2, 0, 9, 0, 4, 0};
-    for (int i = 0; i < 9; ++i) {
-        const auto xy = top_left + Vector2(unit * (i % 3), unit * (i / 3));
-        const Rect2 tile(xy, Vector2(unit - gap, unit - gap));
-        const bool accent = i == 5;
-        fill_panel(tile, accent ? copper : Color{"234641"}, accent ? copper : Color{"51746b"}, 10);
-        if (numbers[i] != 0) {
-            draw_centered(digit_string(numbers[i]), tile, static_cast<int>(unit * 0.53f), accent ? deep : mint);
-        } else {
-            draw_circle(tile.get_center(), 2.25f, Color{"638c80"});
-        }
-    }
-    draw_circle(hub + Vector2(-scale * 0.43f, -scale * 0.35f), 4, copper);
-    draw_circle(hub + Vector2(scale * 0.40f, scale * 0.36f), 5, mint);
 }
 
 void GrideliumApp::_draw() {
     draw_background();
+    if (screen == Screen::Menu) {
+        draw_menu();
+        return;
+    }
     if (screen == Screen::Game) {
         draw_board();
         return;
     }
-    if (screen == Screen::BookEdit) return;
-    if (screen == Screen::Workshop || screen == Screen::BookPreview) {
-        draw_workshop();
-    } else if (screen == Screen::Menu || screen == Screen::Setup || screen == Screen::Settings ||
-        screen == Screen::Profiles || screen == Screen::About) {
-        draw_cover();
-    }
-    if (screen == Screen::Pause || screen == Screen::Victory) {
-        const auto size = get_size();
-        const Vector2 hub(size.x * 0.68f, size.y * 0.55f);
-        draw_arc(hub, size.y * 0.34f, -1.0f, 4.8f, 88, Color(0.54, 0.78, 0.68, 0.23), 1, true);
-        draw_arc(hub, size.y * 0.37f, -0.79f, 5.3f, 88, Color(0.54, 0.78, 0.68, 0.17), 1, true);
-        return;
-    }
-    const float left = std::max(48.0f, (get_size().x - 1088.0f) * 0.5f);
+    if (screen == Screen::BookEdit || screen == Screen::Pause || screen == Screen::Victory) return;
+    const bool paper_view = screen == Screen::Workshop || screen == Screen::BookPreview;
     const char* heading = "GAME_TITLE";
     switch (screen) {
-    case Screen::Menu: {
-        const float scale = std::clamp(get_size().y / 720.0f, 0.70f, 1.0f);
-        draw_text_at(text("TAGLINE"), Vector2(left, 116 * scale), scaled_font(24, scale), mint);
-        draw_text_at(text("GAME_TITLE"), Vector2(left - 4, 216 * scale), scaled_font(90, scale), cream);
-        draw_line(Vector2(left, 240 * scale), Vector2(left + 88 * scale, 240 * scale), copper, 3, true);
-        return;
-    }
     case Screen::Setup: heading = "SETUP_TITLE"; break;
     case Screen::Settings: heading = "SETTINGS"; break;
     case Screen::WorkshopHome: heading = "WORKSHOP"; break;
@@ -214,10 +154,14 @@ void GrideliumApp::_draw() {
     case Screen::Missions: heading = "CAMPAIGN_MAP"; break;
     case Screen::Mission: heading = "MISSION_DETAILS"; break;
     case Screen::Rankings: heading = "RANKINGS"; break;
-    case Screen::About: heading = "ABOUT"; break;
     default: break;
     }
-    draw_text_at(text(heading), Vector2(left, 82), 44, cream);
+    if (paper_view && form_frame) {
+        draw_text_at(text(heading), Vector2(form_frame->get_position().x, 93), 34, cream);
+    } else {
+        const float title_y = form_frame ? std::max(15.0f, form_frame->get_position().y - 70.0f) : 15.0f;
+        draw_centered(text(heading), Rect2(130, title_y, std::max(1.0f, get_size().x - 260), 58), 37, cream);
+    }
 }
 
 Format GrideliumApp::board_format() const {
@@ -393,8 +337,8 @@ void GrideliumApp::draw_target(const Target& target, const String& title, float 
     const bool hovered = enabled && target.bounds.has_point(pointer);
     const bool pressed = enabled && press && !press->dragging && press->target.kind == target.kind &&
         press->target.digit == target.digit && hovered;
-    const auto fill = active ? Color{"356c61"} : pressed ? Color{"3a6259"} :
-        hovered ? Color{"284c4e"} : enabled ? Color{"1a373c"} : Color{"102a30"};
+    const auto fill = active ? Color{"7f5233"} : pressed ? Color{"301c13"} :
+        hovered ? Color{"523622"} : enabled ? Color{"38251b"} : Color{"261912"};
     fill_panel(target.bounds, fill, hovered || active ? mint : slate, 9);
     const int size = scaled_font(target.kind == TargetKind::Digit ? 28 : 17, scale);
     const auto color = enabled ? cream : subtle.darkened(0.42f);
@@ -457,7 +401,7 @@ void GrideliumApp::draw_grid() {
             }
         }
         if (id == selected) {
-            canvas.draw_rect(square.grow(-2.0f), Color{"3b8e71"}, false, 2.5f);
+            canvas.draw_rect(square.grow(-2.0f), Color{"9e6b37"}, false, 2.5f);
         }
         if (id == effect_cell && pulse > 0 &&
             (effect == Feedback::CheckCorrect || effect == Feedback::CheckWrong || effect == Feedback::Revealed)) {
@@ -582,7 +526,7 @@ void GrideliumApp::draw_board() {
             ? layout.rail.position + Vector2(0, 460 * scale) : pointer + Vector2(15, 12) * scale;
         const Rect2 chip(Vector2(std::clamp(position.x, 0.0f, std::max(0.0f, get_size().x - size.x)),
             std::clamp(position.y, 0.0f, std::max(0.0f, get_size().y - size.y))), size);
-        fill_panel(chip, Color{"294b49"}, mint, 7);
+        fill_panel(chip, Color{"523522"}, mint, 7);
         draw_centered(title, chip, scaled_font(17, scale), cream);
     }
 }
@@ -644,16 +588,21 @@ void GrideliumApp::_input(const Ref<InputEvent>& event) {
     if (file_dialog || pause_ui_pending) {
         return;
     }
-    if (screen == Screen::BookEdit) {
-        if (book_editor.input(event)) get_viewport()->set_input_as_handled();
-        return;
-    }
-    const Ref<InputEventKey> key = event;
-    if (key.is_valid() && handle_preview_key(key)) {
+    if (screen == Screen::BookEdit && book_editor.input(event)) {
         get_viewport()->set_input_as_handled();
         return;
     }
+    if ((screen == Screen::Workshop || screen == Screen::BookPreview) && handle_preview_input(event)) {
+        get_viewport()->set_input_as_handled();
+        return;
+    }
+    const Ref<InputEventKey> key = event;
     if (key.is_valid() && key->is_pressed() && !key->is_echo()) {
+        if (key->get_keycode() == KEY_ESCAPE && screen != Screen::Game && screen != Screen::Pause) {
+            get_viewport()->set_input_as_handled();
+            navigate_back();
+            return;
+        }
         handle_key(key);
     }
     if (screen != Screen::Game || !session) {

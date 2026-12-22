@@ -1,5 +1,8 @@
 #include "app.hpp"
 
+#include <godot_cpp/classes/input_event_mouse_button.hpp>
+#include <godot_cpp/classes/input_event_mouse_motion.hpp>
+
 #include "../platform/book_output.hpp"
 
 #include <godot_cpp/classes/button.hpp>
@@ -111,7 +114,6 @@ bool GrideliumApp::handle_workshop_command(Command command) {
     case Command::BookDelete:
         handle_library_action(command);
         break;
-    case Command::BookPreviewBack: show(Screen::BookEdit); break;
     case Command::Export: open_export_dialog(); break;
     case Command::Print: print_requested = true; break;
     default: return false;
@@ -120,15 +122,14 @@ bool GrideliumApp::handle_workshop_command(Command command) {
 }
 
 void GrideliumApp::workshop_home() {
-    column = new_column(540, false, true);
+    column = new_column(540, true);
     button(column, "WORK_QUICK", Command::QuickPrint, true)->grab_focus();
     button(column, "WORK_EDITOR", Command::BookNew);
     button(column, "WORK_LIBRARY", Command::BookLibrary);
-    button(form_actions, "MENU", Command::Menu);
 }
 
 void GrideliumApp::quick_print_form() {
-    column = new_column(420, false, true);
+    column = new_column(420, true);
     print_answer = quick_answers;
     auto* first_row = memnew(HBoxContainer);
     first_row->add_theme_constant_override("separation", 8);
@@ -189,7 +190,6 @@ void GrideliumApp::quick_print_form() {
     form_actions->add_child(output);
     export_button = button(output, "EXPORT", Command::Export);
     print_button = button(output, "PRINT", Command::Print);
-    button(form_actions, "WORK_BACK", Command::WorkshopBack);
     build_print_preview_controls();
     const auto changed = callable_mp(this, &GrideliumApp::queue_quick_book).unbind(1);
     quick_pages_field->connect("text_changed", changed);
@@ -332,8 +332,7 @@ void GrideliumApp::open_book(book::Book book, bool dirty) {
 }
 
 void GrideliumApp::book_library_form() {
-    column = new_column(620, false, true);
-    button(form_actions, "WORK_BACK", Command::WorkshopBack);
+    column = new_column(620, true);
     if (!player_store) {
         label(column, text("DATA_ERROR"), 18, true);
         return;
@@ -464,7 +463,7 @@ void GrideliumApp::preview_book() {
 }
 
 void GrideliumApp::book_preview_form() {
-    column = new_column(420, false, true);
+    column = new_column(420, true);
     label(column, String::utf8(book_editor.current().name.c_str()), 24);
     paper_answer = toggle(column, "INCLUDE_ANSWER", print_answer);
     paper_answer->connect("toggled", callable_mp(this, &GrideliumApp::choose_answer));
@@ -473,7 +472,6 @@ void GrideliumApp::book_preview_form() {
     form_actions->add_child(output);
     export_button = button(output, "EXPORT", Command::Export, true);
     print_button = button(output, "PRINT", Command::Print);
-    button(form_actions, "WORK_RETURN_EDITOR", Command::BookPreviewBack);
     build_print_preview_controls();
     update_print_preview();
 }
@@ -504,7 +502,7 @@ void GrideliumApp::select_print_page(int page) {
             caption += String::utf8(" · ") + text(print_page % 2 == 0 ? "WORK_FRONT" : "WORK_REVERSE");
         }
         print_side_label->set_text(caption);
-        queue_redraw();
+        layout_print_preview();
     }
 }
 
@@ -563,6 +561,35 @@ void GrideliumApp::build_print_preview_controls() {
     print_preview_controls->set_focus_mode(FOCUS_CLICK);
     print_preview_controls->set_mouse_filter(MOUSE_FILTER_PASS);
     add_child(print_preview_controls);
+    print_zoom = 1.0f;
+    print_pan = {};
+    print_clip = memnew(Control);
+    print_clip->set_clip_contents(true);
+    print_clip->set_mouse_filter(MOUSE_FILTER_PASS);
+    print_clip->set_tooltip_text(text("PREVIEW_PAN_HINT"));
+    print_preview_controls->add_child(print_clip);
+    print_canvas = memnew(Control);
+    print_canvas->set_mouse_filter(MOUSE_FILTER_IGNORE);
+    print_clip->add_child(print_canvas);
+    print_canvas->connect("draw", callable_mp(this, &GrideliumApp::draw_workshop));
+    auto* footer = memnew(HBoxContainer);
+    print_footer = footer;
+    footer->add_theme_constant_override("separation", 6);
+    print_preview_controls->add_child(footer);
+    const auto zoom_action = [&](const char* key, const String& title, int direction) {
+        auto* item = action_button(footer, key, false);
+        item->set_text(title);
+        item->set_accessibility_name(text(key));
+        item->set_tooltip_text(text(key));
+        item->set_theme_type_variation("CompactButton");
+        item->add_theme_font_size_override("font_size", 15);
+        item->set_custom_minimum_size({32, 32});
+        item->connect("pressed", callable_mp(this, &GrideliumApp::change_print_zoom).bind(direction));
+        return item;
+    };
+    print_zoom_out = zoom_action("BK_ZOOM_OUT", String::utf8("−"), -1);
+    print_zoom_in = zoom_action("BK_ZOOM_IN", "+", 1);
+    print_fit = zoom_action("BK_FIT", text("BK_FIT"), 0);
     previous_page_button = action_button(print_preview_controls, "WORK_PREVIOUS_PAGE", false);
     next_page_button = action_button(print_preview_controls, "WORK_NEXT_PAGE", false);
     previous_page_button->set_text(String::utf8("‹"));
@@ -571,6 +598,7 @@ void GrideliumApp::build_print_preview_controls() {
                                      std::pair{next_page_button, "WORK_NEXT_PAGE"}}) {
         node->set_accessibility_name(text(title));
         node->set_tooltip_text(text(title));
+        node->set_theme_type_variation("CompactButton");
         node->set_custom_minimum_size({36, 43});
     }
     previous_page_button->connect("pressed", callable_mp(this, &GrideliumApp::move_print_page).bind(-1));
@@ -580,9 +608,14 @@ void GrideliumApp::build_print_preview_controls() {
     print_page_field->set_accessibility_name(text("PAGE"));
     print_page_field->set_tooltip_text(text("WORK_GO_TO_PAGE"));
     print_page_field->connect("text_submitted", callable_mp(this, &GrideliumApp::enter_print_page));
-    print_preview_controls->add_child(print_page_field);
+    print_page_field->add_theme_constant_override("minimum_character_width", 2);
+    print_page_field->set_custom_minimum_size({57, 34});
+    footer->add_child(print_page_field);
+    footer->move_child(print_page_field, 0);
     print_page_count = memnew(Label);
-    print_preview_controls->add_child(print_page_count);
+    print_page_count->set_custom_minimum_size({45, 0});
+    footer->add_child(print_page_count);
+    footer->move_child(print_page_count, 1);
     print_side_label = memnew(Label);
     print_side_label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
     print_preview_controls->add_child(print_side_label);
@@ -603,17 +636,28 @@ void GrideliumApp::layout_print_preview() {
                                 std::max(1.0f, window.y - top - 20));
     print_preview_controls->set_position({left, top});
     print_preview_controls->set_size(extent);
+    const auto view = print_view();
+    print_clip->set_position(view.position);
+    print_clip->set_size(view.size);
+    print_clip->set_default_cursor_shape(print_panning ? CURSOR_DRAG : print_zoom > 1.0f ? CURSOR_CAN_DROP : CURSOR_ARROW);
+
+    const auto visible = print_spread().intersection(view);
     constexpr float arrow_width = 36;
-    const float arrow_y = extent.y * 0.5f - 36;
-    previous_page_button->set_position({0, arrow_y});
-    next_page_button->set_position({extent.x - arrow_width, arrow_y});
+    const float arrow_y = visible.get_center().y - 22;
+    previous_page_button->set_position({std::max(0.0f, visible.position.x - arrow_width - 8), arrow_y});
+    next_page_button->set_position({std::min(extent.x - arrow_width, visible.get_end().x + 8), arrow_y});
     previous_page_button->set_size({arrow_width, 43});
     next_page_button->set_size({arrow_width, 43});
-    print_page_field->set_position({extent.x * 0.5f - 52, extent.y - 39});
-    print_page_field->set_size({52, 34});
-    print_page_count->set_position({extent.x * 0.5f + 8, extent.y - 36});
+
+    const auto footer_size = print_footer->get_combined_minimum_size();
+    print_footer->set_position({std::round((extent.x - footer_size.x) * 0.5f), extent.y - footer_size.y});
+    print_footer->set_size(footer_size);
+    print_zoom_out->set_disabled(print_zoom <= 1.0f);
+    print_zoom_in->set_disabled(print_zoom >= 3.0f);
+    print_fit->set_disabled(print_zoom <= 1.0f);
     print_side_label->set_position({0, 0});
     print_side_label->set_size({extent.x, 24});
+    print_canvas->queue_redraw();
     queue_redraw();
 }
 
@@ -624,8 +668,8 @@ void GrideliumApp::update_print_preview() {
     print_texture.unref();
     reverse_texture.unref();
     const bool ready = !print_ink.pages.empty();
-    for (auto* control : std::array<Control*, 5>{previous_page_button, next_page_button, print_page_field,
-                                                 print_page_count, print_side_label}) {
+    for (auto* control : std::array<Control*, 8>{previous_page_button, next_page_button, print_page_field,
+                                                 print_page_count, print_side_label, print_zoom_out, print_zoom_in, print_fit}) {
         control->set_visible(ready);
     }
     if (ready) {
@@ -648,33 +692,103 @@ void GrideliumApp::update_print_preview() {
                 .replace("{size}", String::num(cell, 1)));
         }
     }
-    queue_redraw();
+    layout_print_preview();
+}
+
+Rect2 GrideliumApp::print_view() const {
+    const auto extent = print_preview_controls->get_size();
+    return {{44, 28}, {std::max(1.0f, extent.x - 88), std::max(1.0f, extent.y - 74)}};
+}
+
+bool GrideliumApp::print_is_spread() const {
+    return !print_ink.pages.empty() && print_sides != 0 && print_view().size.x >= 470;
+}
+
+Rect2 GrideliumApp::print_spread() const {
+    const auto view = print_view();
+    const bool spread = print_is_spread();
+    const auto paper = print_ink.pages.empty() ? Vector2(210, 297)
+        : Vector2(print_ink.pages[print_page].size.width_mm, print_ink.pages[print_page].size.height_mm);
+    constexpr float gutter = 14;
+    const float page_width = spread ? (view.size.x - gutter) * 0.5f : view.size.x;
+    const auto size = (paper * std::min(page_width / paper.x, view.size.y / paper.y) * print_zoom).round();
+    const Vector2 spread_size(spread ? size.x * 2 + gutter : size.x, size.y);
+    const auto excess = (spread_size - view.size).max(Vector2{}) * 0.5f;
+    const auto pan = print_pan.clamp(-excess, excess);
+    return {(view.get_center() - spread_size * 0.5f + pan).round(), spread_size};
+}
+
+void GrideliumApp::change_print_zoom(int direction) {
+    if (!print_preview_controls || print_ink.pages.empty()) return;
+    if (direction == 0) {
+        print_zoom = 1.0f;
+        print_pan = {};
+        layout_print_preview();
+    } else {
+        zoom_print_at(direction > 0 ? 1.25f : 0.8f, print_view().get_center());
+    }
+}
+
+void GrideliumApp::zoom_print_at(float factor, Vector2 anchor) {
+    const auto previous = print_spread();
+    if (previous.size.x < 1 || previous.size.y < 1) return;
+    const auto relative = (anchor - previous.position) / previous.size;
+    print_zoom = std::clamp(print_zoom * factor, 1.0f, 3.0f);
+    print_pan = {};
+    const auto centered = print_spread();
+    print_pan = anchor - (centered.position + centered.size * relative);
+    const auto actual = print_spread();
+    print_pan = actual.get_center() - print_view().get_center();
+    layout_print_preview();
+}
+
+bool GrideliumApp::handle_preview_input(const Ref<InputEvent>& event) {
+    if (!print_clip || print_ink.pages.empty()) return false;
+    if (const Ref<InputEventKey> key = event; key.is_valid()) {
+        if (print_panning && key->is_pressed() && key->get_keycode() == KEY_ESCAPE) {
+            print_panning = false;
+            layout_print_preview();
+            return true;
+        }
+        return handle_preview_key(key);
+    }
+    if (const Ref<InputEventMouseButton> mouse = event; mouse.is_valid()) {
+        const bool inside = print_clip->get_global_rect().has_point(mouse->get_position());
+        const auto button = mouse->get_button_index();
+        if (inside && mouse->is_pressed() && !print_panning &&
+            (button == MOUSE_BUTTON_WHEEL_UP || button == MOUSE_BUTTON_WHEEL_DOWN)) {
+            zoom_print_at(button == MOUSE_BUTTON_WHEEL_UP ? 1.25f : 0.8f,
+                          mouse->get_position() - print_preview_controls->get_position());
+            return true;
+        }
+        if (button == MOUSE_BUTTON_LEFT && (print_panning || (inside && mouse->is_pressed()))) {
+            if (mouse->is_pressed()) print_preview_controls->grab_focus();
+            print_panning = mouse->is_pressed() && print_zoom > 1.0f;
+            layout_print_preview();
+            return true;
+        }
+    }
+    if (const Ref<InputEventMouseMotion> motion = event; motion.is_valid() && print_panning) {
+        print_pan += motion->get_relative();
+        print_pan = print_spread().get_center() - print_view().get_center();
+        layout_print_preview();
+        return true;
+    }
+    return false;
 }
 
 void GrideliumApp::draw_workshop() {
-    if (!print_preview_controls) {
-        return;
-    }
-    const auto region = print_preview_controls->get_rect();
-    const float width = region.size.x - 90;
-    const float height = region.size.y - 76;
-    if (width < 1 || height < 1) {
-        return;
-    }
+    if (!print_canvas) return;
     const auto count = print_ink.pages.size();
-    const auto sheet_first = print_page - print_page % 2;
-    const bool spread = count > 0 && print_sides != 0 && width >= 470;
-    const auto first = spread ? sheet_first : print_page;
-    const auto paper = count == 0 ? Vector2(210, 297)
-        : Vector2(print_ink.pages[first].size.width_mm, print_ink.pages[first].size.height_mm);
+    const bool spread = print_is_spread();
+    const auto first = spread ? print_page - print_page % 2 : print_page;
+    const auto model = print_spread();
     constexpr float gutter = 14;
-    const auto max_width = spread ? (width - gutter) / 2 : width;
-    const auto size = (paper * std::min(max_width / paper.x, height / paper.y)).round();
-    if (size.x < 1 || size.y < 1) {
-        return;
-    }
-    const float total_width = spread ? size.x * 2 + gutter : size.x;
-    auto position = Vector2(std::round(region.get_center().x - total_width / 2), region.position.y + 27);
+    Vector2 size = model.size;
+    if (spread) size.x = (size.x - gutter) * 0.5f;
+    if (size.x < 1 || size.y < 1) return;
+    auto position = model.position - print_view().position;
+    auto& canvas = *print_canvas;
     const int texture_width = size.x;
     if (count > 0 && (print_texture.is_null() || print_texture_page != first || print_texture_width != texture_width)) {
         print_texture = ink_page_texture(print_ink.pages[first], texture_width);
@@ -684,25 +798,25 @@ void GrideliumApp::draw_workshop() {
     }
     for (std::size_t index = 0; index < (spread ? 2U : 1U); ++index) {
         const Rect2 page(position, size);
-        draw_rect(Rect2(position + Vector2(6, 7), size), Color(0.0, 0.0, 0.0, 0.29f));
-        draw_rect(page, Color{"ffffff"});
+        canvas.draw_rect(Rect2(position + Vector2(6, 7), size), Color(0.0, 0.0, 0.0, 0.29f));
+        canvas.draw_rect(page, Color{"ffffff"});
         if (first + index >= count) {
-            draw_multiline_string(ThemeDB::get_singleton()->get_fallback_font(),
+            canvas.draw_multiline_string(ThemeDB::get_singleton()->get_fallback_font(),
                 Vector2(position.x + 8, page.get_center().y),
                 text(count == 0 ? "PREVIEW_EMPTY" : "WORK_BLANK_REVERSE"),
                 HORIZONTAL_ALIGNMENT_CENTER, std::max(1.0f, size.x - 16), 14, -1, Color{"4a5c5b"});
         } else if (index == 0 && print_texture.is_valid()) {
-            draw_texture_rect(print_texture, page, false);
+            canvas.draw_texture_rect(print_texture, page, false);
         } else if (index == 1) {
             if (reverse_texture.is_null()) {
                 reverse_texture = ink_page_texture(print_ink.pages[first + 1], texture_width);
             }
             if (reverse_texture.is_valid()) {
-                draw_texture_rect(reverse_texture, page, false);
+                canvas.draw_texture_rect(reverse_texture, page, false);
             }
         }
         if (spread && first + index == print_page) {
-            draw_rect(page, Color{"a4dfbe"}, false, 2);
+            canvas.draw_rect(page, Color{"d5a66c"}, false, 2);
         }
         position.x += size.x + gutter;
     }

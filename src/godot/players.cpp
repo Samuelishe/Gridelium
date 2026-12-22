@@ -148,8 +148,7 @@ void GrideliumApp::profiles_form() {
     button(column, "PROFILE_CREATE", Command::ProfileCreate);
     button(column, "PROFILE_RENAME", Command::ProfileRename);
     button(column, "PROFILE_DELETE", Command::ProfileDelete);
-    button(column, loaded_profile_id.empty() ? "QUIT" : "MENU",
-        loaded_profile_id.empty() ? Command::Quit : Command::Menu);
+    if (loaded_profile_id.empty()) button(column, "QUIT", Command::Quit);
     profile_option->grab_focus();
 }
 
@@ -267,23 +266,20 @@ void GrideliumApp::select_profile(const std::string& id, bool discard_unsaved) {
 }
 
 void GrideliumApp::statistics_form() {
-    column = new_column(640, false, true);
+    column = new_column(640, true);
     player_results.clear();
     assistance_filters.clear();
     if (!player_store) {
-        button(form_actions, "MENU", Command::Menu);
         return;
     }
     auto results = player_store->history();
     if (!results) {
         label(column, text("DATA_ERROR"), 21);
-        button(form_actions, "MENU", Command::Menu);
         return;
     }
     player_results = std::move(*results);
     if (player_results.empty()) {
         label(column, text("STATS_EMPTY"), 23);
-        button(form_actions, "MENU", Command::Menu);
         return;
     }
 
@@ -332,7 +328,6 @@ void GrideliumApp::statistics_form() {
     statistics_body = memnew(VBoxContainer);
     statistics_body->add_theme_constant_override("separation", 8);
     column->add_child(statistics_body);
-    button(form_actions, "MENU", Command::Menu);
     refresh_statistics();
     by_difficulty->grab_focus();
 }
