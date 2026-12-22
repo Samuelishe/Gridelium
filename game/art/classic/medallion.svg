@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="rim" x1=".2" y1="0" x2=".71" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#f8dc9d"/><stop offset=".25" stop-color="#bc8a49"/><stop offset=".57" stop-color="#604024"/><stop offset=".83" stop-color="#b5844b"/><stop offset="1" stop-color="#533217"/>
+    </linearGradient>
+    <radialGradient id="leather" cx=".36" cy=".23" r=".85">
+      <stop stop-color="#603c27"/><stop offset=".64" stop-color="#342217"/><stop offset="1" stop-color="#21140f"/>
+    </radialGradient>
+  </defs>
+  <circle cx="49" cy="52" r="44" fill="#070402" opacity=".24"/>
+  <circle cx="48" cy="50" r="41" fill="#0c0603" opacity=".64"/>
+  <circle cx="47" cy="46" r="41" fill="url(#rim)"/>
+  <circle cx="47" cy="46" r="38.8" fill="#1f120e"/>
+  <circle cx="47" cy="46" r="36.7" fill="url(#leather)" stroke="#7d5732" stroke-width=".9"/>
+  <path d="M15 26a38 38 0 0 1 57-10" fill="none" stroke="#fae3b4" stroke-opacity=".57" stroke-linecap="round"/>
+  <path d="M43 84a38 38 0 0 0 37-19" fill="none" stroke="#ddb076" stroke-opacity=".43" stroke-linecap="round"/>
+</svg>

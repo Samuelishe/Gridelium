@@ -66,6 +66,8 @@ if(GRIDELIUM_BUILD_GODOT)
     add_library(gridelium_extension SHARED
         src/godot/app.cpp
         src/godot/board.cpp
+        src/godot/classic_board.cpp
+        src/godot/classic_map.cpp
         src/godot/book_editor.cpp
         src/godot/campaign.cpp
         src/godot/players.cpp

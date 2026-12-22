@@ -14,6 +14,7 @@
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/rect2.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -65,10 +66,11 @@ private:
         ProfileSaveName, ProfileCancelName, CopyCode,
         Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignMap,
         CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration,
+        ClassicMissionLaunch, ClassicMissionSetup,
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
         BookDuplicate, BookDelete, BookQuickEdit, BookQuickCancel
     };
-    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause, Fit };
+    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause, Fit, Back };
     struct Target {
         TargetKind kind = TargetKind::None;
         int digit = 0;
@@ -86,6 +88,51 @@ private:
         godot::Rect2 board_view;
         godot::Rect2 rail;
         float rail_scale;
+    };
+    struct ClassicLayout {
+        godot::Vector2 origin;
+        float scale;
+        float compactness;
+        godot::Rect2 board;
+        godot::Rect2 tray;
+
+        [[nodiscard]] godot::Rect2 box(float x, float y, float width, float height) const;
+    };
+    enum class ClassicArt { Desk, Frame, Ceramic, Tray, Keycap, Pencil, Eraser, Check, Reveal, Watch,
+                            Medallion, Back, Pause, Undo, Redo, Count };
+    enum class ClassicEffect { Place, Erase, Reveal, CheckCorrect, CheckWrong };
+    struct ClassicFeedback {
+        ClassicEffect effect;
+        Cell erased;
+        std::int64_t started_ms;
+        int duration_ms;
+    };
+    enum class ClassicMapArt { Desk, Case, Available, Locked, Selection, Completed, Lock, Bookmark, Back, Home, Action, Count };
+    struct ClassicMissionTile {
+        const campaign::Mission* mission;
+        godot::Button* button;
+        int row;
+        int column;
+        int group_size;
+        bool available;
+        bool active;
+        std::optional<int> best;
+        godot::String requirement;
+        float hover = 0;
+        float pressed = 0;
+    };
+    struct ClassicMapView {
+        std::vector<ClassicMissionTile> tiles;
+        int completed = 0;
+        int points = 0;
+        int maximum = 0;
+        std::size_t selected = 0;
+        godot::Button* back = nullptr;
+        godot::Button* home = nullptr;
+        godot::Button* launch = nullptr;
+        godot::Button* setup = nullptr;
+        godot::Button* ranking = nullptr;
+        godot::Label* requirement = nullptr;
     };
     struct MissionRequest {
         std::string id;
@@ -258,6 +305,30 @@ private:
     void draw_background();
     void draw_board();
     void draw_grid();
+    [[nodiscard]] bool uses_classic_presentation() const;
+    [[nodiscard]] ClassicLayout classic_layout() const;
+    [[nodiscard]] godot::Rect2 classic_target_rect(const ClassicLayout& layout, TargetKind kind, int digit = 0) const;
+    void load_classic_art();
+    const godot::Ref<godot::Texture2D>& classic_texture(ClassicArt asset) const;
+    void draw_classic_desk();
+    void draw_classic_board();
+    void draw_classic_drag();
+    void start_classic_feedback(ActionKind action, int cell, Cell before, const ActionResult& result, std::int64_t now);
+    void clear_classic_feedback();
+    void draw_classic_feedback(const ClassicFeedback& feedback, const godot::Rect2& square, float progress);
+    void draw_classic_target(const ClassicLayout& layout, TargetKind kind, const char* label_key = nullptr,
+                             int digit = 0, int uses_left = 0);
+    void draw_classic_tile(const godot::Rect2& bounds, float tint, godot::Color highlight);
+    void draw_classic_dividers(float side, float step);
+    void classic_pause_form();
+    void draw_classic_pause();
+    void classic_map_form(const campaign::Chapter& chapter, const CampaignState& data);
+    void layout_classic_map();
+    void draw_classic_map();
+    void animate_classic_map(float delta);
+    void select_classic_mission(int index);
+    void classic_mission_command(Command command);
+    const godot::Ref<godot::Texture2D>& classic_map_texture(ClassicMapArt asset) const;
     void update_grid_view();
     void pan_board(godot::Vector2 by);
     void zoom_board(godot::Vector2 anchor, float factor);
@@ -267,6 +338,8 @@ private:
     void draw_target(const Target& target, const godot::String& title, float scale, bool active = false);
     void draw_text_at(const godot::String& title, godot::Vector2 point, int size, godot::Color color);
     void draw_centered(const godot::String& title, const godot::Rect2& rect, int size, godot::Color color);
+    static void centered_on(godot::CanvasItem& canvas, const godot::String& title, const godot::Rect2& rect,
+                            int size, godot::Color color, godot::Ref<godot::Font> font = {});
     void fill_panel(const godot::Rect2& rect, godot::Color background, godot::Color rim, int radius = 10);
     GameLayout game_layout() const;
     Target target_at(godot::Vector2 cursor) const;
@@ -278,6 +351,8 @@ private:
     int value_at(int cell, godot::Vector2 cursor) const;
     void handle_mouse(const godot::Ref<godot::InputEventMouseButton>& event);
     void handle_motion(const godot::Ref<godot::InputEventMouseMotion>& event);
+    void update_board_press();
+    void clear_board_press();
     void handle_key(const godot::Ref<godot::InputEventKey>& event);
     void perform_target(Target target, int cell, bool note);
     void dispatch(ActionKind action, int cell = -1, int digit = 0);
@@ -317,6 +392,7 @@ private:
     int ranking_mission = 0;
     int ranking_preset = 0;
     bool ranking_from_mission = false;
+    Screen ranking_return = Screen::Mission;
     godot::VBoxContainer* ranking_body = nullptr;
     godot::OptionButton* ranking_mission_option = nullptr;
     godot::Control* ranking_chapter_box = nullptr;
@@ -461,6 +537,16 @@ private:
     std::optional<DecimalInput> decimal_input;
     godot::Control* board_clip = nullptr;
     godot::Control* board_canvas = nullptr;
+    godot::Control* classic_drag_layer = nullptr;
+    std::array<std::optional<ClassicFeedback>, cell_count> classic_feedback;
+    std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(ClassicArt::Count)> classic_art;
+    godot::Ref<godot::Font> classic_font;
+    godot::Ref<godot::Font> classic_bold;
+    godot::Ref<godot::Font> classic_italic;
+    godot::Ref<godot::Font> classic_numerals;
+    godot::Ref<godot::Font> classic_regular_numerals;
+    std::optional<ClassicMapView> classic_map;
+    std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(ClassicMapArt::Count)> classic_map_art;
     float board_zoom = 1.0f;
     godot::Vector2 board_offset{};
     bool board_panning = false;

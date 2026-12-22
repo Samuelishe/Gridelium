@@ -55,6 +55,15 @@ DIGIT,Number,Число
 CHECK,Check,Проверка
 REVEAL,Reveal,Раскрытие
 ERASE,Erase,Ластик
+CLASSIC_NOTES,Notes,Заметки
+CLASSIC_CHECK,Check,Проверить
+CLASSIC_REVEAL,Reveal,Раскрыть
+CLASSIC_MISSIONS_CLEARED,Cleared,Пройдено
+CLASSIC_CHAPTER_POINTS,Points,Очки
+CLASSIC_MISSION_COMPLETED,Completed,Пройдена
+CLASSIC_MISSION_REPLAY,Replay,Переиграть
+CLASSIC_MISSION_SETUP,Mission setup,Подготовка
+CLASSIC_MISSION_RANKING,Leaderboard,Рейтинг
 UNDO,Undo,Отмена
 REDO,Redo,Повтор
 KEY_HINT,C check   R reveal   E erase   H match,C проверка   R раскрытие   E ластик   H совпадения

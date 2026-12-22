@@ -134,6 +134,10 @@ bool GrideliumApp::handle_campaign_command(Command command) {
     case Command::CampaignContinue:
         request_mission(true);
         break;
+    case Command::ClassicMissionLaunch:
+    case Command::ClassicMissionSetup:
+        classic_mission_command(command);
+        break;
     case Command::CampaignRetrySave:
         if (screen == Screen::Victory && !mission_result && persist()) {
             show(Screen::Victory);
@@ -145,6 +149,7 @@ bool GrideliumApp::handle_campaign_command(Command command) {
         show(Screen::Rankings);
         break;
     case Command::CampaignMissionRank: {
+        if (classic_map && generation) break;
         const auto& chapters = campaign::chapters();
         const auto found_chapter = std::ranges::find(chapters, selected_chapter_id, &campaign::Chapter::id);
         if (found_chapter == chapters.end()) {
@@ -158,6 +163,7 @@ bool GrideliumApp::handle_campaign_command(Command command) {
             break;
         }
         ranking_from_mission = true;
+        ranking_return = screen;
         ranking_scope = 2;
         ranking_chapter = static_cast<int>(found_chapter - chapters.begin());
         ranking_mission = static_cast<int>(found_mission - missions.begin());
@@ -237,17 +243,23 @@ void GrideliumApp::campaign_pick_chapter(int index) {
 }
 
 void GrideliumApp::missions_form() {
-    column = new_column(820, true);
     const auto* chapter = campaign::find_chapter(selected_chapter_id);
     if (!chapter || !player_store) {
+        column = new_column(820, true);
         label(column, text("DATA_ERROR"), 20);
         return;
     }
     const auto data = player_store->campaign_state();
     if (!data) {
+        column = new_column(820, true);
         label(column, text("DATA_ERROR"), 20);
         return;
     }
+    if (chapter->id == "classic") {
+        classic_map_form(*chapter, *data);
+        return;
+    }
+    column = new_column(820, true);
     const campaign::Progress progress(data->records, content_access());
     auto* title = label(column, chapter_name(chapter->theme) + separator() + number(progress.total(chapter->id)) +
         " / " + number(campaign::chapter_maximum(*chapter)), 25);

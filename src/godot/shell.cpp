@@ -200,7 +200,7 @@ void GrideliumApp::draw_menu() {
 }
 
 void GrideliumApp::build_navigation() {
-    if (screen == Screen::Menu || screen == Screen::Game ||
+    if (screen == Screen::Menu || screen == Screen::Game || classic_map ||
         (screen == Screen::Profiles && loaded_profile_id.empty())) {
         return;
     }
@@ -259,9 +259,12 @@ void GrideliumApp::navigate_back() {
         if (generation) generation->worker.request_stop();
         show(Screen::Missions);
         return;
-    case Screen::Missions: show(Screen::Chapters); return;
+    case Screen::Missions:
+        if (generation && classic_map) generation->worker.request_stop();
+        show(Screen::Chapters);
+        return;
     case Screen::Rankings:
-        if (ranking_from_mission) show(Screen::Mission);
+        if (ranking_from_mission) show(ranking_return);
         else go_home();
         return;
     case Screen::Workshop:

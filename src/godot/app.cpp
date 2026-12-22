@@ -307,6 +307,10 @@ void GrideliumApp::_notification(int what) {
         else if (screen == Screen::Game) update_grid_view();
         else if (form_frame) layout_changed();
     }
+    if (what == NOTIFICATION_EXIT_TREE ||
+        (what == NOTIFICATION_WM_MOUSE_EXIT && classic_drag_layer && classic_drag_layer->is_visible())) {
+        clear_board_press();
+    }
     if (what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
         if (screen == Screen::BookEdit) book_editor.cancel_pointer();
         if (print_panning) {
@@ -317,7 +321,7 @@ void GrideliumApp::_notification(int what) {
     }
 }
 
-void GrideliumApp::_process(double) {
+void GrideliumApp::_process(double delta) {
     if (pause_ui_pending) {
         present_pause();
     }
@@ -326,6 +330,7 @@ void GrideliumApp::_process(double) {
     }
     if (quick_job || screen == Screen::Workshop) collect_quick_book();
     if (screen == Screen::BookEdit) book_editor.process();
+    if (classic_map) animate_classic_map(static_cast<float>(delta));
     if (print_requested) {
         print_requested = false;
         print_preview();
@@ -395,6 +400,10 @@ void GrideliumApp::layout_changed() {
         layout_menu();
         return;
     }
+    if (classic_map) {
+        layout_classic_map();
+        return;
+    }
     if (screen == Screen::BookEdit || !column) {
         return;
     }
@@ -410,7 +419,9 @@ void GrideliumApp::layout_changed() {
     const float content = std::max(column->get_combined_minimum_size().y + actions + 12.0f,
         screen == Screen::Settings ? 360.0f * scale : 96.0f);
     const float height = paper ? available_height : std::min(available_height, std::max(96.0f, content));
-    const float top = paper ? header : header + std::max(0.0f, (available_height - height) * 0.35f);
+    const bool classic_pause = screen == Screen::Pause && uses_classic_presentation();
+    const float top = classic_pause ? (window.y - height) * 0.5f :
+        paper ? header : header + std::max(0.0f, (available_height - height) * 0.35f);
     form_frame->set_position({std::round(left), std::round(top)});
     form_frame->set_size({width, height});
     if (paper && print_preview_controls) layout_print_preview();
@@ -488,6 +499,7 @@ LineEdit* GrideliumApp::field(VBoxContainer* parent, const char* caption, const 
 }
 
 void GrideliumApp::show(Screen next) {
+    classic_map.reset();
     if (navigation) {
         remove_child(navigation);
         navigation->queue_free();
@@ -513,7 +525,8 @@ void GrideliumApp::show(Screen next) {
     generation_cancel_button = nullptr;
     message_key = nullptr;
     message_until_ms = 0;
-    press.reset();
+    clear_board_press();
+    clear_classic_feedback();
     decimal_input.reset();
     board_panning = false;
     hover_value = 0;
@@ -545,6 +558,10 @@ void GrideliumApp::show(Screen next) {
     case Screen::Mission: mission_form(); break;
     case Screen::Rankings: rankings_form(); break;
     case Screen::Pause:
+        if (uses_classic_presentation()) {
+            classic_pause_form();
+            break;
+        }
         column = new_column(360);
         label(column, text("PAUSED"), 48);
         button(column, "RESUME", Command::Resume, true)->grab_focus();
@@ -575,6 +592,9 @@ void GrideliumApp::show(Screen next) {
         break;
     }
     case Screen::Game:
+        if (uses_classic_presentation()) {
+            load_classic_art();
+        }
         update_grid_view();
         next_background_save_ms = now_ms() + 15000;
         break;
@@ -924,8 +944,8 @@ void GrideliumApp::collect_generation() {
     if (generation_cancel_button) {
         generation_cancel_button->hide();
     }
-    const auto expected_screen = mission ? Screen::Mission : Screen::Setup;
-    if (screen != expected_screen || (mission && mission->id != selected_mission_id)) {
+    const bool wrong_screen = mission ? screen != Screen::Mission && !classic_map : screen != Screen::Setup;
+    if (wrong_screen || (mission && mission->id != selected_mission_id)) {
         return;
     }
     if (canceled) {
@@ -1193,7 +1213,8 @@ void GrideliumApp::pause() {
     }
     session->pause(now_ms());
     pause_ui_pending = true;
-    press.reset();
+    clear_board_press();
+    clear_classic_feedback();
     decimal_input.reset();
     board_panning = false;
     if (board_clip) {
@@ -1259,6 +1280,7 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
     if (confirmation) {
         return;
     }
+    clear_board_press();
     if (const auto* focus = get_viewport()->gui_get_focus_owner()) {
         confirmation_previous_focus = focus->get_instance_id();
     }
