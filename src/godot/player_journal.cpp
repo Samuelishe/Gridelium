@@ -104,13 +104,17 @@ void GrideliumApp::statistics_form() {
         view.name = String::utf8(profile->name.c_str());
     }
     load_journal_overview(campaign_data ? std::span<const campaign::Record>(campaign_data->records) : std::span<const campaign::Record>{});
+    if (uses_bureau_ui()) {
+        const auto& chapters = campaign::chapters();
+        view.current_chapter = static_cast<std::size_t>(std::ranges::find(chapters, campaign::Theme::Blueprint,
+            &campaign::Chapter::theme) - chapters.begin());
+    }
     view.chapter = view.current_chapter;
 
     view.back = classic_paper_button("BACK", Command::Back, "map/back.svg", true, false);
     view.home = classic_paper_button("MENU", Command::Home, "map/home.svg", true, false);
     constexpr std::array tabs{"JOURNAL_OVERVIEW", "RECORD_CAMPAIGN", "JOURNAL_FREE"};
-    const auto leather = artwork("leather_tab.svg");
-    const auto paper = artwork("paper_tab.svg");
+    const bool bureau = uses_bureau_ui();
     Ref<StyleBoxFlat> focus;
     focus.instantiate();
     focus->set_draw_center(false);
@@ -123,11 +127,20 @@ void GrideliumApp::statistics_form() {
         tab->set_clip_text(true);
         tab->set_custom_minimum_size({0, 0});
         tab->set_toggle_mode(true);
-        tab->add_theme_font_override("font", classic_bold);
-        tab->add_theme_stylebox_override("normal", tab_surface(leather, Color{"ffffff"}));
-        tab->add_theme_stylebox_override("hover", tab_surface(leather, Color{"ffddac"}));
-        tab->add_theme_stylebox_override("pressed", tab_surface(paper, Color{"ffffff"}));
-        tab->add_theme_stylebox_override("hover_pressed", tab_surface(paper, Color{"ffffff"}));
+        tab->add_theme_font_override("font", bureau ? bureau_font(true) : classic_bold);
+        if (bureau) {
+            tab->add_theme_stylebox_override("normal", bureau_control_style(BureauFinish::Steel));
+            tab->add_theme_stylebox_override("hover", bureau_control_style(BureauFinish::Steel, BureauControl::Hover));
+            tab->add_theme_stylebox_override("pressed", bureau_control_style(BureauFinish::Nickel, BureauControl::Selected));
+            tab->add_theme_stylebox_override("hover_pressed", bureau_control_style(BureauFinish::Nickel, BureauControl::Selected));
+        } else {
+            const auto leather = artwork("leather_tab.svg");
+            const auto paper = artwork("paper_tab.svg");
+            tab->add_theme_stylebox_override("normal", tab_surface(leather, Color{"ffffff"}));
+            tab->add_theme_stylebox_override("hover", tab_surface(leather, Color{"ffddac"}));
+            tab->add_theme_stylebox_override("pressed", tab_surface(paper, Color{"ffffff"}));
+            tab->add_theme_stylebox_override("hover_pressed", tab_surface(paper, Color{"ffffff"}));
+        }
         tab->add_theme_stylebox_override("focus", focus);
         view.tabs[index] = tab;
         tab->connect("pressed", callable_mp(this, &GrideliumApp::select_journal_tab).bind(static_cast<int>(index)));
@@ -146,6 +159,8 @@ void GrideliumApp::statistics_form() {
     for (const auto format : formats) {
         view.filters[1]->add_item(format_name(format));
     }
+    view.filters[1]->add_item(format_name(Format::Classic) + String::utf8(" · ") + text("CLASSIC_RULES_SHORT"));
+    view.filters[1]->add_item(format_name(Format::Classic) + String::utf8(" · ") + text("KILLER_SHORT"));
     view.filters[2]->add_item(text("JOURNAL_ALL_DIFFICULTIES"));
     for (int level = 0; level < 3; ++level) {
         view.filters[2]->add_item(difficulty_name(static_cast<Difficulty>(level)));
@@ -206,7 +221,7 @@ void GrideliumApp::load_journal_overview(std::span<const campaign::Record> recor
         }
         ++view.mission_attempts[record.mission_id];
         combined.push_back({{}, record.difficulty, AssistPreset::Custom, record.assist, record.checks_used,
-            record.reveals_used, record.elapsed_ms, record.completed_unix_ms});
+            record.reveals_used, record.elapsed_ms, record.completed_unix_ms, record.type});
         recent.push_back({record.completed_unix_ms, &record, nullptr});
     }
     for (const auto& result : view.free) {
@@ -251,13 +266,17 @@ void GrideliumApp::load_journal_overview(std::span<const campaign::Record> recor
             const auto& record = *item.mission;
             const auto* mission = campaign::find_mission(record.mission_id);
             const auto* chapter = campaign::chapter_for(record.mission_id);
-            const auto title = chapter_name(chapter->theme) + String::utf8(" · ") + mission_name(mission->number);
+            auto title = chapter_name(chapter->theme) + String::utf8(" · ") + mission_name(mission->number);
+            if (chapter->theme == campaign::Theme::Blueprint && record.type == PuzzleType::Classic) {
+                title += String::utf8(" · ") + text("BUREAU_LEGACY");
+            }
             view.recent.push_back({{title, campaign_preset_name(record.preset), duration(record.elapsed_ms),
                 text("MISSION_POINTS").replace("{points}", number(record.points))}, campaign::medal_for_points(record.points),
-                date(record.completed_unix_ms)});
+                date(record.completed_unix_ms), chapter->theme});
         } else {
             const auto& result = *item.free;
-            const auto title = text("JOURNAL_FREE") + String::utf8(" · ") + format_name(static_cast<Format>(result.size));
+            const auto title = (result.type == PuzzleType::Killer ? puzzle_type_name(result.type) : text("JOURNAL_FREE")) +
+                String::utf8(" · ") + format_name(static_cast<Format>(result.size));
             view.recent.push_back({{title, difficulty_name(result.difficulty), duration(result.elapsed_ms), {}},
                 {}, result.completed_unix_ms ? date(*result.completed_unix_ms) : text("STATS_IMPORTED")});
         }
@@ -310,13 +329,17 @@ void GrideliumApp::refresh_journal() {
         } else {
             view.headings = {text("MISSION_DETAILS"), text("JOURNAL_ATTEMPTS"), text("RECORD_PRESET"),
                 text("TIME"), text("CLASSIC_CHAPTER_POINTS")};
-            for (const auto& group : campaign::chapters()[view.chapter].groups) {
+            const auto& chapter = campaign::chapters()[view.chapter];
+            for (const auto& group : chapter.groups) {
                 for (const auto& mission : group.missions) {
                     const auto* best = view.progress.best(mission.id);
                     const auto name = mission_name(mission.number);
                     if (best) {
-                        view.rows.push_back({{name, number(view.mission_attempts.at(mission.id)), campaign_preset_name(best->preset),
-                            duration(best->elapsed_ms), number(best->points)}, campaign::medal_for_points(best->points), {}});
+                        const auto caption = chapter.theme == campaign::Theme::Blueprint && best->type == PuzzleType::Classic ?
+                            name + String::utf8(" · ") + text("BUREAU_LEGACY") : name;
+                        view.rows.push_back({{caption, number(view.mission_attempts.at(mission.id)), campaign_preset_name(best->preset),
+                            duration(best->elapsed_ms), number(best->points)}, campaign::medal_for_points(best->points), caption,
+                            chapter.theme});
                     } else {
                         const auto access = content_access() == campaign::ContentAccess::AllContent || view.progress.unlocked(mission.id);
                         const auto status = text(access ? "MISSION_AVAILABLE" : "MISSION_LOCKED");
@@ -329,8 +352,12 @@ void GrideliumApp::refresh_journal() {
         const int size = view.filters[1]->get_selected();
         const int difficulty = view.filters[2]->get_selected();
         auto filter = view.assistance_filters[static_cast<std::size_t>(view.filters[3]->get_selected())];
-        if (size > 0) {
+        const int size_count = static_cast<int>(formats.size());
+        if (size > 0 && size <= size_count) {
             filter.format = formats[static_cast<std::size_t>(size - 1)];
+        } else if (size > size_count) {
+            filter.format = Format::Classic;
+            filter.type = size == size_count + 1 ? PuzzleType::Classic : PuzzleType::Killer;
         }
         if (difficulty > 0) {
             filter.difficulty = static_cast<Difficulty>(difficulty - 1);
@@ -350,7 +377,11 @@ void GrideliumApp::refresh_journal() {
             for (std::size_t index = first; index < std::min(first + history_page_size, matched.size()); ++index) {
                 const auto& result = matched[index];
                 const auto completed = result.completed_unix_ms ? date(*result.completed_unix_ms) : text("STATS_IMPORTED");
-                view.rows.push_back({{format_name(static_cast<Format>(result.size)), difficulty_name(result.difficulty),
+                auto format = format_name(static_cast<Format>(result.size));
+                if (result.type == PuzzleType::Killer) {
+                    format = text("KILLER_SHORT") + String(" ") + format;
+                }
+                view.rows.push_back({{format, difficulty_name(result.difficulty),
                     assistance_name(result.preset), duration(result.elapsed_ms), completed}, {}, {}});
             }
         }
@@ -364,25 +395,28 @@ void GrideliumApp::layout_player_journal() {
     const auto& view = *player_journal;
     const bool overview = view.page == JournalPage::Overview;
     const bool campaign_page = view.page == JournalPage::Campaign;
+    const bool bureau = uses_bureau_ui();
+    const float page_inset = bureau ? 42.0f : 0.0f;
     form_frame->set_size(get_size());
     const auto place = [&](Control* item, float x, float y, float width, float height) {
         place_classic_paper_control(item, layout.rect(x, y, width, height));
     };
-    place(view.back, 60, 9, 74, 74);
-    place(view.home, 151, 9, 74, 74);
+    place(view.back, bureau ? 220 : 60, 9, bureau ? 80 : 74, bureau ? 59 : 74);
+    place(view.home, bureau ? 318 : 151, 9, bureau ? 80 : 74, bureau ? 59 : 74);
     for (std::size_t index = 0; index < view.tabs.size(); ++index) {
         auto* tab = view.tabs[index];
-        place(tab, 392 + 302 * index, 88, 299, 70);
+        place(tab, 392 + 302 * index, bureau ? 150 : 88, 299, 70);
         tab->add_theme_font_size_override("font_size", layout.font(index == 2 ? 30 : 34));
     }
     view.filters[0]->set_visible(campaign_page);
-    place(view.filters[0], 627, 250, 342, 52);
+    place(view.filters[0], 627 + page_inset, 250, 342, 52);
     constexpr std::array filter_lefts{627.0f, 876.0f, 1126.0f};
     constexpr std::array filter_widths{239.0f, 240.0f, 315.0f};
     for (std::size_t index = 1; index < view.filters.size(); ++index) {
         auto* item = view.filters[index];
         item->set_visible(!overview && !campaign_page);
-        place(item, filter_lefts[index - 1], 250, filter_widths[index - 1], 52);
+        place(item, filter_lefts[index - 1] + page_inset - index * page_inset / 3, 250,
+            filter_widths[index - 1] - page_inset / 3, 52);
         item->add_theme_font_size_override("font_size", layout.font(22));
         item->set_tooltip_text(item->get_text());
     }
@@ -397,7 +431,8 @@ void GrideliumApp::layout_player_journal() {
     view.previous->add_theme_font_size_override("font_size", layout.font(19));
     view.next->add_theme_font_size_override("font_size", layout.font(19));
     const float top = overview ? 743.0f : campaign_page ? 648.0f : 665.0f;
-    place(view.scroll, 626, top, 832, (paging ? 837.0f : 868.0f) - top);
+    const float bottom = paging ? (bureau ? 802.0f : 817.0f) : bureau ? 823.0f : 868.0f;
+    place(view.scroll, 626 + page_inset, top, 832 - page_inset, bottom - top);
     render_journal_rows();
     queue_redraw();
 }
@@ -440,7 +475,7 @@ void GrideliumApp::render_journal_rows() {
             slot->set_custom_minimum_size(slot_size);
             row->add_child(slot);
             if (values.medal) {
-                const auto& texture = classic_medals[static_cast<std::size_t>(*values.medal)];
+                const auto& texture = chapter_medal(values.theme, *values.medal);
                 if (texture.is_valid()) {
                     const auto size = texture->get_size();
                     const auto extent = size * std::min(slot_size.x / size.x, (height - 7 * layout.scale) / size.y);
@@ -464,7 +499,8 @@ void GrideliumApp::render_journal_rows() {
             cell->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
             cell->set_h_size_flags(Control::SIZE_EXPAND_FILL);
             cell->set_stretch_ratio(ratios[index]);
-            cell->add_theme_font_override("font", heading ? classic_bold : classic_regular_numerals);
+            cell->add_theme_font_override("font", uses_bureau_ui() ? bureau_font(heading) :
+                heading ? classic_bold : classic_regular_numerals);
             cell->add_theme_font_size_override("font_size", layout.font(heading ? 21 : overview && index == 0 ? 27 : 23));
             cell->add_theme_color_override("font_color", heading ? moss : ink);
             row->add_child(cell);
@@ -487,19 +523,25 @@ void GrideliumApp::render_journal_rows() {
 }
 
 void GrideliumApp::draw_player_journal() {
-    draw_classic_paper(journal_desk);
+    const bool bureau = uses_bureau_ui();
+    draw_classic_paper(bureau ? bureau_art(BureauArt::Journal) : journal_desk);
     const auto layout = classic_paper_layout();
     const auto& view = *player_journal;
+    // Переплёт КБ шире. Правая страница начинается после металлических колец.
+    const auto page_x = [bureau](float x) {
+        return bureau && x >= 626 ? x + (1460 - x) * 0.055f : x;
+    };
     const auto say = [&](const String& value, float x, float y, float w, float h, float size, Color color,
                          const Ref<Font>& font, HorizontalAlignment align = HORIZONTAL_ALIGNMENT_CENTER) {
-        classic_fitted_text(value, layout.rect(x, y, w, h), layout.font(size), color, font, align);
+        classic_fitted_text(value, layout.rect(page_x(x), y, x >= 626 ? page_x(x + w) - page_x(x) : w, h), layout.font(size), color,
+            bureau ? bureau_font(font == classic_bold || font == classic_numerals) : font, align);
     };
     const auto rule = [&](float left, float right, float y, Color color) {
-        const auto line = layout.rect(left, y, right - left, 0);
+        const auto line = layout.rect(page_x(left), y, page_x(right) - page_x(left), 0);
         draw_line(line.position, line.get_end(), color, std::max(1.0f, layout.scale), true);
     };
-    const auto medal = [&](std::size_t index, Rect2 box, bool earned) {
-        const auto& art = classic_medals[index];
+    const auto medal = [&](campaign::Theme theme, std::size_t index, Rect2 box, bool earned) {
+        const auto& art = chapter_medal(theme, static_cast<campaign::Medal>(index));
         if (art.is_valid()) {
             const auto size = art->get_size();
             const auto extent = size * std::min(box.size.x / size.x, box.size.y / size.y);
@@ -509,29 +551,42 @@ void GrideliumApp::draw_player_journal() {
     const auto heading = [&](const char* key, float y) {
         say(text(key), 638, y, 793, 47, 34, moss, classic_bold, HORIZONTAL_ALIGNMENT_LEFT);
     };
-    const auto medals = [&](const std::array<int, 4>& counts, float y, bool compact) {
-        const float height = compact ? 70.0f : 121.0f;
+    const auto medals = [&](campaign::Theme theme, const std::array<int, 4>& counts, float y, bool compact) {
+        const float height = compact ? bureau ? 54.0f : 70.0f : 121.0f;
         for (std::size_t index = 0; index < counts.size(); ++index) {
             const float x = 637 + 198 * index;
-            medal(index, layout.rect(x + 34, y, 130, height), counts[index] != 0);
+            medal(theme, index, layout.rect(page_x(x + 34), y, 130, height), counts[index] != 0);
             say(text(medal_names[index]), x, y + height + 2, 198, 30, compact ? 21 : 26, ink, classic_bold);
-            say(number(counts[index]), x, y + height + 30, 198, 40, compact ? 31 : 40, ink, classic_numerals);
+            say(number(counts[index]), x, y + height + 30, 198, compact && bureau ? 29 : 40,
+                compact ? 31 : 40, ink, classic_numerals);
         }
     };
 
-    say(text("STATISTICS"), 495, 1, 700, 76, 67, ivory, classic_bold);
-    rule(414, 517, 47, brass);
-    rule(1170, 1273, 47, brass);
-    say(text("GAME_TITLE"), 194, 196, 334, 67, 47, ivory, classic_bold);
-    if (journal_nameplate.is_valid()) {
+    if (bureau) {
+        bureau_sprite(BureauArt::Header, layout.rect(201, 0, 1283, 76));
+        bureau_header(chapter_name(campaign::Theme::Blueprint), 451, 982);
+        say(text("STATISTICS"), 488, 76, 705, 68, 59, ivory, classic_bold);
+        draw_style_box(bureau_control_style(BureauFinish::Nickel), layout.rect(223, 272, 344, 82));
+    } else {
+        say(text("STATISTICS"), 495, 1, 700, 76, 67, ivory, classic_bold);
+        rule(414, 517, 47, brass);
+        rule(1170, 1273, 47, brass);
+        say(text("GAME_TITLE"), 194, 196, 334, 67, 47, ivory, classic_bold);
+    }
+    if (!bureau && journal_nameplate.is_valid()) {
         draw_texture_rect(journal_nameplate, layout.rect(208, 276, 314, 73), false);
     }
-    say(view.name, 240, 281, 251, 58, 47, ink, classic_bold);
-    const auto top_medal = std::ranges::find_if(view.medals | std::views::reverse, [](int count) { return count != 0; });
-    if (top_medal != (view.medals | std::views::reverse).end()) {
-        medal(static_cast<std::size_t>(top_medal.base() - view.medals.begin() - 1), layout.rect(265, 362, 200, 162), true);
+    say(view.name, bureau ? 257 : 240, 281, bureau ? 275 : 251, 58, 47, ink, classic_bold);
+    if (bureau) {
+        bureau_drawing(layout.rect(264, 374, 254, 170), true);
     } else {
-        say(text(view.campaign_missing ? "DATA_ERROR" : "JOURNAL_NO_MEDALS"), 189, 383, 347, 106, 27, ivory, classic_italic);
+        const auto top_medal = std::ranges::find_if(view.medals | std::views::reverse, [](int count) { return count != 0; });
+        if (top_medal != (view.medals | std::views::reverse).end()) {
+            medal(campaign::Theme::Classic, static_cast<std::size_t>(top_medal.base() - view.medals.begin() - 1),
+                layout.rect(265, 362, 200, 162), true);
+        } else {
+            say(text(view.campaign_missing ? "DATA_ERROR" : "JOURNAL_NO_MEDALS"), 189, 383, 347, 106, 27, ivory, classic_italic);
+        }
     }
     const std::array totals{number(view.overview.solved), duration(view.overview.total_elapsed_ms),
         number(view.overview.checks_used), number(view.overview.reveals_used)};
@@ -557,13 +612,13 @@ void GrideliumApp::draw_player_journal() {
             heading("JOURNAL_CHAPTER_PROGRESS", y);
             say(number(tally.points) + " / " + number(tally.maximum), 1112, y, 320, 47, 40, ink,
                 classic_numerals, HORIZONTAL_ALIGNMENT_RIGHT);
-            const auto bar = layout.rect(639, y + 67, 793, 29);
-            fill_panel(bar, Color{"a77b43"}, Color{"775128"}, layout.font(13));
+            const auto bar = layout.rect(page_x(639), y + 67, page_x(1432) - page_x(639), 29);
+            fill_panel(bar, bureau ? Color{"486278"} : Color{"a77b43"}, bureau ? ink : Color{"775128"}, layout.font(13));
             const auto inside = bar.grow(-4 * layout.scale);
-            fill_panel(inside, Color{"b79a70"}, Color{"62401e"}, layout.font(10));
+            fill_panel(inside, bureau ? Color{"b7cccf"} : Color{"b79a70"}, bureau ? ink : Color{"62401e"}, layout.font(10));
             if (tally.points > 0) {
                 const auto fill = Rect2(inside.position, Vector2(inside.size.x * tally.points / tally.maximum, inside.size.y));
-                fill_panel(fill, Color{"46542b"}, Color{"38401c"}, layout.font(8));
+                fill_panel(fill, bureau ? Color{"2594af"} : Color{"46542b"}, bureau ? ink : Color{"38401c"}, layout.font(8));
             }
             const auto missions = text("JOURNAL_MISSION_COUNT").replace("{done}", number(tally.cleared)).replace("{total}", number(tally.missions));
             say(chapter_name(chapter.theme) + String::utf8(" · ") + missions, 641, y + 108, 786, 42, 28,
@@ -575,7 +630,7 @@ void GrideliumApp::draw_player_journal() {
             heading("JOURNAL_AWARDS", 413);
             rule(820, 1431, 443, brass);
             if (!view.campaign_missing) {
-                medals(view.medals, 470, false);
+                medals(bureau ? campaign::Theme::Blueprint : campaign::Theme::Classic, view.medals, 470, false);
             }
             heading("STATS_RECENT", 685);
             rule(1068, 1431, 716, brass);
@@ -584,7 +639,7 @@ void GrideliumApp::draw_player_journal() {
             const auto best = tally.best ? text("MISSION_BEST").replace("{points}", number(tally.best->points)) : text("PREPARATION_NO_RESULT");
             say(attempts, 640, 467, 355, 36, 26, moss, classic_bold, HORIZONTAL_ALIGNMENT_LEFT);
             say(best, 1000, 467, 430, 36, 26, moss, classic_bold, HORIZONTAL_ALIGNMENT_RIGHT);
-            medals(tally.medals, 507, true);
+            medals(chapter.theme, tally.medals, 507, true);
             String achievement;
             if (tally.cleared == tally.missions) {
                 achievement = text("JOURNAL_CHAPTER_COMPLETE");
@@ -621,7 +676,7 @@ void GrideliumApp::draw_player_journal() {
     for (std::size_t index = 0; index < view.distribution.size(); ++index) {
         const float y = 505 + 36 * index;
         say(difficulty_name(static_cast<Difficulty>(index)), 642, y, 135, 32, 23, ink, classic_font, HORIZONTAL_ALIGNMENT_LEFT);
-        const auto bar = layout.rect(784, y + 9, 574, 14);
+        const auto bar = layout.rect(page_x(784), y + 9, page_x(1358) - page_x(784), 14);
         fill_panel(bar, Color{"d6bb92"}, Color{"ba9460"}, layout.font(6));
         if (view.distribution[index] != 0) {
             fill_panel(Rect2(bar.position, Vector2(bar.size.x * view.distribution[index] / peak, bar.size.y)),

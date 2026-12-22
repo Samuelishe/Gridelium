@@ -85,7 +85,8 @@ bool valid_geometry(const Geometry& geometry) {
 bool valid_sudoku(const Sudoku& sudoku, bool verify_uniqueness) {
     const auto& puzzle = sudoku.puzzle;
     const auto& style = sudoku.style;
-    if (sudoku.generation != puzzle.generation || !valid_puzzle(puzzle, verify_uniqueness)
+    if (puzzle.type != PuzzleType::Classic || sudoku.generation != puzzle.generation
+        || !valid_puzzle(puzzle, verify_uniqueness)
         || !in_range(style.border_mm, 0.03, 5) || !in_range(style.block_mm, 0.03, 5)
         || !in_range(style.line_mm, 0.03, 5) || !gray(style.line_gray) || !gray(style.fill_gray)
         || !gray(style.alternate_gray) || !in_range(style.digit_scale, 0.15, 1.10)

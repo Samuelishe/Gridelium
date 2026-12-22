@@ -47,7 +47,7 @@ void GrideliumApp::classic_preparation_form(const campaign::Mission& mission, co
     auto& view = classic_preparation.emplace();
     view.mission = &mission;
     const campaign::Progress progress(data.records, content_access());
-    if (const auto* best = progress.best(mission.id)) {
+    if (const auto* best = progress.best(mission.id, {}, campaign::puzzle_type(mission.rules))) {
         view.best = *best;
         classic_medal_texture(campaign::medal_for_points(best->points));
     }
@@ -57,6 +57,7 @@ void GrideliumApp::classic_preparation_form(const campaign::Mission& mission, co
         if (attempt && *attempt) {
             const auto& saved = **attempt;
             view.saved_preset = saved.preset;
+            view.saved_type = saved.session.state().puzzle.type;
             const auto seconds = saved.session.state().elapsed_ms / 1000;
             view.saved_time = String::num_int64(seconds / 60) + ":" + String::num_int64(seconds % 60).pad_zeros(2);
         }
@@ -81,7 +82,7 @@ void GrideliumApp::classic_preparation_form(const campaign::Mission& mission, co
         const auto award = text("PREPARATION_POTENTIAL").replace("{medal}", text(medal_names[static_cast<std::size_t>(medal)]));
         const auto maximum_text = text("PREPARATION_UP_TO").replace("{points}", String::num_int64(maximum));
         String description = maximum_text + String("\n") + award;
-        if (const auto* best = progress.best(mission.id, preset)) {
+        if (const auto* best = progress.best(mission.id, preset, campaign::puzzle_type(mission.rules))) {
             description += String("\n") + text("MISSION_BEST").replace("{points}", String::num_int64(best->points));
         }
         auto* control = memnew(Button);
@@ -174,6 +175,27 @@ void GrideliumApp::layout_classic_preparation() {
     const auto place = [&](Control* item, float x, float y, float w, float h) {
         place_classic_paper_control(item, layout.rect(x, y, w, h));
     };
+    if (uses_bureau_ui()) {
+        place(view.back, 267, 12, 82, 56);
+        place(view.home, 358, 12, 82, 56);
+        for (std::size_t index = 0; index < view.cards.size(); ++index) {
+            place(view.cards[index].button, 565 + 243 * index, 247, 228, 351);
+        }
+        if (view.resume) {
+            place(view.resume, 548, 720, 317, 82);
+            fit_bureau_button(view.resume, layout.font(29));
+        }
+        place(view.start, view.resume ? 883 : 575, 718, view.resume ? 322 : 593, 85);
+        place(view.records, 1222, 720, 297, 82);
+        place(generation_cancel_button, 1218, 835, 300, 51);
+        place(status, 546, 849, 645, 44);
+        fit_bureau_button(view.start, layout.font(33));
+        fit_bureau_button(view.records, layout.font(27));
+        fit_bureau_button(generation_cancel_button, layout.font(23));
+        status->add_theme_font_size_override("font_size", layout.font(24));
+        queue_redraw();
+        return;
+    }
     place(view.back, 35, 13, 80, 80);
     place(view.home, 134, 13, 80, 80);
     for (std::size_t index = 0; index < view.cards.size(); ++index) {
@@ -198,6 +220,10 @@ void GrideliumApp::layout_classic_preparation() {
 }
 
 void GrideliumApp::draw_classic_preparation() {
+    if (uses_bureau_ui()) {
+        draw_bureau_preparation();
+        return;
+    }
     draw_classic_paper(classic_preparation_desk);
     const auto layout = classic_paper_layout();
     const auto& view = *classic_preparation;

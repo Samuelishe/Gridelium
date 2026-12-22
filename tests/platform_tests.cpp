@@ -59,6 +59,28 @@ Puzzle sample_puzzle(std::uint64_t seed = 6718) {
     return generated.value();
 }
 
+TEST_CASE("Killer snapshot keeps cages and action history alongside classic snapshots") {
+    const ScratchDirectory scratch;
+    const Storage storage(scratch.path);
+    auto puzzle = sample_puzzle();
+    const Session classic(puzzle, {}, AssistPreset::None);
+    REQUIRE(storage.save_session(classic.state()));
+    CHECK(storage.load_session().value()->state() == classic.state());
+
+    puzzle.type = PuzzleType::Killer;
+    puzzle.givens.assign(cell_count, 0);
+    for (int cell = 0; cell < cell_count; ++cell) {
+        puzzle.cages.push_back({puzzle.solution[cell], {cell}});
+    }
+    Session killer(std::move(puzzle), {}, AssistPreset::None);
+    killer.resume(0);
+    CHECK(killer.apply({ActionKind::AddNote, 0, 3}, 0).changed);
+    CHECK(killer.apply({ActionKind::Enter, 1, 7}, 0).changed);
+    CHECK(killer.apply({ActionKind::Undo}, 0).changed);
+    REQUIRE(storage.save_session(killer.state()));
+    CHECK(storage.load_session().value()->state() == killer.state());
+}
+
 int next_blank(const Puzzle& puzzle, int begin = 0) {
     for (int cell = begin; cell < cell_count; ++cell) {
         if (puzzle.givens[cell] == 0) {
@@ -330,7 +352,7 @@ TEST_CASE("R2 preserves the active player on a failed switch and rejects newer r
     const auto first = profiles.create("First").value();
     const auto second = profiles.create("Second").value();
     const auto target = scratch.path / "profiles" / second.id / "player.gsv";
-    overwrite(target, "GRIDELIUM PLAYER 3 future header\nFuture payload");
+    overwrite(target, "GRIDELIUM PLAYER 4 future header\nFuture payload");
     REQUIRE_FALSE(profiles.activate(second.id).has_value());
     CHECK(profiles.activate(second.id).error() == std::errc::protocol_not_supported);
     CHECK(profiles.active_id() == first.id);
@@ -567,8 +589,9 @@ const campaign::Mission& initial_mission(std::size_t index = 0) {
 }
 
 Session campaign_game(const campaign::Mission& mission, campaign::Preset selected, std::uint64_t seed) {
-    const auto setup = campaign::setup(mission.tier, selected);
-    const auto puzzle = generate(setup.difficulty, seed);
+    const auto setup = campaign::setup(mission, selected);
+    const auto type = mission.rules == campaign::Ruleset::Killer9x9 ? PuzzleType::Killer : PuzzleType::Classic;
+    const auto puzzle = generate(type, Format::Classic, setup.difficulty, seed);
     REQUIRE(puzzle.has_value());
     return Session(*puzzle, setup.assist, setup.assistance);
 }
@@ -743,6 +766,7 @@ TEST_CASE("R3 campaign format survives a damaged copy and preserves a newly earn
         REQUIRE(profiles.campaign_finish(locked.id, id, complete_game(playing, 0, 3000), 5000));
         auto preferences = profiles.campaign_state().value().preferences;
         preferences.free_theme = blueprint.theme;
+        preferences.shell_theme = blueprint.theme;
         REQUIRE(profiles.save_campaign_preferences(preferences));
     }
     const auto manifest = scratch.path / "profiles" / player / "campaign.gsv";
@@ -751,9 +775,10 @@ TEST_CASE("R3 campaign format survives a damaged copy and preserves a newly earn
     const auto restored = profiles.campaign_state().value();
     CHECK(campaign::Progress(restored.records).theme_unlocked(blueprint.theme));
     CHECK(restored.preferences.free_theme == blueprint.theme);
+    CHECK(restored.preferences.shell_theme == blueprint.theme);
     CHECK(restored.active_attempts.empty());
     CHECK(profiles.history().value().empty());
-    overwrite(manifest, platform::pack_record("CAMPAIGN", "2\n1\n"));
+    overwrite(manifest, platform::pack_record("CAMPAIGN", "3\n1\n"));
     const auto future = profiles.campaign_state();
     REQUIRE_FALSE(future.has_value());
     CHECK(future.error() == std::errc::protocol_not_supported);

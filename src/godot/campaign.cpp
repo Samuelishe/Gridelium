@@ -151,6 +151,9 @@ bool GrideliumApp::handle_campaign_command(Command command) {
     case Command::CampaignNext:
         open_next_campaign_mission();
         break;
+    case Command::CampaignReplay:
+        replay_accepted_mission();
+        break;
     case Command::Rankings:
         ranking_from_mission = false;
         ranking_scope = ranking_chapter = ranking_mission = ranking_preset = 0;
@@ -245,9 +248,31 @@ void GrideliumApp::campaign_pick_chapter(int index) {
     }
     const auto& chapter = campaign::chapters()[static_cast<std::size_t>(index)];
     if (campaign::Progress(data->records, content_access()).unlocked(chapter)) {
+        if (!activate_chapter_shell(chapter.theme)) {
+            return;
+        }
         selected_chapter_id = chapter.id;
         show(Screen::Missions);
     }
+}
+
+bool GrideliumApp::activate_chapter_shell(campaign::Theme theme) {
+    if (shell_theme == theme) {
+        return true;
+    }
+    auto data = player_store->campaign_state();
+    if (!data) {
+        notify_message("DATA_ERROR");
+        return false;
+    }
+    data->preferences.shell_theme = theme;
+    if (!player_store->save_campaign_preferences(data->preferences)) {
+        notify_message("SAVE_ERROR");
+        return false;
+    }
+    shell_theme = theme;
+    create_theme();
+    return true;
 }
 
 void GrideliumApp::missions_form() {
@@ -263,7 +288,7 @@ void GrideliumApp::missions_form() {
         label(column, text("DATA_ERROR"), 20);
         return;
     }
-    if (chapter->id == "classic") {
+    if (chapter->id == "classic" || chapter->theme == campaign::Theme::Blueprint) {
         classic_map_form(*chapter, *data);
         return;
     }
@@ -368,7 +393,7 @@ void GrideliumApp::mission_form() {
         label(column, text("DATA_ERROR"), 20);
         return;
     }
-    if (chapter->theme == campaign::Theme::Classic && mission->rules == campaign::Ruleset::Classic9x9) {
+    if (chapter->theme == campaign::Theme::Classic || chapter->theme == campaign::Theme::Blueprint) {
         classic_preparation_form(*mission, *data);
         return;
     }
@@ -439,7 +464,7 @@ void GrideliumApp::campaign_pick_preset(int index) {
     }
     mission_preset_option->select(static_cast<int>(selected_campaign_preset));
     if (const auto* mission = campaign::find_mission(selected_mission_id)) {
-        const auto setup = campaign::setup(mission->tier, selected_campaign_preset);
+        const auto setup = campaign::setup(*mission, selected_campaign_preset);
         mission_setup_description->set_text(text("MISSION_SETUP")
             .replace("{difficulty}", difficulty_name(setup.difficulty))
             .replace("{assistance}", assistance_name(setup.assistance))
@@ -447,8 +472,41 @@ void GrideliumApp::campaign_pick_preset(int index) {
     }
 }
 
+bool GrideliumApp::preview_bureau_victory() {
+    if (!player_store) return false;
+    const auto state = player_store->campaign_state();
+    if (!state) return false;
+    const campaign::Record* latest = nullptr;
+    for (const auto& record : state->records) {
+        if (record.type == PuzzleType::Killer && (!latest || record.completed_unix_ms > latest->completed_unix_ms)) {
+            latest = &record;
+        }
+    }
+    if (!latest) return false;
+    const auto* chapter = campaign::chapter_for(latest->mission_id);
+    std::vector<campaign::Record> earlier;
+    for (const auto& record : state->records) {
+        if (record.attempt_id != latest->attempt_id) earlier.push_back(record);
+    }
+    const campaign::Progress before(earlier);
+    const campaign::Progress after(state->records);
+    if (const auto* best = before.best(latest->mission_id, {}, latest->type)) mission_previous_best = *best;
+    mission_score_gain = after.total(chapter->id) - before.total(chapter->id);
+    if (session) {
+        suspended_free.emplace(ActiveAttempt{std::move(attempt_id), std::move(*session)});
+        session.reset();
+    }
+    selected_chapter_id = chapter->id;
+    selected_mission_id = latest->mission_id;
+    playing_mission_id = latest->mission_id;
+    playing_preset = latest->preset;
+    mission_result = *latest;
+    show(Screen::Victory);
+    return true;
+}
+
 void GrideliumApp::campaign_victory() {
-    if (uses_classic_presentation()) {
+    if (uses_classic_presentation() || uses_bureau_ui()) {
         classic_victory_form();
         return;
     }
@@ -513,7 +571,7 @@ void GrideliumApp::rankings_form() {
         }
     }
     const auto& context = campaign::chapters()[static_cast<std::size_t>(ranking_chapter)];
-    if (!ranking_from_mission || context.id == "classic") {
+    if (!ranking_from_mission || context.id == "classic" || context.theme == campaign::Theme::Blueprint) {
         classic_record_book_form();
         return;
     }

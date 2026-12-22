@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="165" height="156" viewBox="0 0 165 156">
+<defs><linearGradient id="paper" x2=".4" y2="1"><stop stop-color="#fff0d3"/><stop offset=".66" stop-color="#e5cba7"/><stop offset="1" stop-color="#cbb291"/></linearGradient><linearGradient id="clip" x2=".2" y2="1"><stop stop-color="#e8d3a9"/><stop offset=".49" stop-color="#5b5550"/><stop offset=".75" stop-color="#9d886a"/><stop offset="1" stop-color="#242b32"/></linearGradient></defs>
+<rect x="7" y="15" width="154" height="138" rx="4" fill="#020912" opacity=".7"/><rect x="6" y="12" width="150" height="136" rx="3" fill="#bb9f7c" stroke="#e9d7b7"/><rect x="3" y="17" width="156" height="125" rx="2" fill="url(#paper)" stroke="#75604b" stroke-width="2"/><rect x="10" y="23" width="141" height="112" rx="1" fill="none" stroke="#33506a" stroke-opacity=".6"/><path d="M10 112h141m-141 12h54m-32-12v23m32-23v23" fill="none" stroke="#33506a" stroke-opacity=".65"/>
+<path d="M61 15q0-3 3-3h11V5q0-4 5-4h6q5 0 5 4v7h11q3 0 3 3v9H61z" fill="url(#clip)" stroke="#dbc59c"/><circle cx="83" cy="7" r="2.5" fill="#28333a" stroke="#97846b"/>
+</svg>

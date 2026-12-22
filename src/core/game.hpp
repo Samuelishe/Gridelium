@@ -12,6 +12,7 @@ namespace gridelium {
 
 inline constexpr int cell_count = 81;
 inline constexpr int generator_version = 1;
+inline constexpr int killer_generator_version = 1;
 inline constexpr int max_side = 16;
 using Grid = std::vector<std::uint8_t>;
 
@@ -28,6 +29,13 @@ constexpr int block_columns(Format format) { return format == Format::Classic ? 
 constexpr int generation_for(Format format) { return format == Format::Classic ? generator_version : 2; }
 
 enum class Difficulty { Easy, Medium, Hard };
+enum class PuzzleType { Classic, Killer };
+
+struct Cage {
+    int sum = 0;
+    std::vector<int> cells;
+    bool operator==(const Cage&) const = default;
+};
 
 struct Puzzle {
     Grid givens = Grid(cell_count);
@@ -36,6 +44,8 @@ struct Puzzle {
     std::uint64_t seed = 0;
     Format format = Format::Classic;
     int generation = generator_version;
+    PuzzleType type = PuzzleType::Classic;
+    std::vector<Cage> cages;
 
     bool operator==(const Puzzle&) const = default;
 };
@@ -44,6 +54,7 @@ struct PuzzleCode {
     Format format;
     Difficulty difficulty;
     std::uint64_t seed;
+    PuzzleType type = PuzzleType::Classic;
 };
 
 [[nodiscard]] std::string puzzle_code(const Puzzle& puzzle);
@@ -56,6 +67,8 @@ struct PuzzleCode {
                                              std::stop_token stop = {});
 [[nodiscard]] std::optional<Puzzle> generate(Format format, Difficulty difficulty, std::uint64_t seed,
                                              std::stop_token stop = {});
+[[nodiscard]] std::optional<Puzzle> generate(PuzzleType type, Format format, Difficulty difficulty,
+                                             std::uint64_t seed, std::stop_token stop = {});
 
 struct Assist {
     bool block_conflicts = false;

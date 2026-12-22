@@ -3,6 +3,7 @@
 
 #include "core/campaign.hpp"
 #include "core/game.hpp"
+#include "core/killer.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,104 @@ const Puzzle& fixture() {
     static const auto puzzle = generate(Difficulty::Easy, 9);
     REQUIRE(puzzle.has_value());
     return *puzzle;
+}
+
+TEST_CASE("Killer cages form a connected partition and exclude otherwise valid classic solutions") {
+    Puzzle puzzle = fixture();
+    puzzle.type = PuzzleType::Killer;
+    puzzle.givens.assign(cell_count, 0);
+    for (int cell = 0; cell < cell_count; ++cell) {
+        puzzle.cages.push_back({puzzle.solution[cell], {cell}});
+    }
+    REQUIRE(valid_puzzle(puzzle));
+    CHECK(classify_killer(puzzle) == Difficulty::Easy);
+    CHECK(count_killer_solutions(puzzle) == 1);
+    auto alternate = puzzle.solution;
+    for (auto& number : alternate) {
+        number = number == 9 ? 1 : number + 1;
+    }
+    CHECK(valid_solution(alternate));
+    CHECK_FALSE(valid_killer_solution(puzzle, alternate));
+
+    auto invalid = puzzle.cages;
+    invalid.pop_back();
+    CHECK_FALSE(valid_cages(invalid));
+    invalid.front().cells.push_back(1);
+    CHECK_FALSE(valid_cages(invalid));
+    invalid = puzzle.cages;
+    invalid.front().cells.push_back(cell_count - 1);
+    invalid.front().sum += invalid.back().sum;
+    invalid.pop_back();
+    CHECK_FALSE(valid_cages(invalid));
+}
+
+TEST_CASE("Killer uses visible cage constraints and keeps rejected input out of history") {
+    Puzzle puzzle = fixture();
+    puzzle.type = PuzzleType::Killer;
+    puzzle.givens.assign(cell_count, 0);
+    for (int cell = 0; cell < cell_count; ++cell) {
+        puzzle.cages.push_back({puzzle.solution[cell], {cell}});
+    }
+    const int correct = puzzle.solution[0];
+    const int wrong = correct == 9 ? 1 : correct + 1;
+    Session assisted(puzzle, {true, true, 0, 0}, AssistPreset::Custom);
+    assisted.resume(0);
+    CHECK(assisted.apply({ActionKind::Enter, 0, wrong}, 0).feedback == Feedback::Blocked);
+    CHECK(assisted.state().history.empty());
+    CHECK(assisted.apply({ActionKind::AddNote, 0, correct}, 0).changed);
+    CHECK(assisted.apply({ActionKind::AddNote, 0, wrong}, 0).changed);
+    CHECK(assisted.apply({ActionKind::EraseAt, 0, wrong}, 0).changed);
+    const auto remaining = assisted.state().cells[0].notes;
+    CHECK(assisted.apply({ActionKind::Undo}, 0).changed);
+    CHECK(assisted.state().cells[0].notes != remaining);
+    CHECK(assisted.apply({ActionKind::Redo}, 0).changed);
+    CHECK(assisted.state().cells[0].notes == remaining);
+
+    Session unassisted(puzzle, {}, AssistPreset::None);
+    unassisted.resume(0);
+    CHECK(unassisted.apply({ActionKind::Enter, 0, wrong}, 0).changed);
+    CHECK(unassisted.apply({ActionKind::Enter, 0, correct}, 0).feedback == Feedback::Occupied);
+}
+
+TEST_CASE("Killer codes carry the rules and reproduce the exact generated cages") {
+    constexpr std::uint64_t seed = 403;
+    for (const auto difficulty : {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard}) {
+        const auto puzzle = generate(PuzzleType::Killer, Format::Classic, difficulty, seed);
+        REQUIRE(puzzle);
+        const auto code = parse_puzzle_code(puzzle_code(*puzzle));
+        REQUIRE(code);
+        CHECK(code->type == PuzzleType::Killer);
+        CHECK(code->format == Format::Classic);
+        CHECK(code->difficulty == difficulty);
+        CHECK(classify_killer(*puzzle) == difficulty);
+        CHECK(count_killer_solutions(*puzzle) == 1);
+        CHECK(generate(code->type, code->format, code->difficulty, code->seed) == puzzle);
+    }
+    CHECK_FALSE(parse_puzzle_code("K1-16-1-403"));
+    std::stop_source stop;
+    stop.request_stop();
+    CHECK_FALSE(generate_killer(Difficulty::Hard, seed, stop.get_token()));
+}
+
+TEST_CASE("The current Bureau records exclude legacy puzzles without removing their progression") {
+    using namespace campaign;
+    const Record legacy{"old", "blueprint-01", Preset::Expert, Difficulty::Medium, {},
+        0, 0, 120000, 1, 1000, score_version, 17, generator_version};
+    const Record current{"new", "blueprint-01", Preset::Medium, Difficulty::Medium, {},
+        0, 0, 120000, 2, 850, score_version, 19, killer_generator_version, PuzzleType::Killer};
+    const std::array records{legacy, current};
+    CHECK(valid_record(legacy));
+    CHECK(valid_record(current));
+    const Progress progress(records);
+    CHECK(progress.total("blueprint") == 1000);
+    const auto mission = rating_row("dev", "Engineer", progress, {{}, "blueprint-01", {}});
+    REQUIRE(mission);
+    REQUIRE(mission->record);
+    CHECK(mission->record->type == PuzzleType::Killer);
+    CHECK(mission->points == 850);
+    const auto chapter = rating_row("dev", "Engineer", progress, {"blueprint", {}, {}});
+    REQUIRE(chapter);
+    CHECK(chapter->points == 850);
 }
 
 std::vector<int> empty_cells(const Puzzle& puzzle) {

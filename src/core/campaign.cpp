@@ -120,6 +120,19 @@ Setup setup(Tier tier, Preset choice) {
     return {recipe.difficulty, recipe.assist, gridelium::preset(recipe.assist)};
 }
 
+Setup setup(const Mission& mission, Preset choice) {
+    auto result = setup(mission.tier, choice);
+    if (mission.rules == Ruleset::Killer9x9) {
+        constexpr std::array<std::array<Difficulty, 4>, 3> killer_recipes{{
+            {Difficulty::Easy, Difficulty::Medium, Difficulty::Medium, Difficulty::Hard},
+            {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard, Difficulty::Hard},
+            {Difficulty::Medium, Difficulty::Medium, Difficulty::Hard, Difficulty::Hard},
+        }};
+        result.difficulty = killer_recipes.at(index(mission.tier)).at(index(choice));
+    }
+    return result;
+}
+
 int preset_maximum(Preset choice) {
     return index(choice) < maxima.size() ? maxima[index(choice)] : 0;
 }
@@ -173,7 +186,8 @@ bool valid_catalog(std::span<const Chapter> catalog) {
             }
             for (const auto& mission : group.missions) {
                 if (mission.id.empty() || mission.number <= 0 || !numbers.insert(mission.number).second
-                    || index(mission.tier) >= recipes.size() || mission.rules != Ruleset::Classic9x9
+                    || index(mission.tier) >= recipes.size() ||
+                    (mission.rules != Ruleset::Classic9x9 && mission.rules != Ruleset::Killer9x9)
                     || !graph.try_emplace(mission.id).second) {
                     return false;
                 }
@@ -215,7 +229,11 @@ bool valid_catalog(std::span<const Chapter> catalog) {
 }
 
 bool valid_record(const Record& record) {
-    return !record.attempt_id.empty() && find_mission(record.mission_id) && record.completed_unix_ms >= 0
+    const auto* mission = find_mission(record.mission_id);
+    return !record.attempt_id.empty() && mission && record.completed_unix_ms >= 0
+        && (record.type == PuzzleType::Classic ||
+            (record.type == PuzzleType::Killer && mission->rules == Ruleset::Killer9x9 &&
+             record.generator_version == killer_generator_version))
         && record.generator_version > 0 && record.formula_version == score_version
         && valid_usage(record.checks_used, record.assist.checks) && valid_usage(record.reveals_used, record.assist.reveals)
         && record.points > 0
@@ -233,7 +251,7 @@ bool better_record(const Record& candidate, const Record& current) {
 Progress::Progress(std::span<const Record> records, ContentAccess access) : access_(access) {
     for (const auto& record : records) {
         const auto it = std::ranges::find_if(best_by_preset_, [&](const Record& known) {
-            return known.mission_id == record.mission_id && known.preset == record.preset;
+            return known.mission_id == record.mission_id && known.preset == record.preset && known.type == record.type;
         });
         if (it == best_by_preset_.end()) {
             best_by_preset_.push_back(record);
@@ -243,10 +261,10 @@ Progress::Progress(std::span<const Record> records, ContentAccess access) : acce
     }
 }
 
-const Record* Progress::best(std::string_view mission_id, std::optional<Preset> choice) const {
+const Record* Progress::best(std::string_view mission_id, std::optional<Preset> choice, std::optional<PuzzleType> type) const {
     const Record* record = nullptr;
     for (const auto& candidate : best_by_preset_) {
-        if (candidate.mission_id == mission_id && (!choice || *choice == candidate.preset)
+        if (candidate.mission_id == mission_id && (!choice || *choice == candidate.preset) && (!type || *type == candidate.type)
             && (!record || better_record(candidate, *record))) {
             record = &candidate;
         }
@@ -316,21 +334,27 @@ std::optional<RatingRow> rating_row(std::string_view id, std::string_view name,
                                     const Progress& progress, const RatingScope& scope) {
     RatingRow row{std::string(id), std::string(name), 0, 0, 0, {}};
     if (!scope.mission_id.empty()) {
-        if (const auto* record = progress.best(scope.mission_id, scope.preset)) {
+        const auto* mission = find_mission(scope.mission_id);
+        if (!mission) {
+            return {};
+        }
+        if (const auto* record = progress.best(scope.mission_id, scope.preset, puzzle_type(mission->rules))) {
             row.record = *record;
             row.points = record->points;
             row.missions = 1;
         }
     } else {
-        row.points = progress.total(scope.chapter_id);
         for (const auto& chapter : chapters()) {
             if (!scope.chapter_id.empty() && chapter.id != scope.chapter_id) {
                 continue;
             }
             for (const auto& group : chapter.groups) {
-                row.missions += static_cast<int>(std::ranges::count_if(group.missions, [&](const Mission& mission) {
-                    return progress.best(mission.id);
-                }));
+                for (const auto& mission : group.missions) {
+                    if (const auto* record = progress.best(mission.id, {}, puzzle_type(mission.rules))) {
+                        ++row.missions;
+                        row.points += record->points;
+                    }
+                }
             }
         }
     }

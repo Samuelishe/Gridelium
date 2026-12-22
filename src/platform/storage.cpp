@@ -1,6 +1,7 @@
 #include "storage.hpp"
 
 #include "file_io.hpp"
+#include "../core/killer.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -302,7 +303,7 @@ bool solved(const SessionSnapshot& snapshot) {
 
 std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     int version = 0;
-    const auto payload = decode("PLAY", record, &version, 2);
+    const auto payload = decode("PLAY", record, &version, 3);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -335,14 +336,38 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     if (!read_summary(input, summary) || !read_number(input, snapshot.puzzle.seed)) {
         return failure(corrupted);
     }
-    if (version == 2) {
+    if (version >= 2) {
         int format = 0;
         if (!read_number(input, format) || !valid_format(static_cast<Format>(format))
             || !read_number(input, snapshot.puzzle.generation)) {
             return failure(corrupted);
         }
         snapshot.puzzle.format = static_cast<Format>(format);
-        if (snapshot.puzzle.generation != generation_for(snapshot.puzzle.format)) {
+        if (version == 3) {
+            int type = 0;
+            std::size_t cage_count = 0;
+            if (!read_number(input, type) || type != static_cast<int>(PuzzleType::Killer) ||
+                snapshot.puzzle.format != Format::Classic || !read_number(input, cage_count) || cage_count > cell_count) {
+                return failure(corrupted);
+            }
+            snapshot.puzzle.type = PuzzleType::Killer;
+            for (std::size_t i = 0; i < cage_count; ++i) {
+                Cage cage;
+                std::size_t count = 0;
+                if (!read_number(input, cage.sum) || !read_number(input, count) || count < 1 || count > max_cage_size) {
+                    return failure(corrupted);
+                }
+                cage.cells.resize(count);
+                for (auto& cell : cage.cells) {
+                    if (!read_number(input, cell)) {
+                        return failure(corrupted);
+                    }
+                }
+                snapshot.puzzle.cages.push_back(std::move(cage));
+            }
+        }
+        const int expected = version == 3 ? killer_generator_version : generation_for(snapshot.puzzle.format);
+        if (snapshot.puzzle.generation != expected) {
             return failure(std::errc::protocol_not_supported);
         }
     }
@@ -351,8 +376,8 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     snapshot.cells.resize(size);
     snapshot.puzzle.givens.resize(size);
     snapshot.puzzle.solution.resize(size);
-    if (!read_grid(input, snapshot.puzzle.givens, side_length, version == 2)
-        || !read_grid(input, snapshot.puzzle.solution, side_length, version == 2)) {
+    if (!read_grid(input, snapshot.puzzle.givens, side_length, version >= 2)
+        || !read_grid(input, snapshot.puzzle.solution, side_length, version >= 2)) {
         return failure(corrupted);
     }
     snapshot.puzzle.difficulty = summary.difficulty;
@@ -391,7 +416,8 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
 }
 
 std::string write_play(const std::optional<ResultSummary>& result, const SessionSnapshot* snapshot) {
-    const bool extended = snapshot && snapshot->puzzle.format != Format::Classic;
+    const bool killer = snapshot && snapshot->puzzle.type == PuzzleType::Killer;
+    const bool extended = killer || (snapshot && snapshot->puzzle.format != Format::Classic);
     std::ostringstream output;
     output.imbue(std::locale::classic());
     output << result.has_value() << '\n';
@@ -404,6 +430,14 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
         output << snapshot->puzzle.seed << '\n';
         if (extended) {
             output << side(snapshot->puzzle.format) << ' ' << snapshot->puzzle.generation << '\n';
+        }
+        if (killer) {
+            output << static_cast<int>(snapshot->puzzle.type) << ' ' << snapshot->puzzle.cages.size() << '\n';
+            for (const auto& cage : snapshot->puzzle.cages) {
+                output << cage.sum << ' ' << cage.cells.size();
+                for (int cell : cage.cells) output << ' ' << cell;
+                output << '\n';
+            }
         }
         write_grid(output, snapshot->puzzle.givens, extended);
         write_grid(output, snapshot->puzzle.solution, extended);
@@ -418,7 +452,7 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
             output << '\n';
         }
     }
-    return encode("PLAY", output.str(), extended ? 2 : 1);
+    return encode("PLAY", output.str(), killer ? 3 : extended ? 2 : 1);
 }
 
 template<class T>

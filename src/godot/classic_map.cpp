@@ -84,6 +84,9 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
     selected_campaign_preset = data.preferences.last_preset;
 
     const auto action = [&](const char* title, Command command, bool icon) {
+        if (uses_bureau_ui()) {
+            return classic_paper_button(title, command, "award/dark_action.svg", icon, command == Command::ClassicMissionLaunch);
+        }
         auto* result = button(form_frame, title, command);
         clear_button_surface(*result);
         result->set_accessibility_name(text(title));
@@ -105,7 +108,7 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
         view.launch->add_theme_color_override(state, ink);
     }
     view.launch->add_theme_color_override("font_disabled_color", ink.lightened(0.28f));
-    view.setup = action("CLASSIC_MISSION_SETUP", Command::ClassicMissionSetup, false);
+    view.setup = action("MISSION_RESTART", Command::ClassicMissionSetup, false);
     view.ranking = action("CLASSIC_MISSION_RANKING", Command::CampaignMissionRank, false);
     generation_cancel_button = action("CANCEL_GENERATION", Command::CancelGeneration, false);
     generation_cancel_button->hide();
@@ -171,11 +174,12 @@ void GrideliumApp::select_classic_mission(int index) {
     view.requirement->set_text(tile.requirement);
     view.requirement->set_visible(!tile.requirement.is_empty());
     view.launch->set_visible(tile.available);
-    view.setup->set_visible(tile.available);
+    view.setup->set_visible(tile.available && tile.active);
     view.ranking->set_visible(tile.available);
-    const auto launch_text = text(tile.active ? "CONTINUE" : tile.best ? "CLASSIC_MISSION_REPLAY" : "MISSION_START");
+    const auto launch_text = text(tile.active ? "CONTINUE" : tile.best ? "MISSION_REPLAY" : "MISSION_START");
     view.launch->set_text(launch_text);
     view.launch->set_accessibility_name(launch_text);
+    if (uses_bureau_ui()) fit_bureau_button(view.launch, classic_paper_layout().font(39));
     queue_redraw();
 }
 
@@ -183,10 +187,10 @@ void GrideliumApp::classic_mission_command(Command command) {
     if (!classic_map || generation || classic_map->tiles.empty()) return;
     const auto& tile = classic_map->tiles[classic_map->selected];
     if (!tile.available) return;
-    if (command == Command::ClassicMissionSetup) {
+    if (command == Command::ClassicMissionSetup || !tile.active) {
         show(Screen::Mission);
     } else {
-        request_mission(tile.active);
+        request_mission(true);
     }
 }
 
@@ -194,6 +198,33 @@ void GrideliumApp::layout_classic_map() {
     auto& view = *classic_map;
     const auto layout = map_geometry(get_size());
     form_frame->set_size(get_size());
+    if (uses_bureau_ui()) {
+        const auto p = classic_paper_layout();
+        place_classic_paper_control(view.back, p.rect(248, 12, 82, 57));
+        place_classic_paper_control(view.home, p.rect(348, 12, 82, 57));
+        place_classic_paper_control(view.launch, p.rect(1194, 598, 363, 80));
+        place_classic_paper_control(view.setup, p.rect(1194, 698, 363, 58));
+        place_classic_paper_control(view.ranking, p.rect(1194, 773, 363, 58));
+        place_classic_paper_control(view.requirement, p.rect(1192, 433, 367, 299));
+        place_classic_paper_control(status, p.rect(1190, 834, 372, 26));
+        place_classic_paper_control(generation_cancel_button, p.rect(1196, 768, 341, 55));
+        for (auto* button : {view.launch, view.setup, view.ranking, generation_cancel_button}) {
+            fit_bureau_button(button, p.font(button == view.launch ? 39 : 28));
+        }
+        for (auto* label : {view.requirement, status}) {
+            label->add_theme_font_override("font", bureau_font());
+            label->add_theme_font_size_override("font_size", p.font(25));
+            label->add_theme_color_override("font_color", Color{"112a40"});
+        }
+        for (const auto& tile : view.tiles) {
+            constexpr float step = 151.0f;
+            const float group_offset = (5 - tile.group_size) * step * 0.5f;
+            place_classic_paper_control(tile.button, p.rect(321 + group_offset + tile.column * step,
+                181 + tile.row * 170, 139, 132));
+        }
+        queue_redraw();
+        return;
+    }
     position(view.back, layout.rect(97, 82, 75, 75));
     position(view.home, layout.rect(200, 82, 75, 75));
     position(view.launch, layout.rect(104, 623, 367, 85));
@@ -236,6 +267,10 @@ void GrideliumApp::animate_classic_map(float delta) {
 }
 
 void GrideliumApp::draw_classic_map() {
+    if (uses_bureau_ui()) {
+        draw_bureau_map();
+        return;
+    }
     const auto& view = *classic_map;
     const auto layout = map_geometry(get_size());
     const float s = layout.scale;

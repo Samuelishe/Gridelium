@@ -220,6 +220,45 @@ void GrideliumApp::create_theme() {
     ui_theme->set_type_variation("ActiveTab", "Button");
     ui_theme->set_stylebox("normal", "ActiveTab", tab_selected);
     ui_theme->set_stylebox("hover", "ActiveTab", tab_selected);
+    if (shell_theme != campaign::Theme::Classic) {
+        const bool bureau = shell_theme == campaign::Theme::Blueprint;
+        const auto base = bureau ? Color{"15283e"} : shell_theme == campaign::Theme::Neon ? Color{"341a42"} : Color{"202142"};
+        const auto edge = bureau ? Color{"739ab4"} : shell_theme == campaign::Theme::Neon ? Color{"dc86c8"} : Color{"9e9cd5"};
+        if (bureau) {
+            ui_theme->set_default_font(bureau_font());
+        }
+        for (const auto* control : {"Button", "CompactButton", "OptionButton"}) {
+            if (bureau) {
+                ui_theme->set_stylebox("normal", control, bureau_control_style(BureauFinish::Steel));
+                ui_theme->set_stylebox("hover", control, bureau_control_style(BureauFinish::Steel, BureauControl::Hover));
+                ui_theme->set_stylebox("pressed", control, bureau_control_style(BureauFinish::Steel, BureauControl::Pressed));
+                ui_theme->set_stylebox("disabled", control, bureau_control_style(BureauFinish::Steel, BureauControl::Disabled));
+            } else {
+                ui_theme->set_stylebox("normal", control, style(base, edge));
+                ui_theme->set_stylebox("hover", control, style(base.lightened(0.13f), edge.lightened(0.16f)));
+                ui_theme->set_stylebox("pressed", control, style(base.darkened(0.28f), edge));
+                ui_theme->set_stylebox("disabled", control, style(base.darkened(0.32f), edge.darkened(0.35f)));
+            }
+        }
+        for (const auto* control : {"PanelContainer", "PopupPanel", "TooltipPanel"}) {
+            ui_theme->set_stylebox("panel", control, style(base.darkened(0.25f), edge));
+        }
+        for (const auto* control : {"LineEdit", "TextEdit"}) {
+            ui_theme->set_stylebox("normal", control, style(base.darkened(0.29f), edge));
+            ui_theme->set_stylebox("focus", control, style(Color(0, 0, 0, 0), edge.lightened(0.25f), 2));
+            ui_theme->set_color("selection_color", control, base.lightened(0.22f));
+        }
+        ui_theme->set_stylebox("panel", "PopupMenu", style(base, edge));
+        ui_theme->set_stylebox("hover", "PopupMenu", style(base.lightened(0.16f), edge));
+        if (bureau) {
+            ui_theme->set_stylebox("normal", "ActiveTab", bureau_control_style(BureauFinish::Steel, BureauControl::Selected));
+        } else {
+            ui_theme->set_stylebox("normal", "ActiveTab", style(base.lightened(0.15f), edge.lightened(0.28f), 2));
+        }
+        ui_theme->set_stylebox("hover", "ActiveTab", ui_theme->get_stylebox("normal", "ActiveTab"));
+        ui_theme->set_stylebox("scroll", "VScrollBar", scroll_style(base.darkened(0.31f)));
+        ui_theme->set_stylebox("grabber", "VScrollBar", scroll_style(edge));
+    }
     set_theme(ui_theme);
 }
 
@@ -241,13 +280,14 @@ void GrideliumApp::_ready() {
     auto* os = OS::get_singleton();
     const auto arguments = os->get_cmdline_user_args();
     dev_mode = arguments.has("--dev");
-    const bool isolate_requested = arguments.has("--isolated-data");
+    const bool isolate_requested = dev_mode && arguments.has("--isolated-data");
     if (dev_mode) {
         get_window()->set_title("Gridelium [DEV]");
-        if (root) {
+        if (root && !isolate_requested) {
             root->replace_filename("GrideliumDev");
         }
-    } else if (os->has_feature("editor") || isolate_requested) {
+    }
+    if ((!dev_mode && os->has_feature("editor")) || isolate_requested) {
         const String isolated = os->get_environment("GRIDELIUM_DEV_DATA_DIR");
         if (!isolated.is_empty()) {
             auto path = native_path(isolated);
@@ -292,7 +332,9 @@ void GrideliumApp::_ready() {
     }
     audio = memnew(AudioStreamPlayer);
     add_child(audio);
-    show(player_store && !player_store->active_id().empty() && !load_error ? Screen::Menu : Screen::Profiles);
+    if (!isolate_requested || !arguments.has("--preview-bureau-victory") || load_error || !preview_bureau_victory()) {
+        show(player_store && !player_store->active_id().empty() && !load_error ? Screen::Menu : Screen::Profiles);
+    }
     if (settings.display != DisplayMode::Windowed || settings.width != 1280 || settings.height != 720) {
         apply_display(settings);
     }
@@ -365,6 +407,9 @@ void GrideliumApp::_process(double delta) {
         }
         queue_redraw();
         board_canvas->queue_redraw();
+        if (classic_drag_layer && classic_drag_layer->is_visible()) {
+            classic_drag_layer->queue_redraw();
+        }
     }
 }
 
@@ -465,13 +510,21 @@ Button* GrideliumApp::action_button(Control* parent, const char* key, bool prima
     node->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
     if (primary) {
-        node->add_theme_stylebox_override("normal", style(brass, brass));
-        node->add_theme_stylebox_override("hover", style(Color{"f8d69a"}, Color{"f8d69a"}));
-        node->add_theme_stylebox_override("pressed", style(Color{"c18d52"}, Color{"c18d52"}));
-        node->add_theme_color_override("font_color", ink);
-        node->add_theme_color_override("font_hover_color", ink);
-        node->add_theme_color_override("font_pressed_color", ink);
-        node->add_theme_color_override("font_focus_color", ink);
+        const bool bureau = uses_bureau_ui();
+        if (bureau) {
+            node->add_theme_stylebox_override("normal", bureau_control_style(BureauFinish::Nickel));
+            node->add_theme_stylebox_override("hover", bureau_control_style(BureauFinish::Nickel, BureauControl::Hover));
+            node->add_theme_stylebox_override("pressed", bureau_control_style(BureauFinish::Nickel, BureauControl::Pressed));
+        } else {
+            node->add_theme_stylebox_override("normal", style(brass, brass));
+            node->add_theme_stylebox_override("hover", style(Color{"f8d69a"}, Color{"f8d69a"}));
+            node->add_theme_stylebox_override("pressed", style(Color{"c18d52"}, Color{"c18d52"}));
+        }
+        const auto color = bureau ? Color{"14273a"} : ink;
+        node->add_theme_color_override("font_color", color);
+        node->add_theme_color_override("font_hover_color", color);
+        node->add_theme_color_override("font_pressed_color", color);
+        node->add_theme_color_override("font_focus_color", color);
     }
     parent->add_child(node);
     return node;
@@ -619,7 +672,7 @@ void GrideliumApp::show(Screen next) {
         break;
     }
     case Screen::Game:
-        if (uses_classic_presentation()) {
+        if (uses_classic_presentation() || uses_bureau_board()) {
             load_classic_art();
         }
         update_grid_view();
@@ -636,16 +689,18 @@ void GrideliumApp::show(Screen next) {
 
 void GrideliumApp::setup_form() {
     column = new_column(420, true);
+    free_type_option = options(column, "PUZZLE_TYPE");
+    free_type_option->add_item(puzzle_type_name(PuzzleType::Classic));
+    free_type_option->add_item(puzzle_type_name(PuzzleType::Killer));
+    free_type_option->select(static_cast<int>(player_preferences_data.type));
+    free_type_option->connect("item_selected", callable_mp(this, &GrideliumApp::free_type_changed));
     difficulty_option = options(column, "DIFFICULTY");
     for (int index = 0; index < 3; ++index) {
         difficulty_option->add_item(difficulty_name(static_cast<Difficulty>(index)));
     }
     difficulty_option->select(static_cast<int>(player_preferences_data.difficulty));
     free_format_option = options(column, "PUZZLE_FORMAT");
-    for (const auto format : {Format::Classic, Format::Large, Format::ExtraLarge}) {
-        free_format_option->add_item(format_name(format), side(format));
-    }
-    free_format_option->select(free_format_option->get_item_index(side(player_preferences_data.format)));
+    free_type_changed(free_type_option->get_selected());
     assistance_option = options(column, "ASSISTANCE");
     for (int index = 0; index <= static_cast<int>(AssistPreset::Custom); ++index) {
         assistance_option->add_item(assistance_name(static_cast<AssistPreset>(index)));
@@ -693,6 +748,25 @@ void GrideliumApp::setup_form() {
     } else {
         difficulty_option->grab_focus();
     }
+}
+
+void GrideliumApp::free_type_changed(int index) {
+    auto format = free_format_option->get_item_count() ? static_cast<Format>(free_format_option->get_selected_id()) :
+        player_preferences_data.format;
+    free_format_option->clear();
+    free_format_option->add_item(format_name(Format::Classic), side(Format::Classic));
+    if (index == static_cast<int>(PuzzleType::Classic)) {
+        for (const auto size : {Format::Large, Format::ExtraLarge}) {
+            free_format_option->add_item(format_name(size), side(size));
+        }
+    } else {
+        format = Format::Classic;
+    }
+    free_format_option->select(free_format_option->get_item_index(side(format)));
+}
+
+String GrideliumApp::puzzle_type_name(PuzzleType type) const {
+    return text(type == PuzzleType::Killer ? "KILLER_SUDOKU" : "CLASSIC_SUDOKU");
 }
 
 void GrideliumApp::settings_form() {
@@ -878,6 +952,7 @@ void GrideliumApp::request_puzzle(bool random) {
     }
     std::uint64_t seed = random_seed(now_ms());
     auto format = static_cast<Format>(free_format_option->get_selected_id());
+    auto type = static_cast<PuzzleType>(free_type_option->get_selected());
     auto difficulty = static_cast<Difficulty>(
         random ? seed % static_cast<std::uint64_t>(difficulty_option->get_item_count()) : difficulty_option->get_selected());
     const String requested_code = seed_field->get_text().strip_edges();
@@ -886,8 +961,11 @@ void GrideliumApp::request_puzzle(bool random) {
             seed = *seed_value;
         } else if (const auto code = parse_puzzle_code(requested_code.utf8().get_data())) {
             format = code->format;
+            type = code->type;
             difficulty = code->difficulty;
             seed = code->seed;
+            free_type_option->select(static_cast<int>(type));
+            free_type_changed(static_cast<int>(type));
             free_format_option->select(free_format_option->get_item_index(side(format)));
             difficulty_option->select(static_cast<int>(difficulty));
         } else {
@@ -916,24 +994,24 @@ void GrideliumApp::request_puzzle(bool random) {
         }
         policy = Assist{block_toggle->is_pressed(), highlight_toggle->is_pressed(), *checks, *reveals};
     }
-    generate_puzzle(difficulty, seed, policy, initial_preset, {}, {}, format);
+    generate_puzzle(difficulty, seed, policy, initial_preset, {}, {}, format, type);
 }
 
 void GrideliumApp::generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset_choice,
                                   std::optional<MissionRequest> mission,
-                                  std::optional<std::uint64_t> previous_puzzle, Format format) {
+                                  std::optional<std::uint64_t> previous_puzzle, Format format, PuzzleType type) {
     const bool is_mission = mission.has_value();
     std::promise<std::optional<Puzzle>> response;
     auto future = response.get_future();
     generation.emplace(Generation{
         std::move(mission), assist, preset_choice, std::move(future),
-        std::jthread([format, difficulty, seed, previous_puzzle, is_mission,
+        std::jthread([format, difficulty, seed, previous_puzzle, is_mission, type,
                 result = std::move(response)](std::stop_token stop) mutable {
             try {
                 const int tries = is_mission ? 8 : 1;
                 for (int trial = 0; trial < tries && !stop.stop_requested(); ++trial) {
-                    auto puzzle = generate(format, difficulty, seed + static_cast<std::uint64_t>(trial), stop);
-                    if (puzzle && (!previous_puzzle || campaign_puzzle_signature(puzzle->givens) != *previous_puzzle)) {
+                    auto puzzle = generate(type, format, difficulty, seed + static_cast<std::uint64_t>(trial), stop);
+                    if (puzzle && (!previous_puzzle || campaign_puzzle_signature(*puzzle) != *previous_puzzle)) {
                         result.set_value(std::move(puzzle));
                         return;
                     }
@@ -1029,6 +1107,7 @@ void GrideliumApp::start_puzzle() {
     pending_finish = false;
     player_preferences_data.difficulty = next.state().puzzle.difficulty;
     player_preferences_data.format = next.state().puzzle.format;
+    player_preferences_data.type = next.state().puzzle.type;
     player_preferences_data.preset = pending_preset;
     player_preferences_data.assist = pending_assist;
     session = std::move(next);
@@ -1068,12 +1147,13 @@ void GrideliumApp::request_mission(bool continue_existing) {
         enter_campaign_play(std::move((*existing)->session), std::move((*existing)->id), mission->id, (*existing)->preset);
         return;
     }
-    const auto setup = campaign::setup(mission->tier, selected_campaign_preset);
+    const auto setup = campaign::setup(*mission, selected_campaign_preset);
     const auto previous = state->recent_puzzles.find(mission->id);
     const auto signature = previous == state->recent_puzzles.end()
         ? std::nullopt : std::optional{previous->second};
     generate_puzzle(setup.difficulty, random_seed(now_ms()), setup.assist, setup.assistance,
-                    MissionRequest{mission->id, selected_campaign_preset}, signature);
+                    MissionRequest{mission->id, selected_campaign_preset}, signature, Format::Classic,
+                    campaign::puzzle_type(mission->rules));
 }
 
 void GrideliumApp::start_mission(const MissionRequest& request, Puzzle puzzle) {
@@ -1081,7 +1161,7 @@ void GrideliumApp::start_mission(const MissionRequest& request, Puzzle puzzle) {
     if (!mission || !player_store) {
         return;
     }
-    const auto setup = campaign::setup(mission->tier, request.preset);
+    const auto setup = campaign::setup(*mission, request.preset);
     Session next(std::move(puzzle), setup.assist, setup.assistance);
     auto id = player_store->campaign_start(request.id, request.preset, next.snapshot(now_ms()), content_access());
     if (!id) {
@@ -1210,13 +1290,14 @@ bool GrideliumApp::persist() {
         std::erase_if(previous->records, [this](const auto& result) { return result.attempt_id == attempt_id; });
         const campaign::Progress progress(previous->records);
         const auto* best = progress.best(playing_mission_id);
+        const auto* comparable = progress.best(playing_mission_id, {}, snapshot.puzzle.type);
         auto completed = player_store->campaign_finish(playing_mission_id, attempt_id, snapshot, *completion_time_ms);
         if (!completed) {
             UtilityFunctions::print("[Gridelium] campaign_finish ", completed.error().category().name(), " ", completed.error().value());
             notify_message("SAVE_ERROR");
             return false;
         }
-        mission_previous_best = best ? std::optional{*best} : std::nullopt;
+        mission_previous_best = comparable ? std::optional{*comparable} : std::nullopt;
         mission_score_gain = std::max(0, completed->points - (best ? best->points : 0));
         mission_result = std::move(*completed);
         pending_finish = false;
@@ -1324,7 +1405,8 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
         navigation->set_mouse_behavior_recursive(MOUSE_BEHAVIOR_DISABLED);
     }
     auto* shade = memnew(ColorRect);
-    shade->set_color(Color(0.07f, 0.035f, 0.024f, 0.84f));
+    const bool bureau = uses_bureau_ui();
+    shade->set_color(bureau ? Color(0.025f, 0.06f, 0.10f, 0.84f) : Color(0.07f, 0.035f, 0.024f, 0.84f));
     shade->set_mouse_filter(MOUSE_FILTER_STOP);
     shade->set_force_pass_scroll_events(false);
     add_child(shade);
@@ -1337,7 +1419,7 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
     center->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
     auto* card = memnew(PanelContainer);
     card->set_custom_minimum_size(Vector2(424, 0));
-    const auto card_style = style(Color{"332219"}, Color{"96704e"});
+    const auto card_style = bureau ? style(Color{"172b3d"}, Color{"7896ae"}) : style(Color{"332219"}, Color{"96704e"});
     card_style->set_corner_radius_all(12);
     card_style->set_content_margin(SIDE_LEFT, 24);
     card_style->set_content_margin(SIDE_RIGHT, 24);

@@ -33,10 +33,9 @@ struct PlayerPreferences {
     AssistPreset preset = AssistPreset::Low;
     Assist assist{true, true, 3, 1};
     Format format = Format::Classic;
+    PuzzleType type = PuzzleType::Classic;
     bool operator==(const PlayerPreferences&) const = default;
 };
-
-enum class PuzzleType { Classic };
 
 struct AttemptResult {
     std::string attempt_id;
@@ -64,6 +63,7 @@ struct CampaignPreferences {
     TutorialStatus tutorial = TutorialStatus::Pending;
     bool show_all_themes = false;
     campaign::Theme free_theme = campaign::Theme::Classic;
+    campaign::Theme shell_theme = campaign::Theme::Classic;
     bool operator==(const CampaignPreferences&) const = default;
 };
 
@@ -81,12 +81,14 @@ struct CampaignAttempt {
 };
 
 std::uint64_t campaign_puzzle_signature(const Grid& givens);
+std::uint64_t campaign_puzzle_signature(const Puzzle& puzzle);
 
 struct ResultsFilter {
     std::optional<Difficulty> difficulty;
     std::optional<AssistPreset> preset;
     std::optional<Assist> assist;
     std::optional<Format> format = std::nullopt;
+    std::optional<PuzzleType> type = std::nullopt;
 };
 
 struct ResultStatistics {

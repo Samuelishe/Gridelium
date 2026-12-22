@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="96" viewBox="0 0 1440 96">
+  <defs>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#c8d1d3"/>
+      <stop offset=".11" stop-color="#89949c"/>
+      <stop offset=".38" stop-color="#313e4c"/>
+      <stop offset=".76" stop-color="#222f3b"/>
+      <stop offset=".94" stop-color="#6a747a"/>
+      <stop offset="1" stop-color="#262a30"/>
+    </linearGradient>
+    <linearGradient id="enamel" x2="0" y2="1">
+      <stop stop-color="#253c51"/>
+      <stop offset=".55" stop-color="#17283a"/>
+      <stop offset="1" stop-color="#131d28"/>
+    </linearGradient>
+    <radialGradient id="screw" cx=".34" cy=".28" r=".74">
+      <stop stop-color="#e1e9e7"/>
+      <stop offset=".5" stop-color="#839098"/>
+      <stop offset="1" stop-color="#39424c"/>
+    </radialGradient>
+  </defs>
+  <rect x="5" y="10" width="1430" height="83" rx="13" fill="#060c14" opacity=".64"/>
+  <rect x="3" y="2" width="1434" height="84" rx="12" fill="url(#edge)" stroke="#121b26" stroke-width="2"/>
+  <rect x="9" y="7" width="1422" height="72" rx="8" fill="url(#enamel)" stroke="#a7b7c1" stroke-opacity=".83"/>
+  <path d="M29 11h1382M29 75h1382" stroke="#8fa2af" stroke-opacity=".24"/>
+  <g fill="url(#screw)" stroke="#162532" stroke-width="1.5">
+    <circle cx="21" cy="19" r="5"/>
+    <circle cx="21" cy="68" r="5"/>
+    <circle cx="1419" cy="19" r="5"/>
+    <circle cx="1419" cy="68" r="5"/>
+  </g>
+  <path d="M19 17l4 4m-4 45 4 4m1394-53 4 4m-4 45 4 4" fill="none" stroke="#273544" stroke-width="1.5"/>
+</svg>

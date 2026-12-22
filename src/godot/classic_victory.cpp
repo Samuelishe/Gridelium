@@ -94,14 +94,20 @@ void GrideliumApp::place_classic_paper_control(Control* control, const Rect2& bo
 
 void GrideliumApp::classic_fitted_text(const String& value, const Rect2& box, int size, Color color,
                                        const Ref<Font>& face, HorizontalAlignment alignment) {
-    const float desired = face->get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x;
-    const int fitted = desired > box.size.x ? std::max(10, static_cast<int>(size * box.size.x / desired)) : size;
+    if (face.is_null() || box.size.x < 1 || box.size.y < 1 || value.is_empty()) return;
+    const auto measure = [&](const String& title, int height) {
+        return face->get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, height).x;
+    };
+    const float desired = measure(value, size);
+    const float font_height = face->get_height(size);
+    const float scale = std::min({1.0f, box.size.x / std::max(1.0f, desired), box.size.y / std::max(1.0f, font_height)});
+    const int fitted = std::max(1, static_cast<int>(size * scale));
     const float baseline = (face->get_ascent(fitted) - face->get_descent(fitted)) * 0.5f;
-    const float width = face->get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, fitted).x;
+    const float width = std::min(box.size.x, measure(value, fitted));
     const float offset = alignment == HORIZONTAL_ALIGNMENT_RIGHT ? box.size.x - width :
         alignment == HORIZONTAL_ALIGNMENT_CENTER ? (box.size.x - width) * 0.5f : 0.0f;
     draw_string(face, Vector2(box.position.x + offset, box.get_center().y + baseline), value,
-                HORIZONTAL_ALIGNMENT_LEFT, -1, fitted, color);
+                HORIZONTAL_ALIGNMENT_LEFT, static_cast<int>(std::ceil(box.size.x)), fitted, color);
 }
 
 Button* GrideliumApp::classic_paper_button(const char* key, Command command, const char* asset, bool icon, bool light) {
@@ -112,6 +118,25 @@ Button* GrideliumApp::classic_paper_button(const char* key, Command command, con
     if (icon) {
         item->set_text("");
         item->set_tooltip_text(text(key));
+    }
+    if (uses_bureau_ui()) {
+        const auto finish = light ? BureauFinish::Nickel : BureauFinish::Steel;
+        item->add_theme_stylebox_override("normal", bureau_control_style(finish));
+        item->add_theme_stylebox_override("hover", bureau_control_style(finish, BureauControl::Hover));
+        item->add_theme_stylebox_override("pressed", bureau_control_style(finish, BureauControl::Pressed));
+        item->add_theme_stylebox_override("disabled", bureau_control_style(finish, BureauControl::Disabled));
+        item->add_theme_font_override("font", bureau_font(true));
+        for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color", "font_disabled_color"}) {
+            item->add_theme_color_override(state, light ? Color{"11283b"} : Color{"f5e5c8"});
+        }
+        if (icon) {
+            const auto file = command == Command::Back ? "res://art/back.svg" : "res://art/home.svg";
+            item->set_button_icon(ResourceLoader::get_singleton()->load(file, "Texture2D"));
+            item->set_expand_icon(true);
+            item->set_icon_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+            item->add_theme_constant_override("icon_max_width", 35);
+        }
+        return item;
     }
     const auto image = artwork(asset);
     item->add_theme_stylebox_override("normal", skin(image, Color{"ffffff"}, icon));
@@ -159,6 +184,11 @@ void GrideliumApp::classic_victory_form() {
     view.map = classic_paper_button("AWARD_MAP", Command::CampaignMap, "award/dark_action.svg", false, false);
     view.next_button = classic_paper_button("AWARD_NEXT", Command::CampaignNext, "map/action.svg", false, true);
     view.retry = classic_paper_button("MISSION_RETRY_SAVE", Command::CampaignRetrySave, "map/action.svg", false, true);
+    if (uses_bureau_ui()) {
+        view.replay = classic_paper_button("MISSION_REPLAY", Command::CampaignReplay, "map/action.svg", false, true);
+        view.replay->set_visible(mission_result.has_value());
+        view.next_button->hide();
+    }
     view.retry->set_visible(!mission_result);
     status = memnew(Label);
     status->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
@@ -186,7 +216,7 @@ void GrideliumApp::classic_victory_form() {
     }
     view.next_button->set_disabled(!view.next);
     layout_classic_victory();
-    (view.retry->is_visible() ? view.retry : view.next ? view.next_button : view.map)->grab_focus();
+    (view.retry->is_visible() ? view.retry : view.replay ? view.replay : view.next ? view.next_button : view.map)->grab_focus();
 }
 
 void GrideliumApp::open_next_campaign_mission() {
@@ -198,17 +228,38 @@ void GrideliumApp::open_next_campaign_mission() {
         notify_message("DATA_ERROR");
         return;
     }
-    if (!campaign::Progress(data->records, content_access()).unlocked(next->id) || !return_to_campaign_map()) return;
+    if (!campaign::Progress(data->records, content_access()).unlocked(next->id) ||
+        !activate_chapter_shell(chapter->theme) || !return_to_campaign_map()) return;
     selected_chapter_id = chapter->id;
     selected_mission_id = next->id;
     selected_campaign_preset = data->preferences.last_preset;
     show(Screen::Mission);
 }
 
+void GrideliumApp::replay_accepted_mission() {
+    if (mission_result && player_store && return_to_campaign_map()) {
+        show(Screen::Mission);
+    }
+}
+
 void GrideliumApp::layout_classic_victory() {
     const auto layout = classic_paper_layout();
     const auto& view = *classic_victory;
     form_frame->set_size(get_size());
+    if (uses_bureau_ui()) {
+        place_classic_paper_control(view.back, layout.rect(246, 12, 80, 56));
+        place_classic_paper_control(view.home, layout.rect(342, 12, 80, 56));
+        place_classic_paper_control(view.map, layout.rect(525, 740, 453, 91));
+        place_classic_paper_control(view.replay, layout.rect(1011, 740, 480, 91));
+        place_classic_paper_control(view.retry, layout.rect(839, 441, 385, 69));
+        for (auto* button : {view.map, view.replay, view.retry}) {
+            fit_bureau_button(button, layout.font(36));
+        }
+        place_classic_paper_control(status, layout.rect(536, 708, 961, 32));
+        status->add_theme_font_size_override("font_size", layout.font(23));
+        queue_redraw();
+        return;
+    }
     place_classic_paper_control(view.back, layout.rect(46, 18, 82, 82));
     place_classic_paper_control(view.home, layout.rect(131, 18, 82, 82));
     place_classic_paper_control(view.next_button, layout.rect(333, 808, 527, 99));
@@ -223,6 +274,10 @@ void GrideliumApp::layout_classic_victory() {
 }
 
 void GrideliumApp::draw_classic_victory() {
+    if (uses_bureau_ui()) {
+        draw_bureau_victory();
+        return;
+    }
     draw_classic_paper(classic_award_case);
     const auto pane = classic_paper_layout();
     const auto& view = *classic_victory;

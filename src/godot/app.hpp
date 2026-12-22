@@ -4,8 +4,10 @@
 #include "../platform/books.hpp"
 #include "../platform/profiles.hpp"
 #include "book_editor.hpp"
+#include "bureau_controls.hpp"
 
 #include <godot_cpp/classes/control.hpp>
+#include <godot_cpp/classes/font.hpp>
 #include <godot_cpp/classes/input_event.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
@@ -31,13 +33,13 @@ class BaseButton;
 class Button;
 class CheckButton;
 class FileDialog;
-class Font;
 class InputEventMouseMotion;
 class Label;
 class LineEdit;
 class LinkButton;
 class OptionButton;
 class ScrollContainer;
+class StyleBoxTexture;
 class VBoxContainer;
 }
 
@@ -68,7 +70,7 @@ private:
         Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
         ProfileSaveName, ProfileCancelName, CopyCode,
         Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignMap,
-        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration, CampaignNext,
+        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRetrySave, CancelGeneration, CampaignNext, CampaignReplay,
         ClassicMissionLaunch, ClassicMissionSetup, JournalOlder, JournalNewer,
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
         BookDuplicate, BookDelete, BookQuickEdit, BookQuickCancel
@@ -106,6 +108,8 @@ private:
     };
     enum class ClassicArt { Desk, Frame, Ceramic, Tray, Keycap, Pencil, Eraser, Check, Reveal, Watch,
                             Medallion, Back, Pause, Undo, Redo, Count };
+    enum class BureauArt { Board, Map, Setup, Victory, Records, Journal, File, Drawing, DraftMark,
+                           Bronze, Silver, Gold, Platinum, Pencil, Eraser, Loupe, Caliper, Header, Preset, MenuHero, Count };
     enum class CellEffect { Place, Erase, Reveal, CheckCorrect, CheckWrong, Rebound };
     struct CellFeedback {
         CellEffect effect;
@@ -134,6 +138,7 @@ private:
         godot::Button* next_button = nullptr;
         godot::Button* map = nullptr;
         godot::Button* retry = nullptr;
+        godot::Button* replay = nullptr;
     };
     struct ClassicPresetCard {
         godot::Button* button = nullptr;
@@ -145,6 +150,7 @@ private:
         const campaign::Mission* mission = nullptr;
         std::optional<campaign::Record> best;
         std::optional<campaign::Preset> saved_preset;
+        PuzzleType saved_type = PuzzleType::Classic;
         godot::String saved_time;
         std::array<ClassicPresetCard, campaign::presets.size()> cards;
         godot::Button* back = nullptr;
@@ -167,6 +173,7 @@ private:
         std::array<godot::String, 5> fields;
         std::optional<campaign::Medal> medal;
         godot::String tooltip;
+        campaign::Theme theme = campaign::Theme::Classic;
     };
     struct JournalChapter {
         int points = 0;
@@ -273,7 +280,11 @@ private:
     void request_mission(bool continue_existing);
     void generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset,
                          std::optional<MissionRequest> mission = {},
-                         std::optional<std::uint64_t> previous_puzzle = {}, Format format = Format::Classic);
+                         std::optional<std::uint64_t> previous_puzzle = {}, Format format = Format::Classic,
+                         PuzzleType type = PuzzleType::Classic);
+    void free_type_changed(int index);
+    godot::String puzzle_type_name(PuzzleType type) const;
+    bool activate_chapter_shell(campaign::Theme theme);
     void cancel_generation();
     void collect_generation();
     void menu_form();
@@ -320,6 +331,7 @@ private:
     const godot::Ref<godot::Texture2D>& classic_medal_texture(campaign::Medal medal);
     void rankings_form();
     void campaign_victory();
+    bool preview_bureau_victory();
     void classic_victory_form();
     void layout_classic_victory();
     void draw_classic_victory();
@@ -334,7 +346,8 @@ private:
     godot::OptionButton* classic_paper_filter(const char* key);
     void place_classic_paper_control(godot::Control* control, const godot::Rect2& bounds);
     void classic_fitted_text(const godot::String& value, const godot::Rect2& box, int size, godot::Color color,
-                             const godot::Ref<godot::Font>& face, godot::HorizontalAlignment alignment);
+                             const godot::Ref<godot::Font>& face,
+                             godot::HorizontalAlignment alignment = godot::HORIZONTAL_ALIGNMENT_CENTER);
     void free_theme_form();
     void campaign_pick_chapter(int index);
     void campaign_pick_mission(int index);
@@ -450,6 +463,23 @@ private:
     void draw_classic_target(const ClassicLayout& layout, TargetKind kind, const char* label_key = nullptr,
                              int digit = 0, int uses_left = 0);
     void draw_classic_tile(const godot::Rect2& bounds, float tint, godot::Color highlight);
+    bool uses_bureau_ui() const;
+    bool uses_bureau_board() const;
+    const godot::Ref<godot::Texture2D>& bureau_art(BureauArt asset);
+    godot::Ref<godot::Font> bureau_font(bool bold = false);
+    const godot::Ref<godot::StyleBox>& bureau_control_style(BureauFinish finish, BureauControl state = BureauControl::Normal);
+    void fit_bureau_button(godot::Button* button, int preferred);
+    void bureau_sprite(BureauArt asset, const godot::Rect2& box, godot::Color tint = godot::Color(1, 1, 1));
+    void bureau_header(const godot::String& title, float x = 460, float width = 755);
+    void bureau_drawing(const godot::Rect2& box, bool light);
+    const godot::Ref<godot::Texture2D>& chapter_medal(campaign::Theme theme, campaign::Medal medal);
+    GameLayout bureau_game_layout() const;
+    godot::Rect2 bureau_target_rect(TargetKind kind, int digit) const;
+    void draw_bureau_board();
+    void draw_bureau_map();
+    void draw_bureau_preparation();
+    void draw_bureau_victory();
+    void replay_accepted_mission();
     void draw_classic_dividers(float side, float step);
     void classic_pause_form();
     void draw_classic_pause();
@@ -477,6 +507,8 @@ private:
     godot::Rect2 target_rect(TargetKind kind, int digit = 0) const;
     bool target_enabled(TargetKind kind) const;
     bool accepts_drop(TargetKind kind, int cell) const;
+    ActionKind drag_entry(const Press& gesture, bool ctrl) const;
+    bool dragging_note() const;
     int cell_at(godot::Vector2 cursor) const;
     int note_at(int cell, godot::Vector2 cursor) const;
     int value_at(int cell, godot::Vector2 cursor) const;
@@ -518,6 +550,7 @@ private:
     std::optional<campaign::Record> mission_previous_best;
     int mission_score_gain = 0;
     campaign::Theme board_theme = campaign::Theme::Classic;
+    campaign::Theme shell_theme = campaign::Theme::Classic;
     int ranking_scope = 0;
     int ranking_chapter = 0;
     int ranking_mission = 0;
@@ -595,6 +628,7 @@ private:
     godot::CheckButton* advanced_toggle = nullptr;
     godot::OptionButton* difficulty_option = nullptr;
     godot::OptionButton* free_format_option = nullptr;
+    godot::OptionButton* free_type_option = nullptr;
     godot::Button* generation_cancel_button = nullptr;
     godot::OptionButton* assistance_option = nullptr;
     godot::LineEdit* seed_field = nullptr;
@@ -667,6 +701,10 @@ private:
     godot::Control* classic_drag_layer = nullptr;
     std::array<std::optional<CellFeedback>, max_side * max_side> cell_feedback;
     std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(ClassicArt::Count)> classic_art;
+    std::array<godot::Ref<godot::Texture2D>, static_cast<std::size_t>(BureauArt::Count)> bureau_textures;
+    std::array<godot::Ref<godot::StyleBox>, static_cast<std::size_t>(BureauFinish::Count) *
+        static_cast<std::size_t>(BureauControl::Count)> bureau_control_styles;
+    std::array<godot::Ref<godot::Font>, 2> bureau_fonts;
     godot::Ref<godot::Font> classic_font;
     godot::Ref<godot::Font> classic_bold;
     godot::Ref<godot::Font> classic_italic;

@@ -1,6 +1,7 @@
 #include "profiles.hpp"
 
 #include "profile_records.hpp"
+#include "../core/killer.hpp"
 
 #include <iomanip>
 #include <locale>
@@ -21,7 +22,7 @@ using platform::number;
 using platform::publish;
 using platform::valid_id;
 
-constexpr unsigned campaign_schema = 1;
+constexpr unsigned campaign_schema = 2;
 
 struct CampaignManifest {
     std::uint64_t revision = 0;
@@ -54,7 +55,8 @@ std::filesystem::path attempt_path(const std::filesystem::path& directory, std::
 bool valid_preferences(const CampaignPreferences& preferences) {
     return preferences.last_preset >= campaign::Preset::Easy && preferences.last_preset <= campaign::Preset::Expert
         && preferences.tutorial >= TutorialStatus::Pending && preferences.tutorial <= TutorialStatus::Completed
-        && preferences.free_theme >= campaign::Theme::Classic && preferences.free_theme <= campaign::Theme::Space;
+        && preferences.free_theme >= campaign::Theme::Classic && preferences.free_theme <= campaign::Theme::Space
+        && preferences.shell_theme >= campaign::Theme::Classic && preferences.shell_theme <= campaign::Theme::Space;
 }
 
 std::expected<std::string, std::error_code> campaign_payload(std::string_view kind, std::string_view raw) {
@@ -65,21 +67,21 @@ std::expected<std::string, std::error_code> campaign_payload(std::string_view ki
     return std::string(*payload);
 }
 
-std::expected<void, std::error_code> read_schema(std::istream& input, std::uint64_t& revision) {
+std::expected<unsigned, std::error_code> read_schema(std::istream& input, std::uint64_t& revision) {
     unsigned schema = 0;
     if (!number(input, schema) || schema == 0) {
         return failure(corrupted);
     }
-    if (schema != campaign_schema) {
+    if (schema > campaign_schema) {
         return failure(std::errc::protocol_not_supported);
     }
     if (!number(input, revision) || revision == 0) {
         return failure(corrupted);
     }
-    return {};
+    return schema;
 }
 
-bool read_campaign_record(std::istream& input, campaign::Record& record) {
+bool read_campaign_record(std::istream& input, campaign::Record& record, unsigned schema) {
     return (input >> record.attempt_id >> record.mission_id) && valid_id(record.attempt_id)
         && enumeration(input, record.preset, campaign::Preset::Expert)
         && enumeration(input, record.difficulty, Difficulty::Hard)
@@ -88,16 +90,19 @@ bool read_campaign_record(std::istream& input, campaign::Record& record) {
         && number(input, record.elapsed_ms) && number(input, record.completed_unix_ms)
         && number(input, record.points) && number(input, record.formula_version)
         && number(input, record.seed) && number(input, record.generator_version)
+        && (schema == 1 || enumeration(input, record.type, PuzzleType::Killer))
         && campaign::valid_record(record);
 }
 
-void write_campaign_record(std::ostream& output, const campaign::Record& record) {
+void write_campaign_record(std::ostream& output, const campaign::Record& record, unsigned schema) {
     output << record.attempt_id << ' ' << record.mission_id << ' '
            << static_cast<int>(record.preset) << ' ' << static_cast<int>(record.difficulty) << ' ';
     platform::write_assist(output, record.assist);
     output << ' ' << record.checks_used << ' ' << record.reveals_used << ' ' << record.elapsed_ms
            << ' ' << record.completed_unix_ms << ' ' << record.points << ' ' << record.formula_version
-           << ' ' << record.seed << ' ' << record.generator_version << '\n';
+           << ' ' << record.seed << ' ' << record.generator_version;
+    if (schema >= 2) output << ' ' << static_cast<int>(record.type);
+    output << '\n';
 }
 
 std::expected<CampaignManifest, std::error_code> read_manifest(std::string_view raw) {
@@ -109,8 +114,9 @@ std::expected<CampaignManifest, std::error_code> read_manifest(std::string_view 
     std::istringstream input{std::move(*payload)};
     input.imbue(std::locale::classic());
     CampaignManifest manifest;
-    if (auto read = read_schema(input, manifest.revision); !read) {
-        return std::unexpected(read.error());
+    const auto schema = read_schema(input, manifest.revision);
+    if (!schema) {
+        return std::unexpected(schema.error());
     }
     auto& state = manifest.state;
     auto& preferences = state.preferences;
@@ -119,6 +125,7 @@ std::expected<CampaignManifest, std::error_code> read_manifest(std::string_view 
         || !enumeration(input, preferences.tutorial, TutorialStatus::Completed)
         || !flag(input, preferences.show_all_themes)
         || !enumeration(input, preferences.free_theme, campaign::Theme::Space)
+        || (*schema >= 2 && !enumeration(input, preferences.shell_theme, campaign::Theme::Space))
         || !number(input, count) || count > max_entries) {
         return failure(corrupted);
     }
@@ -150,7 +157,7 @@ std::expected<CampaignManifest, std::error_code> read_manifest(std::string_view 
     }
     for (std::size_t index = 0; index < count; ++index) {
         campaign::Record record{};
-        if (!read_campaign_record(input, record) || !ids.insert(record.attempt_id).second) {
+        if (!read_campaign_record(input, record, *schema) || !ids.insert(record.attempt_id).second) {
             return failure(corrupted);
         }
         state.records.push_back(std::move(record));
@@ -166,10 +173,13 @@ std::string write_manifest(const CampaignManifest& manifest) {
     output.imbue(std::locale::classic());
     const auto& state = manifest.state;
     const auto& prefs = state.preferences;
-    output << campaign_schema << '\n' << manifest.revision << '\n'
+    const unsigned schema = prefs.shell_theme != campaign::Theme::Classic ||
+        std::ranges::any_of(state.records, [](const auto& record) { return record.type == PuzzleType::Killer; }) ? campaign_schema : 1;
+    output << schema << '\n' << manifest.revision << '\n'
            << static_cast<int>(prefs.last_preset) << ' ' << static_cast<int>(prefs.tutorial) << ' '
-           << prefs.show_all_themes << ' ' << static_cast<int>(prefs.free_theme) << '\n'
-           << state.active_attempts.size() << '\n';
+           << prefs.show_all_themes << ' ' << static_cast<int>(prefs.free_theme);
+    if (schema >= 2) output << ' ' << static_cast<int>(prefs.shell_theme);
+    output << '\n' << state.active_attempts.size() << '\n';
     for (const auto& [mission, attempt] : state.active_attempts) {
         output << mission << ' ' << attempt << '\n';
     }
@@ -179,7 +189,7 @@ std::string write_manifest(const CampaignManifest& manifest) {
     }
     output << state.records.size() << '\n';
     for (const auto& record : state.records) {
-        write_campaign_record(output, record);
+        write_campaign_record(output, record, schema);
     }
     return platform::pack_record("CAMPAIGN", output.str());
 }
@@ -192,7 +202,8 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
     std::istringstream input{std::move(*payload)};
     input.imbue(std::locale::classic());
     std::uint64_t revision = 0;
-    if (auto schema = read_schema(input, revision); !schema) {
+    const auto schema = read_schema(input, revision);
+    if (!schema) {
         return std::unexpected(schema.error());
     }
     std::string mission;
@@ -206,7 +217,9 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
     if (!session) {
         return std::unexpected(session.error());
     }
-    if (session->state().puzzle.format != Format::Classic) {
+    const auto& puzzle = session->state().puzzle;
+    if (puzzle.format != Format::Classic || (puzzle.type == PuzzleType::Killer &&
+        (*schema == 1 || campaign::find_mission(mission)->rules != campaign::Ruleset::Killer9x9))) {
         return failure(corrupted);
     }
     return StoredCampaignAttempt{revision, std::move(mission), preset, std::move(*session)};
@@ -215,7 +228,8 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
 std::string write_campaign_attempt(const StoredCampaignAttempt& attempt) {
     std::ostringstream output;
     output.imbue(std::locale::classic());
-    output << campaign_schema << '\n' << attempt.revision << '\n' << attempt.mission << '\n'
+    const unsigned schema = attempt.session.state().puzzle.type == PuzzleType::Killer ? campaign_schema : 1;
+    output << schema << '\n' << attempt.revision << '\n' << attempt.mission << '\n'
            << static_cast<int>(attempt.preset) << '\n'
            << std::quoted(platform::encode_snapshot(attempt.session.state())) << '\n';
     return platform::pack_record("CAMPAIGN-ATTEMPT", output.str());
@@ -254,7 +268,7 @@ std::expected<StoredCampaignAttempt, std::error_code> load_linked_attempt(const 
     auto attempt = latest(attempt_path(directory, id), read_campaign_attempt);
     const auto signature = state.recent_puzzles.find(mission);
     if (attempt && (attempt->mission != mission || signature == state.recent_puzzles.end()
-        || campaign_puzzle_signature(attempt->session.state().puzzle.givens) != signature->second)) {
+        || campaign_puzzle_signature(attempt->session.state().puzzle) != signature->second)) {
         return failure(corrupted);
     }
     return attempt;
@@ -293,6 +307,17 @@ std::uint64_t campaign_puzzle_signature(const Grid& givens) {
     std::uint64_t hash = 14695981039346656037ull;
     for (const auto digit : givens) {
         hash = (hash ^ digit) * 1099511628211ull;
+    }
+    return hash;
+}
+
+std::uint64_t campaign_puzzle_signature(const Puzzle& puzzle) {
+    auto hash = campaign_puzzle_signature(puzzle.givens);
+    if (puzzle.type == PuzzleType::Killer) {
+        for (const auto& cage : puzzle.cages) {
+            hash = (hash ^ (128 + cage.sum)) * 1099511628211ull;
+            for (int cell : cage.cells) hash = (hash ^ cell) * 1099511628211ull;
+        }
     }
     return hash;
 }
@@ -392,11 +417,16 @@ std::expected<std::string, std::error_code> Profiles::campaign_start(std::string
     if (!mission || selected < campaign::Preset::Easy || selected > campaign::Preset::Expert) {
         return failure(std::errc::invalid_argument);
     }
-    const auto setup = campaign::setup(mission->tier, selected);
-    if (snapshot.puzzle.format != Format::Classic || snapshot.puzzle.difficulty != setup.difficulty
+    const auto setup = campaign::setup(*mission, selected);
+    if (snapshot.puzzle.format != Format::Classic || snapshot.puzzle.type != campaign::puzzle_type(mission->rules) ||
+        snapshot.puzzle.difficulty != setup.difficulty
         || snapshot.assist != setup.assist
-        || snapshot.preset != setup.assistance || classify(snapshot.puzzle.givens) != setup.difficulty
+        || snapshot.preset != setup.assistance
         || snapshot.history.size() > platform::max_session_history) {
+        return failure(std::errc::invalid_argument);
+    }
+    const auto rating = snapshot.puzzle.type == PuzzleType::Killer ? classify_killer(snapshot.puzzle) : classify(snapshot.puzzle.givens);
+    if (rating != setup.difficulty) {
         return failure(std::errc::invalid_argument);
     }
     auto restored = Session::restore(snapshot);
@@ -410,7 +440,7 @@ std::expected<std::string, std::error_code> Profiles::campaign_start(std::string
     if (!campaign::Progress(prior->state.records, access).unlocked(mission_id)) {
         return failure(std::errc::operation_not_permitted);
     }
-    const auto signature = campaign_puzzle_signature(snapshot.puzzle.givens);
+    const auto signature = campaign_puzzle_signature(snapshot.puzzle);
     const auto previous = prior->state.recent_puzzles.find(mission_id);
     if (previous != prior->state.recent_puzzles.end() && previous->second == signature) {
         return failure(std::errc::file_exists);
@@ -516,7 +546,7 @@ std::expected<campaign::Record, std::error_code> Profiles::campaign_finish(std::
                                         snapshot.checks_used, snapshot.reveals_used, snapshot.elapsed_ms);
     campaign::Record record{std::string(id), std::string(mission_id), attempt->preset, snapshot.puzzle.difficulty,
         snapshot.assist, snapshot.checks_used, snapshot.reveals_used, snapshot.elapsed_ms, completed_unix_ms,
-        points, campaign::score_version, snapshot.puzzle.seed, generator_version};
+        points, campaign::score_version, snapshot.puzzle.seed, snapshot.puzzle.generation, snapshot.puzzle.type};
     if (!campaign::valid_record(record)) {
         return failure(std::errc::invalid_argument);
     }

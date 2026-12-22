@@ -7,6 +7,7 @@ namespace {
 
 void initialize_gridelium(godot::ModuleInitializationLevel level) {
     if (level == godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
+        godot::ClassDB::register_class<gridelium::presentation::BureauButtonStyle>();
         godot::ClassDB::register_class<gridelium::presentation::GrideliumApp>();
     }
 }

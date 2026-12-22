@@ -42,6 +42,11 @@ void GrideliumApp::apply_profile(PlayerPreferences preferences, std::optional<Ac
     settings.drag_digits = preferences.drag_digits;
     settings.sound = preferences.sound;
     loaded_profile_id = player_store->active_id();
+    const auto state = player_store->campaign_state();
+    shell_theme = state ? state->preferences.shell_theme : campaign::Theme::Classic;
+    if (ui_theme.is_valid()) {
+        create_theme();
+    }
     suspended_free.reset();
     playing_mission_id.clear();
     playing_preset.reset();

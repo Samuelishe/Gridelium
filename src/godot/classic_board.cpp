@@ -328,37 +328,47 @@ void GrideliumApp::draw_classic_drag() {
         return;
     }
     const auto drag = press->target;
-    const float step = classic_layout().board.size.x / side(Format::Classic);
+    const float step = game_layout().board.size.x / side(Format::Classic);
+    const bool note = dragging_note();
+    const bool bureau = uses_bureau_board();
     ClassicArt item = ClassicArt::Keycap;
+    std::optional<BureauArt> bureau_item;
     Vector2 hotspot(0.5f, 0.5f);
-    Vector2 size(0.78f, 0.78f);
+    Vector2 size = note ? Vector2(0.32f, 0.32f) : Vector2(0.78f, 0.78f);
     switch (drag.kind) {
     case TargetKind::Erase:
         item = ClassicArt::Eraser;
-        hotspot = {0.20f, 0.5f};
+        bureau_item = BureauArt::Eraser;
+        hotspot = bureau ? Vector2(0.19f, 0.76f) : Vector2(0.20f, 0.5f);
         size = {1.16f, 0.50f};
         break;
     case TargetKind::Check:
         item = ClassicArt::Check;
-        hotspot = {0.245f, 0.49f};
+        bureau_item = BureauArt::Loupe;
+        hotspot = bureau ? Vector2(0.32f, 0.50f) : Vector2(0.245f, 0.49f);
         size = {1.32f, 0.67f};
         break;
     case TargetKind::Reveal:
         item = ClassicArt::Reveal;
-        hotspot = {0.83f, 0.85f};
+        bureau_item = BureauArt::Caliper;
+        hotspot = bureau ? Vector2(0.09f, 0.90f) : Vector2(0.83f, 0.85f);
         size = {1.37f, 0.59f};
         break;
     default: break;
     }
-    const auto& art = classic_texture(item);
-    const auto extent = contain(Rect2(Vector2(), size * step), art).size;
+    const bool drawn_keycap = bureau && drag.digit != 0;
+    const auto art = bureau && bureau_item ? bureau_art(*bureau_item) : drawn_keycap ? Ref<Texture2D>{} : classic_texture(item);
+    const auto extent = drawn_keycap ? size * step : contain(Rect2(Vector2(), size * step), art).size;
     // Рабочая точка предмета остаётся на указателе, по которому определяется цель на поле.
     const Rect2 ghost(pointer - extent * hotspot, extent);
-    if (art.is_valid()) {
+    if (drawn_keycap) {
+        classic_drag_layer->draw_style_box(bureau_control_style(BureauFinish::Nickel), ghost);
+    } else if (art.is_valid()) {
         classic_drag_layer->draw_texture_rect(art, ghost, false, Color(1, 1, 1, 0.94f));
     }
     if (drag.digit) {
-        centered_on(*classic_drag_layer, number(drag.digit), ghost, font_size(0.54f, step), dark_ink, classic_numerals);
+        centered_on(*classic_drag_layer, number(drag.digit), ghost, font_size(note ? 0.24f : 0.54f, step),
+                    dark_ink, bureau ? bureau_font(true) : classic_numerals);
     }
 }
 

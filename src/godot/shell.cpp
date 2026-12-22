@@ -104,6 +104,16 @@ void GrideliumApp::menu_form() {
         item->add_theme_stylebox_override("normal", primary ? bevel("brass.svg") : wood);
         item->add_theme_stylebox_override("hover", primary ? bevel("brass_hover.svg") : hover);
         item->add_theme_stylebox_override("pressed", primary ? bevel("brass_pressed.svg") : pressed);
+        if (uses_bureau_ui()) {
+            const auto finish = primary ? BureauFinish::Nickel : BureauFinish::Steel;
+            item->add_theme_font_override("font", bureau_font(true));
+            item->add_theme_stylebox_override("normal", bureau_control_style(finish));
+            item->add_theme_stylebox_override("hover", bureau_control_style(finish, BureauControl::Hover));
+            item->add_theme_stylebox_override("pressed", bureau_control_style(finish, BureauControl::Pressed));
+            for (const auto* state : {"font_color", "font_pressed_color", "font_hover_color", "font_focus_color"}) {
+                item->add_theme_color_override(state, primary ? Color{"132b41"} : Color{"f6e6c5"});
+            }
+        }
         item->set_clip_text(true);
         menu_items.push_back(item);
     };
@@ -122,6 +132,11 @@ void GrideliumApp::menu_form() {
         item->set_expand_icon(true);
         item->set_icon_alignment(HORIZONTAL_ALIGNMENT_CENTER);
         item->set_theme_type_variation("MenuBadge");
+        if (uses_bureau_ui()) {
+            item->add_theme_stylebox_override("normal", bureau_control_style(BureauFinish::Steel));
+            item->add_theme_stylebox_override("hover", bureau_control_style(BureauFinish::Steel, BureauControl::Hover));
+            item->add_theme_stylebox_override("pressed", bureau_control_style(BureauFinish::Steel, BureauControl::Pressed));
+        }
         return item;
     };
     menu_rankings = badge("RANKINGS", Command::Rankings, "trophy.svg");
@@ -132,6 +147,33 @@ void GrideliumApp::menu_form() {
 void GrideliumApp::layout_menu() {
     const auto [scale, left, top] = menu_geometry(get_size());
     form_frame->set_size(get_size());
+    if (uses_bureau_ui()) {
+        const auto p = classic_paper_layout();
+        const auto face = bureau_font(true);
+        menu_title->add_theme_font_override("font", face);
+        menu_title->add_theme_font_size_override("font_size", p.font(96));
+        place_classic_paper_control(menu_title, p.rect(832, 179, 612, 116));
+        const auto font = p.font(36);
+        greeting->add_theme_font_override("font", face);
+        player_link->add_theme_font_override("font", face);
+        greeting->add_theme_font_size_override("font_size", font);
+        player_link->add_theme_font_size_override("font_size", font);
+        player_link->add_theme_color_override("font_color", Color{"88e0ec"});
+        const float width = face->get_string_size(greeting->get_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, font).x / p.scale;
+        place_classic_paper_control(greeting, p.rect(835, 309, width + 6, 52));
+        place_classic_paper_control(player_link, p.rect(846 + width, 309, 505 - width, 52));
+        player_link->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+        for (std::size_t index = 0; index < menu_items.size(); ++index) {
+            auto* button = menu_items[index];
+            button->set_custom_minimum_size({0, 0});
+            place_classic_paper_control(button, p.rect(145, 264 + 93 * index, 320, 76));
+            fit_bureau_button(button, p.font(index == 2 ? 30 : 37));
+        }
+        place_classic_paper_control(menu_rankings, p.rect(178, 741, 112, 75));
+        place_classic_paper_control(menu_statistics, p.rect(321, 741, 112, 75));
+        queue_redraw();
+        return;
+    }
     const auto at = [=](float x, float y) { return Vector2(left + x * scale, top + y * scale); };
     menu_title->add_theme_font_size_override("font_size", std::lround(99 * scale));
     menu_title->set_position(at(104, 45));
@@ -168,6 +210,18 @@ void GrideliumApp::layout_menu() {
 }
 
 void GrideliumApp::draw_menu() {
+    if (uses_bureau_ui()) {
+        draw_classic_paper(bureau_art(BureauArt::Setup));
+        const auto p = classic_paper_layout();
+        const auto plate = p.rect(258, 11, 1156, 68);
+        bureau_sprite(BureauArt::Header, plate);
+        bureau_header(chapter_name(campaign::Theme::Blueprint), 349, 976);
+        if (menu_mark.is_valid()) {
+            draw_texture_rect(menu_mark, p.rect(701, 199, 91, 91), false, Color{"bedfe4"});
+        }
+        bureau_sprite(BureauArt::MenuHero, p.rect(621, 381, 906, 447), Color(0.88f, 0.97f, 1.0f, 0.93f));
+        return;
+    }
     const auto window = get_size();
     const auto [scale, left, top] = menu_geometry(window);
     if (menu_art.is_valid()) {

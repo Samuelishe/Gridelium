@@ -15,7 +15,10 @@ namespace gridelium::campaign {
 enum class Preset { Easy = 0, Medium = 1, Hard = 2, Expert = 3 };
 enum class Tier { Early, Intermediate, Late };
 enum class Theme { Classic = 0, Blueprint = 1, Neon = 2, Space = 3 };
-enum class Ruleset { Classic9x9 = 0 };
+enum class Ruleset { Classic9x9 = 0, Killer9x9 };
+constexpr PuzzleType puzzle_type(Ruleset rules) {
+    return rules == Ruleset::Killer9x9 ? PuzzleType::Killer : PuzzleType::Classic;
+}
 enum class ContentAccess { Progression, AllContent };
 enum class Medal { Bronze, Silver, Gold, Platinum };
 
@@ -77,6 +80,7 @@ struct Record {
     int formula_version;
     std::uint64_t seed;
     int generator_version;
+    PuzzleType type = PuzzleType::Classic;
 
     bool operator==(const Record&) const = default;
 };
@@ -87,6 +91,7 @@ const Chapter* chapter_for(std::string_view mission_id);
 const Mission* find_mission(std::string_view id);
 const Group* group_for(std::string_view mission_id);
 Setup setup(Tier tier, Preset preset);
+Setup setup(const Mission& mission, Preset preset);
 int preset_maximum(Preset preset);
 int score(Preset preset, Difficulty difficulty, int checks_used, int reveals_used, std::int64_t elapsed_ms);
 int chapter_maximum(const Chapter& chapter);
@@ -98,7 +103,8 @@ bool better_record(const Record& candidate, const Record& current);
 class Progress {
 public:
     explicit Progress(std::span<const Record> records = {}, ContentAccess access = ContentAccess::Progression);
-    [[nodiscard]] const Record* best(std::string_view mission_id, std::optional<Preset> preset = {}) const;
+    [[nodiscard]] const Record* best(std::string_view mission_id, std::optional<Preset> preset = {},
+                                     std::optional<PuzzleType> type = {}) const;
     [[nodiscard]] std::optional<Preset> highest(std::string_view mission_id) const;
     [[nodiscard]] int total(std::string_view chapter_id = {}) const;
     [[nodiscard]] int completed(const Gate& gate) const;

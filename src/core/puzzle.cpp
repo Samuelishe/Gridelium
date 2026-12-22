@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "killer.hpp"
 
 #include "topology.hpp"
 
@@ -436,6 +437,10 @@ bool parse_number(std::string_view token, T& value) {
 } // namespace
 
 std::string puzzle_code(const Puzzle& puzzle) {
+    if (puzzle.type == PuzzleType::Killer) {
+        return "K" + std::to_string(puzzle.generation) + "-9-" +
+            std::to_string(static_cast<int>(puzzle.difficulty)) + "-" + std::to_string(puzzle.seed);
+    }
     if (puzzle.format == Format::Classic) {
         return std::to_string(puzzle.seed);
     }
@@ -444,6 +449,10 @@ std::string puzzle_code(const Puzzle& puzzle) {
 }
 
 std::optional<PuzzleCode> parse_puzzle_code(std::string_view code) {
+    const bool killer = code.starts_with('K');
+    if (killer) {
+        code.remove_prefix(1);
+    }
     std::array<int, 3> fields{};
     for (int& field : fields) {
         const auto separator = code.find('-');
@@ -455,11 +464,13 @@ std::optional<PuzzleCode> parse_puzzle_code(std::string_view code) {
     const auto format = static_cast<Format>(fields[1]);
     const auto difficulty = static_cast<Difficulty>(fields[2]);
     std::uint64_t seed = 0;
-    if (format == Format::Classic || !valid_format(format) || fields[0] != generation_for(format) ||
+    const bool supported = killer ? format == Format::Classic && fields[0] == killer_generator_version :
+        format != Format::Classic && valid_format(format) && fields[0] == generation_for(format);
+    if (!supported ||
         !valid_difficulty(difficulty) || !parse_number(code, seed)) {
         return std::nullopt;
     }
-    return PuzzleCode{format, difficulty, seed};
+    return PuzzleCode{format, difficulty, seed, killer ? PuzzleType::Killer : PuzzleType::Classic};
 }
 
 bool valid_solution(const Grid& grid) {
@@ -470,7 +481,8 @@ bool valid_solution(const Grid& grid) {
 
 bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness) {
     if (!valid_format(puzzle.format) || !valid_difficulty(puzzle.difficulty) ||
-        puzzle.generation != generation_for(puzzle.format)) {
+        (puzzle.type != PuzzleType::Classic && puzzle.type != PuzzleType::Killer) ||
+        puzzle.generation != (puzzle.type == PuzzleType::Killer ? killer_generator_version : generation_for(puzzle.format))) {
         return false;
     }
     const auto size = static_cast<std::size_t>(cells(puzzle.format));
@@ -478,6 +490,13 @@ bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness) {
         !std::ranges::equal(puzzle.givens, puzzle.solution, [](auto given, auto solved) {
             return given == 0 || given == solved;
         })) {
+        return false;
+    }
+    if (puzzle.type == PuzzleType::Killer) {
+        return valid_killer_solution(puzzle, puzzle.solution) &&
+            (!verify_uniqueness || classify_killer(puzzle) || count_killer_solutions(puzzle) == 1);
+    }
+    if (!puzzle.cages.empty()) {
         return false;
     }
     if (!verify_uniqueness || classify(puzzle.givens)) {
@@ -513,6 +532,13 @@ std::optional<Puzzle> generate(Format format, Difficulty difficulty, std::uint64
         return generate_classic(difficulty, seed, stop);
     }
     return generate_large(format, difficulty, seed, stop);
+}
+
+std::optional<Puzzle> generate(PuzzleType type, Format format, Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
+    if (type == PuzzleType::Killer && format == Format::Classic) {
+        return generate_killer(difficulty, seed, stop);
+    }
+    return type == PuzzleType::Classic ? generate(format, difficulty, seed, stop) : std::nullopt;
 }
 
 } // namespace gridelium

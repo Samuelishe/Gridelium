@@ -20,6 +20,7 @@ add_library(gridelium_core STATIC
     src/core/book_ink.cpp
     src/core/campaign.cpp
     src/core/campaign_content.cpp
+    src/core/killer.cpp
     src/core/puzzle.cpp
     src/core/session.cpp
 )
@@ -66,6 +67,8 @@ if(GRIDELIUM_BUILD_GODOT)
     add_library(gridelium_extension SHARED
         src/godot/app.cpp
         src/godot/board.cpp
+        src/godot/bureau.cpp
+        src/godot/bureau_controls.cpp
         src/godot/classic_board.cpp
         src/godot/classic_map.cpp
         src/godot/classic_preparation.cpp

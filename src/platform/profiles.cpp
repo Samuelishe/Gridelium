@@ -172,7 +172,8 @@ bool valid_preset(AssistPreset value) {
 
 bool valid_player(const PlayerPreferences& value) {
     return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset)
-        && valid_format(value.format);
+        && valid_format(value.format)
+        && (value.type == PuzzleType::Classic || (value.type == PuzzleType::Killer && value.format == Format::Classic));
 }
 
 bool read_preferences(std::istream& input, PlayerPreferences& prefs) {
@@ -191,7 +192,8 @@ void write_preferences(std::ostream& output, const PlayerPreferences& prefs) {
 bool read_result(std::istream& input, AttemptResult& result, int schema) {
     bool dated = false;
     if (!(input >> result.attempt_id) || !valid_id(result.attempt_id)
-        || !enumeration(input, result.type, PuzzleType::Classic) || !number(input, result.size)
+        || !enumeration(input, result.type, schema == 3 ? PuzzleType::Killer : PuzzleType::Classic) || !number(input, result.size)
+        || (result.type == PuzzleType::Killer && result.size != 9)
         || !valid_format(static_cast<Format>(result.size)) || (schema == 1 && result.size != 9)
         || !enumeration(input, result.difficulty, Difficulty::Hard)
         || !enumeration(input, result.preset, AssistPreset::Custom) || !read_assist(input, result.assist)
@@ -313,7 +315,7 @@ std::string write_registry(const Registry& registry) {
 
 std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
     int schema = 0;
-    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 2);
+    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 3);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -323,11 +325,15 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
     bool active = false;
     int format = side(Format::Classic);
     if (!number(input, player.revision) || player.revision == 0 || !read_preferences(input, player.preferences)
-        || (schema == 2 && !number(input, format))
-        || !valid_format(static_cast<Format>(format)) || !flag(input, active)) {
+        || (schema >= 2 && !number(input, format))
+        || (schema == 3 && !enumeration(input, player.preferences.type, PuzzleType::Killer))
+        || !flag(input, active)) {
         return failure(corrupted);
     }
     player.preferences.format = static_cast<Format>(format);
+    if (!valid_player(player.preferences)) {
+        return failure(corrupted);
+    }
     std::unordered_set<std::string> ids;
     if (active) {
         std::string id;
@@ -339,7 +345,8 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
         if (!session) {
             return std::unexpected(session.error());
         }
-        if (schema == 1 && session->state().puzzle.format != Format::Classic) {
+        if ((schema == 1 && session->state().puzzle.format != Format::Classic) ||
+            (schema < 3 && session->state().puzzle.type == PuzzleType::Killer)) {
             return failure(corrupted);
         }
         ids.insert(id);
@@ -363,7 +370,10 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
 }
 
 std::string write_player(const PlayerRecord& player) {
-    const bool extended = player.preferences.format != Format::Classic
+    const bool typed = player.preferences.type == PuzzleType::Killer
+        || (player.attempt && player.attempt->session.state().puzzle.type == PuzzleType::Killer)
+        || std::ranges::any_of(player.results, [](const auto& item) { return item.type == PuzzleType::Killer; });
+    const bool extended = typed || player.preferences.format != Format::Classic
         || (player.attempt && player.attempt->session.state().puzzle.format != Format::Classic)
         || std::ranges::any_of(player.results, [](const auto& item) { return item.size != side(Format::Classic); });
     std::ostringstream output;
@@ -372,6 +382,9 @@ std::string write_player(const PlayerRecord& player) {
     write_preferences(output, player.preferences);
     if (extended) {
         output << side(player.preferences.format) << '\n';
+    }
+    if (typed) {
+        output << static_cast<int>(player.preferences.type) << '\n';
     }
     output << player.attempt.has_value() << '\n';
     if (player.attempt) {
@@ -382,7 +395,7 @@ std::string write_player(const PlayerRecord& player) {
     for (const auto& item : player.results) {
         write_result(output, item);
     }
-    return platform::pack_record("PLAYER", output.str(), extended ? 2 : 1);
+    return platform::pack_record("PLAYER", output.str(), typed ? 3 : extended ? 2 : 1);
 }
 
 std::filesystem::path player_file(const std::filesystem::path& root, std::string_view id) {
@@ -872,7 +885,7 @@ std::expected<void, std::error_code> Profiles::finish_attempt(std::string_view i
     updated.attempt.reset();
     updated.results.push_back(AttemptResult{std::string(id), snapshot.puzzle.difficulty, snapshot.preset,
         snapshot.assist, snapshot.checks_used, snapshot.reveals_used, snapshot.elapsed_ms, completed_unix_ms,
-        PuzzleType::Classic, side(snapshot.puzzle.format)});
+        snapshot.puzzle.type, side(snapshot.puzzle.format)});
     return publish(player_file(root(), active_id()), &*previous, updated, write_player, true);
 }
 
@@ -891,7 +904,8 @@ std::vector<AttemptResult> filter_results(const std::vector<AttemptResult>& resu
         return (!filter.difficulty || item.difficulty == filter.difficulty)
             && (!filter.preset || item.preset == filter.preset)
             && (!filter.assist || item.assist == filter.assist)
-            && (!filter.format || item.size == side(*filter.format));
+            && (!filter.format || item.size == side(*filter.format))
+            && (!filter.type || item.type == filter.type);
     });
     return filtered;
 }

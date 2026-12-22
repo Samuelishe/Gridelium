@@ -1,5 +1,6 @@
 #include "game.hpp"
 
+#include "killer.hpp"
 #include "topology.hpp"
 
 #include <algorithm>
@@ -207,6 +208,30 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
                     blocked.blockers.push_back(peer);
                 }
             }
+            if (const int index = cage_index(state_.puzzle, action.cell); index >= 0) {
+                const auto& cage = state_.puzzle.cages[index];
+                auto used = topology::bit(action.digit);
+                std::vector<int> filled;
+                bool repeats = false;
+                for (int peer : cage.cells) {
+                    if (peer != action.cell && state_.cells[peer].value) {
+                        const auto bit = topology::bit(state_.cells[peer].value);
+                        repeats |= (used & bit) != 0;
+                        used |= bit;
+                        filled.push_back(peer);
+                    }
+                }
+                if (repeats || !cage_has_combination(cage, used)) {
+                    if (filled.empty()) {
+                        filled.push_back(action.cell);
+                    }
+                    for (int peer : filled) {
+                        if (std::ranges::find(blocked.blockers, peer) == blocked.blockers.end()) {
+                            blocked.blockers.push_back(peer);
+                        }
+                    }
+                }
+            }
         }
         if (!blocked.blockers.empty()) {
             return blocked;
@@ -303,7 +328,16 @@ void Session::check_completion(ActionResult& result, std::int64_t now_ms) {
     if (std::ranges::any_of(state_.cells, [](const Cell& cell) { return cell.value == 0; })) {
         return;
     }
-    if (std::ranges::equal(state_.cells, state_.puzzle.solution, {}, &Cell::value)) {
+    bool solved = std::ranges::equal(state_.cells, state_.puzzle.solution, {}, &Cell::value);
+    if (state_.puzzle.type == PuzzleType::Killer) {
+        Grid values;
+        values.reserve(state_.cells.size());
+        for (const auto& cell : state_.cells) {
+            values.push_back(cell.value);
+        }
+        solved = valid_killer_solution(state_.puzzle, values);
+    }
+    if (solved) {
         pause(now_ms);
         won_ = true;
         result.feedback = Feedback::Won;

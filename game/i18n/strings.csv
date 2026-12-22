@@ -131,7 +131,7 @@ STATS_SOLVED,Solved,Решено
 STATS_TOTAL,Solve time,Время решений
 STATS_AVERAGE,Average time,Среднее время
 STATS_BEST,Best time,Лучшее время
-STATS_COMPARABLE,Choose one size and difficulty with the same assistance policy to compare best times.,Для сравнения лучших времён выберите один размер и сложность с одинаковой помощью.
+STATS_COMPARABLE,"Compare puzzles with the same rules, size, difficulty and assistance.",Для сравнения выберите одинаковые правила и размер поля при одной сложности и помощи.
 STATS_RECENT,Recent solves,Последние решения
 STATS_IMPORTED,Imported from R1,Импорт из R1
 STATS_BLOCK,Conflicts,Конфликты
@@ -170,7 +170,19 @@ CAMPAIGN_SKIP,Skip tutorial,Пропустить обучение
 CAMPAIGN_CHAPTERS,Chapters,Главы
 CAMPAIGN_MAP,Mission map,Карта миссий
 CHAPTER_CLASSIC,Classic,Классика
-CHAPTER_BLUEPRINT,Blueprint,Чертёж
+CHAPTER_BLUEPRINT,Design Bureau,Конструкторское бюро
+PUZZLE_TYPE,Puzzle type,Тип задачи
+CLASSIC_SUDOKU,Classic Sudoku,Классическое судоку
+KILLER_SUDOKU,Killer Sudoku,Суммовое судоку
+KILLER_SHORT,Killer,Суммовое
+CLASSIC_RULES_SHORT,Classic,Классика
+BUREAU_CAGE_TOTAL,Cage total,Сумма области
+BUREAU_CAGE_ENTERED,Entered,Введено
+BUREAU_CAGE_LEFT,Remaining,Осталось
+BUREAU_SET,Set {number},Комплект {number}
+BUREAU_ACCEPTED,PROJECT ACCEPTED,ПРОЕКТ ПРИНЯТ
+BUREAU_PROTOCOL,Project acceptance record,Протокол приёмки проекта
+BUREAU_LEGACY,Classic attempt,Классическая попытка
 CHAPTER_NEON,Neon,Неон
 CHAPTER_SPACE,Space,Космос
 CHAPTER_GATE,Earn {points} points in {chapter} to unlock.,Наберите {points} очков в главе «{chapter}» для открытия.
@@ -189,6 +201,7 @@ MISSION_PRESET,Mission preset,Пресет миссии
 MISSION_SETUP,Puzzle: {difficulty}   ·   Assistance: {assistance}   ·   Up to {points} pts,Задача: {difficulty}   ·   Помощь: {assistance}   ·   До {points} очк.
 PREPARATION_TITLE,Choose difficulty,Выбери сложность
 PREPARATION_MAXIMUM,Maximum points and potential medals,Максимум очков и возможные медали
+BUREAU_PRESET_MAX,Points cap,Предел очков
 PREPARATION_POTENTIAL,Potential medal: {medal},Возможная награда: {medal}
 PREPARATION_UP_TO,Up to {points} points,До {points} очков
 CAMPAIGN_PUZZLE_EASY,Puzzle: Easy,Задача: Лёгкая
