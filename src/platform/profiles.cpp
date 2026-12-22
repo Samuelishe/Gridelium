@@ -403,6 +403,7 @@ void clear_deleted(const std::filesystem::path& root, const Registry& registry) 
             continue;
         }
         platform::cleanup_campaign_files(directory, true);
+        platform::cleanup_book_files(directory);
         auto item = std::filesystem::directory_iterator(directory, error);
         while (!error && item != std::filesystem::directory_iterator{}) {
             const auto name = item->path().filename().u8string();

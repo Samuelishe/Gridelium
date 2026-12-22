@@ -173,7 +173,8 @@ void GrideliumApp::_draw() {
         draw_board();
         return;
     }
-    if (screen == Screen::Workshop) {
+    if (screen == Screen::BookEdit) return;
+    if (screen == Screen::Workshop || screen == Screen::BookPreview) {
         draw_workshop();
     } else if (screen == Screen::Menu || screen == Screen::Setup || screen == Screen::Settings ||
         screen == Screen::Profiles || screen == Screen::About) {
@@ -198,7 +199,10 @@ void GrideliumApp::_draw() {
     }
     case Screen::Setup: heading = "SETUP_TITLE"; break;
     case Screen::Settings: heading = "SETTINGS"; break;
-    case Screen::Workshop: heading = "WORKSHOP"; break;
+    case Screen::WorkshopHome: heading = "WORKSHOP"; break;
+    case Screen::Workshop: heading = "WORK_QUICK"; break;
+    case Screen::BookLibrary: heading = "WORK_LIBRARY"; break;
+    case Screen::BookPreview: heading = "WORK_PREVIEW"; break;
     case Screen::Profiles: heading = "PROFILES"; break;
     case Screen::Statistics: heading = "STATISTICS"; break;
     case Screen::CampaignIntro:
@@ -487,12 +491,12 @@ void GrideliumApp::draw_workshop() {
     if (region_width <= 0 || available_height <= 0) {
         return;
     }
-    const auto* model = document.pages.empty() ? nullptr :
-        &document.pages[std::min(print_page, document.pages.size() - 1)];
-    const auto paper = model ? Vector2(model->width_mm, model->height_mm) : Vector2(210, 297);
+    const auto* model = print_ink.pages.empty() ? nullptr :
+        &print_ink.pages[std::min(print_page, print_ink.pages.size() - 1)];
+    const auto paper = model ? Vector2(model->size.width_mm, model->size.height_mm) : Vector2(210, 297);
     const float pixels_per_mm = std::min(region_width / paper.x, available_height / paper.y);
-    const auto page_size = paper * pixels_per_mm;
-    const Rect2 page(Vector2(std::round(left + (region_width - page_size.x) * 0.5f), std::round(top)), page_size);
+    const auto size = (paper * pixels_per_mm).round();
+    const Rect2 page(Vector2(std::round(left + (region_width - size.x) * 0.5f), std::round(top)), size);
     draw_rect(Rect2(page.position + Vector2(7, 8), page.size), Color(0.0, 0.0, 0.0, 0.29f));
     draw_rect(page, Color{"ffffff"});
     if (!model) {
@@ -501,28 +505,13 @@ void GrideliumApp::draw_workshop() {
             HORIZONTAL_ALIGNMENT_CENTER, std::max(1.0f, page.size.x - 24), 14, -1, Color{"4a5c5b"});
         return;
     }
-    for (const auto& stroke : model->strokes) {
-        const auto a = page.position + Vector2(stroke.x1_mm, stroke.y1_mm) * pixels_per_mm;
-        const auto b = page.position + Vector2(stroke.x2_mm, stroke.y2_mm) * pixels_per_mm;
-        const float projected = static_cast<float>(stroke.width_mm) * pixels_per_mm;
-        const float solid_width = std::max(1.0f, std::round(projected));
-        Color ink{"161616"};
-        // Осевая линия остаётся видимой на любом дробном масштабе листа.
-        if (a.x == b.x || a.y == b.y) {
-            ink.a = std::clamp(projected / solid_width, 0.55f, 1.0f);
-            if (a.x == b.x) {
-                const float start = std::floor(std::min(a.y, b.y));
-                const float height = std::max(1.0f, std::ceil(std::max(a.y, b.y)) - start);
-                draw_rect(Rect2(std::round(a.x - solid_width * 0.5f), start, solid_width, height), ink);
-            } else {
-                const float start = std::floor(std::min(a.x, b.x));
-                const float width = std::max(1.0f, std::ceil(std::max(a.x, b.x)) - start);
-                draw_rect(Rect2(start, std::round(a.y - solid_width * 0.5f), width, solid_width), ink);
-            }
-        } else {
-            draw_line(a, b, ink, std::max(1.0f, projected), true);
-        }
+    const int texture_width = static_cast<int>(page.size.x);
+    if (print_texture.is_null() || print_texture_width != texture_width || print_texture_page != print_page) {
+        print_texture = ink_page_texture(*model, texture_width);
+        print_texture_width = texture_width;
+        print_texture_page = print_page;
     }
+    if (print_texture.is_valid()) draw_texture_rect(print_texture, page, false);
 }
 
 int GrideliumApp::cell_at(Vector2 cursor) const {
@@ -573,6 +562,10 @@ void GrideliumApp::_input(const Ref<InputEvent>& event) {
         return;
     }
     if (file_dialog || pause_ui_pending) {
+        return;
+    }
+    if (screen == Screen::BookEdit) {
+        if (book_editor.input(event)) get_viewport()->set_input_as_handled();
         return;
     }
     const Ref<InputEventKey> key = event;

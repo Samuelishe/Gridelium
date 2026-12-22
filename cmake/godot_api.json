@@ -2,10 +2,10 @@
     "enabled_classes": [
         "AudioStreamPlayer", "AudioStreamWAV", "Button", "CenterContainer", "CheckButton", "ColorRect",
         "Control", "DisplayServer", "FileDialog",
-        "Font", "HBoxContainer", "Input", "InputEvent", "InputEventKey",
+        "Font", "HBoxContainer", "Image", "ImageTexture", "Input", "InputEvent", "InputEventKey",
         "InputEventMouseButton", "InputEventMouseMotion", "Label", "LineEdit",
         "OptionButton", "OS", "PanelContainer", "ProjectSettings", "SceneTree", "ScrollContainer",
-        "StyleBoxFlat", "TextServer", "Theme", "ThemeDB", "TranslationServer",
+        "StyleBoxFlat", "TextEdit", "TextServer", "Texture2D", "Theme", "ThemeDB", "TranslationServer",
         "VBoxContainer", "Viewport", "Window"
     ]
 }

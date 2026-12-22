@@ -213,6 +213,110 @@ function Scroll-NativeAt([IntPtr] $Window, [int] $X, [int] $Y, [int] $Detents) {
     [GrideliumNative]::Mouse(0x800, $delta)
 }
 
+function Drag-NativeAt([IntPtr] $Window, [int] $FromX, [int] $FromY, [int] $ToX, [int] $ToY, [switch] $Pan) {
+    Assert-NativeForeground $Window
+    $bounds = Get-NativeClient $Window
+    foreach ($point in @(@($FromX, $FromY), @($ToX, $ToY))) {
+        if ($point[0] -lt $bounds.X -or $point[0] -ge $bounds.X + $bounds.Width -or
+            $point[1] -lt $bounds.Y -or $point[1] -ge $bounds.Y + $bounds.Height) {
+            throw 'Native drag must stay within the isolated test window.'
+        }
+    }
+    $down = if ($Pan) { 0x20 } else { 2 }
+    $up = if ($Pan) { 0x40 } else { 4 }
+    [GrideliumNative]::SetCursorPos($FromX, $FromY) | Out-Null
+    Start-Sleep -Milliseconds 35
+    [GrideliumNative]::Mouse($down, 0)
+    try {
+        for ($step = 1; $step -le 7; $step++) {
+            Start-Sleep -Milliseconds 30
+            Assert-NativeForeground $Window
+            [GrideliumNative]::SetCursorPos(
+                [int]($FromX + ($ToX - $FromX) * $step / 7),
+                [int]($FromY + ($ToY - $FromY) * $step / 7)) | Out-Null
+        }
+        Start-Sleep -Milliseconds 40
+    } finally {
+        [GrideliumNative]::Mouse($up, 0)
+    }
+}
+
+function Set-NativeDialogPath([IntPtr] $Dialog, [string] $Path) {
+    Focus-NativeWindow $Dialog
+    Assert-NativeForeground $Dialog
+    $root = [Windows.Automation.AutomationElement]::FromHandle($Dialog)
+    $fileNameId = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, '1001')
+    $editType = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)
+    $fileNameHost = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, 'FileNameControlHost')
+    $classicLabel = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, '1090')
+    $classicCombo = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, '1148')
+    $fileNameRussian = [char[]](1048,1084,1103,32,1092,1072,1081,1083,1072) -join ''
+    $dialogBounds = Get-NativeClient $Dialog
+    $labelRegion = $dialogBounds.Y + 0.65 * $dialogBounds.Height
+    $field = $null
+    for ($attempt = 0; $attempt -lt 12 -and $null -eq $field; $attempt++) {
+        $identified = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $fileNameId)
+        if ($identified -and -not $identified.Current.IsOffscreen -and
+            $identified.Current.BoundingRectangle.Top -ge $labelRegion -and
+            $identified.Current.BoundingRectangle.Width -gt 60) {
+            $field = $identified
+        } else {
+            $container = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $fileNameHost)
+            if ($container) {
+                $field = $container.FindFirst([Windows.Automation.TreeScope]::Descendants, $editType)
+                if ($null -eq $field -and -not $container.Current.IsOffscreen -and
+                    $container.Current.BoundingRectangle.Top -ge $labelRegion -and
+                    $container.Current.BoundingRectangle.Width -gt 60) {
+                    $field = $container
+                }
+            }
+        }
+        if ($null -eq $field) {
+            $edits = @($root.FindAll([Windows.Automation.TreeScope]::Descendants, $editType) |
+                Where-Object { $_.Current.IsEnabled -and -not $_.Current.IsOffscreen })
+            $named = @($edits | Where-Object {
+                $_.Current.Name -match "file\s*name|$fileNameRussian" -or $_.Current.AutomationId -match 'FileName'
+            })
+            if ($named.Count -eq 1) {
+                $field = $named[0]
+            } else {
+                $possible = @($edits | Where-Object { $_.Current.AutomationId -notmatch 'Search|Address' })
+                if ($possible.Count -eq 1) { $field = $possible[0] }
+            }
+        }
+        if ($null -eq $field) { Start-Sleep -Milliseconds 75 }
+    }
+    if ($null -eq $field) {
+        # OPENFILENAME также может публиковать подпись и комбобокс как Pane.
+        $label = $root.FindFirst([Windows.Automation.TreeScope]::Descendants, $classicLabel)
+        if ($label -and -not $label.Current.IsOffscreen) {
+            $baseline = $label.Current.BoundingRectangle
+            $field = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $classicCombo) | Where-Object {
+                $rect = $_.Current.BoundingRectangle
+                -not $_.Current.IsOffscreen -and $rect.Left -ge $baseline.Right - 1 -and
+                    $rect.Top -lt $baseline.Bottom -and $rect.Bottom -gt $baseline.Top -and $rect.Width -gt 60
+            } | Sort-Object { $_.Current.BoundingRectangle.Width } -Descending | Select-Object -First 1
+        }
+    }
+    if ($null -eq $field) {
+        $controls = $root.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
+        $details = @($controls | Where-Object { -not $_.Current.IsOffscreen } |
+            Select-Object -First 35 | ForEach-Object {
+                "$($_.Current.ControlType.ProgrammaticName)[$($_.Current.AutomationId)] $($_.Current.Name)"
+            }) -join ' | '
+        throw "Could not identify the native dialog file name edit control. Visible controls: $details"
+    }
+    Click-NativeElement $Dialog $field
+    Press-NativeKey $Dialog 65 17
+    [GrideliumNative]::TypeText($Path)
+    Press-NativeKey $Dialog 13
+}
+
 function Press-NativeKey([IntPtr] $Window, [byte] $Key, [byte] $Modifier=0) {
     if ([GrideliumNative]::GetForegroundWindow() -ne $Window) { Focus-NativeWindow $Window }
     Assert-NativeForeground $Window
@@ -245,7 +349,7 @@ function Find-NativeElement([IntPtr] $Window, [string] $Name, [int] $TimeoutMs=3
                 $currentName = [string]$current.Name
                 if ($currentName -ne $Name -and -not $currentName.StartsWith($Name + ': ')) { continue }
                 if ($current.ControlType.ProgrammaticName -notmatch
-                    'ControlType\.(Button|CheckBox|ComboBox|Edit|MenuItem|RadioButton|ListItem)$') { continue }
+                    'ControlType\.(Button|CheckBox|ComboBox|Document|Edit|MenuItem|RadioButton|ListItem)$') { continue }
             }
             return $element
         }

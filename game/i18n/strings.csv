@@ -97,7 +97,7 @@ PDF_ERROR,Couldn't write the PDF.,Не удалось записать PDF.
 PRINT_OK,Document sent to the printer.,Документ отправлен на принтер.
 PRINT_ERROR,Printing is unavailable or failed.,Печать недоступна или завершилась ошибкой.
 PREVIEW_EMPTY,Generate a puzzle to preview the sheet.,Создайте задачу для предпросмотра листа.
-TECH_BUILD,R3 · Preview build,R3 · Техническая сборка
+TECH_BUILD,R4 · Preview build,R4 · Техническая сборка
 LICENSE,Gridelium · 0BSD / Godot · MIT,Gridelium · 0BSD / Godot · MIT
 PROFILES,Players,Игроки
 PROFILE_ACTIVE,Player,Игрок
@@ -191,3 +191,151 @@ TUTORIAL_MATCH,Hover over the marked digit or press H to highlight matching digi
 TUTORIAL_CHECK,Drag Check onto the marked digit or press C.,Перетащите проверку на отмеченную цифру или нажмите C.
 TUTORIAL_REVEAL,Drag Reveal onto the marked cell or press R.,Перетащите раскрытие на отмеченную клетку или нажмите R.
 TUTORIAL_DONE,Practice finished. Open the pause menu to return.,Обучение завершено. В меню паузы можно вернуться к главам.
+BK_PAGES,Pages,Страницы
+BK_ADD_PAGE,Add page,Добавить страницу
+BK_DUP_PAGE,Duplicate page,Дублировать страницу
+BK_DELETE_PAGE,Delete page,Удалить страницу
+BK_PAGE_UP,Move page earlier,Переместить страницу вверх
+BK_PAGE_DOWN,Move page later,Переместить страницу вниз
+BK_CLEAR_PAGE,Clear page,Очистить страницу
+BK_PAGE_N,Page {n},Страница {n}
+BK_ADD_SUDOKU,Add Sudoku,Добавить судоку
+BK_ADD_TEXT,Add text,Добавить текст
+BK_ADD_DECOR,Add decor,Добавить декор
+BK_ADD_IMAGE,Add image,Добавить изображение
+BK_BACK,Back,Назад
+BK_SAVE,Save workbook,Сохранить
+BK_PREVIEW,Preview,Предпросмотр
+BK_ZOOM_OUT,Zoom out,Уменьшить масштаб
+BK_ZOOM_IN,Zoom in,Увеличить масштаб
+BK_FIT,Fit page,Вписать
+BK_UNTITLED,Untitled workbook,Новый сборник
+BK_LAYERS,Objects front to back,Объекты от переднего плана
+BK_NO_OBJECT,Page properties,Свойства страницы
+BK_ORIENTATION,Orientation,Ориентация
+BK_PORTRAIT,Portrait,Книжная
+BK_LANDSCAPE,Landscape,Альбомная
+BK_MARGIN,Margins (mm),Поля (мм)
+BK_BACKGROUND,Page background,Фон страницы
+BK_BG_WHITE,White paper,Белая бумага
+BK_BG_DOTS,Dotted paper,Точечная бумага
+BK_BG_GRID,Light grid,Лёгкая сетка
+BK_BG_BORDER,Edge pattern,Орнамент по краям
+BK_BG_STRENGTH,Background intensity (%),Видимость фона (%)
+BK_REGEN_PAGE,Regenerate page,Обновить страницу
+BK_REGEN_BOOK,Regenerate workbook,Обновить сборник
+BK_REGEN_SELECTED,Regenerate puzzle,Обновить судоку
+BK_SEND_BACK,Send to back,На задний план
+BK_LOWER,Move layer down,На слой ниже
+BK_RAISE,Move layer up,На слой выше
+BK_SEND_FRONT,Bring to front,На передний план
+BK_DUP_OBJECT,Duplicate object,Дублировать
+BK_COPY_LABEL,Copy,Копия
+BK_REMOVE_OBJECT,Delete object,Удалить объект
+BK_DELETE_SHORT,Delete,Удалить
+BK_X,X (mm),X (мм)
+BK_Y,Y (mm),Y (мм)
+BK_WIDTH,Width (mm),Ширина (мм)
+BK_HEIGHT,Height (mm),Высота (мм)
+BK_ANGLE,Angle (degrees),Угол (градусы)
+BK_WARN_MARGIN,Object crosses the print guide.,Объект выходит за направляющую полей.
+BK_WARN_SMALL,Cells may be too small in print.,Клетки могут быть мелкими при печати.
+BK_STYLE,Sudoku style,Стиль судоку
+BK_STYLE_KEEP,Current settings,Текущие настройки
+BK_STYLE_MAGAZINE,Magazine,Журнальный
+BK_STYLE_MINIMAL,Minimal,Минимальный
+BK_STYLE_BLUEPRINT,Blueprint,Инженерный
+BK_STYLE_SOFT,Soft blocks,Мягкие блоки
+BK_CAPTION,Puzzle caption,Подпись судоку
+BK_FONT,Typeface,Шрифт
+BK_FONT_SANS,Sans serif,Без засечек
+BK_FONT_SERIF,Serif,С засечками
+BK_FONT_MONO,Monospace,Моноширинный
+BK_STROKE_BORDER,Outer line (mm),Внешняя линия (мм)
+BK_STROKE_BLOCK,Block line (mm),Линия блока (мм)
+BK_STROKE_LINE,Inner line (mm),Тонкая линия (мм)
+BK_DIGIT_SIZE,Digit scale (%),Размер цифр (%)
+BK_LINE_GRAY,Line gray (%),Серый линий (%)
+BK_FILL_GRAY,Fill gray (%),Серый заливки (%)
+BK_ALT_GRAY,Alternate blocks (%),Серый блоков (%)
+BK_FILL,Fill cells,Заливка клеток
+BK_NUMBER,Puzzle number,Номер судоку
+BK_TEXT_VALUE,Text content,Содержимое текста
+BK_APPLY_TEXT,Apply text,Применить текст
+BK_TEXT_SIZE,Text size (mm),Размер текста (мм)
+BK_TEXT_GRAY,Text gray (%),Серый текста (%)
+BK_ALIGNMENT,Alignment,Выравнивание
+BK_ALIGN_LEFT,Left,Слева
+BK_ALIGN_CENTER,Center,По центру
+BK_ALIGN_RIGHT,Right,Справа
+BK_OPACITY,Opacity (%),Непрозрачность (%)
+BK_DECOR_KIND,Decoration,Декоративный элемент
+BK_DECOR_FRAME,Frame,Рамка
+BK_DECOR_STAR,Star,Звезда
+BK_DECOR_MOON,Moon,Луна
+BK_DECOR_PLANET,Planet,Планета
+BK_DECOR_PUMPKIN,Pumpkin,Тыква
+BK_DECOR_GHOST,Ghost,Привидение
+BK_DECOR_PALM,Palm tree,Пальма
+BK_DECOR_CIRCUIT,Circuit,Технологические линии
+BK_DECOR_GRAY,Decoration gray (%),Серый декора (%)
+BK_DECOR_STROKE,Decoration line (mm),Линия декора (мм)
+BK_SUDOKU,Sudoku,Судоку
+BK_TEXT,Text,Текст
+BK_IMAGE,Image,Изображение
+BK_DECOR,Decor,Декор
+BK_TEXT_DEFAULT,Your heading,Название раздела
+BK_LIMIT,The workbook limit was reached.,Достигнут предел сборника.
+BK_LAST_PAGE,Keep at least one page in the workbook.,В сборнике должна остаться одна страница.
+BK_VALUE_ERROR,Check the value and units.,Проверьте значение и единицы.
+BK_IMAGE_ERROR,Unable to import this image.,Не удалось импортировать изображение.
+BK_NO_PUZZLES,No puzzles in the selected scope.,В выбранной области нет головоломок.
+BK_GENERATION_CANCELED,Generation canceled.,Генерация отменена.
+BK_GENERATION_PROGRESS,Generating puzzles · {done}/{total},Создаём головоломки · {done}/{total}
+WORK_QUICK,Quick print,Быстрая печать
+WORK_EDITOR,Book editor,Редактор сборников
+WORK_LIBRARY,Saved books,Сохранённые сборники
+WORK_PREVIEW,Print preview,Предпросмотр печати
+WORK_BACK,Workshop modes,Режимы мастерской
+WORK_RETURN_EDITOR,Back to editor,Вернуться в редактор
+WORK_PAGE_COUNT,Pages,Страниц
+WORK_PUZZLES_COUNT,Puzzles per page,Судоку на странице
+WORK_MIXED,Mixed,Смешанная
+WORK_STYLE,Print style,Печатный стиль
+WORK_STYLE_MAGAZINE,Magazine,Журнальный
+WORK_STYLE_MINIMAL,Minimal,Минимализм
+WORK_STYLE_BLUEPRINT,Blueprint,Чертёжный
+WORK_STYLE_SOFT,Soft blocks,Мягкие блоки
+WORK_ORIENTATION,Orientation,Ориентация
+WORK_PORTRAIT,Portrait,Книжная
+WORK_LANDSCAPE,Landscape,Альбомная
+WORK_BAD_PAGES,Enter a page count from 1 to 50.,Введите количество страниц от 1 до 50.
+WORK_CANCEL_GENERATION,Cancel generation,Отменить генерацию
+WORK_OPEN_EDITOR,Open in editor,Открыть в редакторе
+WORK_UNTITLED,Sudoku collection,Сборник судоку
+WORK_BOOK_NAME,Book name,Название сборника
+WORK_SAVE_NAME,Save name,Сохранить название
+WORK_SAVED_BOOK,Book,Сборник
+WORK_NO_BOOKS,There are no saved books for this player yet.,У этого игрока пока нет сохранённых сборников.
+WORK_DAMAGED,Damaged,Повреждён
+WORK_BK_OPEN,Open book,Открыть сборник
+WORK_BK_RENAME,Rename book,Переименовать
+WORK_BK_DUPLICATE,Duplicate book,Дублировать сборник
+WORK_BK_DELETE,Delete book,Удалить сборник
+WORK_BK_NEW,Create book,Создать сборник
+WORK_DELETE_PROMPT,Delete the book «{name}» and its images?,Удалить сборник «{name}» и его изображения?
+WORK_LIBRARY_ERROR,The book could not be read or changed.,Не удалось прочитать или изменить сборник.
+WORK_BAD_NAME,Enter a valid book name.,Введите допустимое название сборника.
+WORK_BOOK_LIMIT,There are already 10 saved books in this profile.,В этом профиле уже сохранено 10 сборников.
+WORK_BOOK_SAVED,Book saved.,Сборник сохранён.
+WORK_UNSAVED,Save your edits before closing this book?,Сохранить изменения перед закрытием сборника?
+WORK_DISCARD,Close without saving,Закрыть без сохранения
+WORK_ANSWER_NUMBER,Answers {number},Ответы {number}
+WORK_PAGE_NUMBER,Page {number},Страница {number}
+WORK_INCLUDE_ANSWERS,Include answers,С ответами
+WORK_IMAGE_DIALOG,Import image,Импорт изображения
+WORK_IMAGE_FILES,PNG and JPEG images,Изображения PNG и JPEG
+WORK_IMAGE_SIZE,The image exceeds the supported file or pixel size.,Изображение превышает допустимый размер файла или число пикселей.
+WORK_IMAGE_ERROR,Could not decode the PNG or JPEG image.,Не удалось прочитать изображение PNG или JPEG.
+WORK_PRINT_CROP,Some objects lie outside the printable area. Continue at actual size with cropping? Cancel to export a PDF instead.,Часть объектов за пределами печатной области. Напечатать в фактическом размере с обрезкой? Отмените для экспорта в PDF.
+WORK_PRINT_PAPER,This printer did not report the requested A4 orientation. Select an A4 printer or export a PDF.,Принтер не подтвердил нужную ориентацию A4. Выберите принтер с A4 или экспортируйте PDF.

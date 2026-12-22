@@ -452,6 +452,11 @@ std::expected<std::string, std::error_code> platform::read_record(const std::fil
     return read_file(path, std::numeric_limits<std::uintmax_t>::max());
 }
 
+std::expected<std::string, std::error_code> platform::read_record(const std::filesystem::path& path,
+                                                                std::uintmax_t size_limit) {
+    return read_file(path, size_limit);
+}
+
 std::string platform::pack_record(std::string_view kind, std::string payload) {
     return encode(kind, std::move(payload));
 }

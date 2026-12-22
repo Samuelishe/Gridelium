@@ -16,6 +16,8 @@ function(gridelium_configure_cpp target)
 endfunction()
 
 add_library(gridelium_core STATIC
+    src/core/book.cpp
+    src/core/book_ink.cpp
     src/core/campaign.cpp
     src/core/campaign_content.cpp
     src/core/puzzle.cpp
@@ -25,6 +27,8 @@ gridelium_configure_cpp(gridelium_core)
 target_include_directories(gridelium_core PUBLIC src)
 
 add_library(gridelium_platform STATIC
+    src/platform/book_output.cpp
+    src/platform/books.cpp
     src/platform/campaign_storage.cpp
     src/platform/printing.cpp
     src/platform/profiles.cpp
@@ -34,7 +38,7 @@ gridelium_configure_cpp(gridelium_platform)
 target_link_libraries(gridelium_platform PUBLIC gridelium_core)
 if(WIN32)
     target_compile_definitions(gridelium_platform PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_link_libraries(gridelium_platform PRIVATE comdlg32 gdi32 user32 shell32 ole32 uuid)
+    target_link_libraries(gridelium_platform PRIVATE comdlg32 gdi32 gdiplus windowscodecs user32 shell32 ole32 uuid)
 endif()
 
 if(GRIDELIUM_BUILD_GODOT)
@@ -62,9 +66,11 @@ if(GRIDELIUM_BUILD_GODOT)
     add_library(gridelium_extension SHARED
         src/godot/app.cpp
         src/godot/board.cpp
+        src/godot/book_editor.cpp
         src/godot/campaign.cpp
         src/godot/players.cpp
         src/godot/register_types.cpp
+        src/godot/workshop.cpp
     )
     gridelium_configure_cpp(gridelium_extension)
     target_link_libraries(gridelium_extension PRIVATE godot::cpp gridelium_platform)
@@ -103,4 +109,6 @@ if(BUILD_TESTING)
                 ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${test_compiler_bin}")
         endif()
     endforeach()
+    target_sources(gridelium_core_tests PRIVATE tests/book_tests.cpp)
+    target_sources(gridelium_platform_tests PRIVATE tests/book_storage_tests.cpp tests/book_output_tests.cpp)
 endif()

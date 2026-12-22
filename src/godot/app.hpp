@@ -1,17 +1,20 @@
 #pragma once
 
 #include "../core/campaign.hpp"
-#include "../platform/printing.hpp"
+#include "../platform/books.hpp"
 #include "../platform/profiles.hpp"
+#include "book_editor.hpp"
 
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/input_event.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/theme.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/rect2.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -48,9 +51,10 @@ protected:
     void _notification(int what);
 
 private:
+    friend class BookEditor;
     enum class Screen {
         Menu, Setup, Game, Pause, Victory, Settings, Workshop, About, Profiles, Statistics,
-        CampaignIntro, Chapters, Missions, Mission, Rankings
+        CampaignIntro, Chapters, Missions, Mission, Rankings, WorkshopHome, BookLibrary, BookEdit, BookPreview
     };
     enum class Command {
         Play, Continue, Workshop, Settings, About, Quit, Menu, BackToSetup,
@@ -58,7 +62,9 @@ private:
         Profiles, Statistics, ProfileCreate, ProfileRename, ProfileDelete, ProfileUse,
         ProfileSaveName, ProfileCancelName, CopyCode,
         Campaign, Rankings, CampaignTutorial, CampaignSkip, CampaignChapters, CampaignMap,
-        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRankingBack, CampaignRetrySave
+        CampaignStart, CampaignContinue, CampaignMissionRank, CampaignRankingBack, CampaignRetrySave,
+        QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
+        BookDuplicate, BookDelete, BookQuickEdit, BookPreviewBack, BookQuickCancel
     };
     enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause };
     struct Target {
@@ -83,11 +89,19 @@ private:
         campaign::Preset preset;
     };
     struct Generation {
-        bool workshop;
         std::optional<MissionRequest> mission;
         Assist assist;
         AssistPreset preset;
         std::future<std::optional<Puzzle>> result;
+        std::jthread worker;
+    };
+    struct WorkshopProgress {
+        std::atomic<std::size_t> done{0};
+        std::atomic<std::size_t> total{0};
+    };
+    struct QuickJob {
+        std::shared_ptr<WorkshopProgress> progress;
+        std::future<std::optional<book::Book>> result;
         std::jthread worker;
     };
 
@@ -95,16 +109,19 @@ private:
     void handle_command(int command);
     void close_requested();
     void open_confirmation(const godot::String& message, bool display,
-                           const godot::String& title = {}, std::function<void()> on_accept = {});
+                           const godot::String& title = {}, std::function<void()> on_accept = {},
+                           const char* accept_key = "CONFIRM", const char* extra_key = nullptr,
+                           std::function<void()> on_extra = {});
     void dismiss_confirmation();
     void handle_confirmation_input(const godot::Ref<godot::InputEvent>& event);
     void update_confirmation_countdown(std::int64_t now);
     void confirm();
     void decline();
-    void request_puzzle(bool random, bool workshop);
+    void confirmation_extra_action();
+    void request_puzzle(bool random);
     void request_mission(bool continue_existing);
     void generate_puzzle(Difficulty difficulty, std::uint64_t seed, Assist assist, AssistPreset preset,
-                         bool workshop, std::optional<MissionRequest> mission = {},
+                         std::optional<MissionRequest> mission = {},
                          std::optional<std::uint64_t> previous_puzzle = {});
     void collect_generation();
     void start_puzzle();
@@ -171,6 +188,27 @@ private:
     void mark_custom_assist();
     void update_resolution_visibility(int mode);
     void copy_puzzle_code();
+    bool handle_workshop_command(Command command);
+    void workshop_home();
+    void quick_print_form();
+    void book_library_form();
+    void book_preview_form();
+    void request_quick_book();
+    void collect_quick_book();
+    void select_saved_book(int index);
+    void handle_library_action(Command command);
+    void open_book(book::Book book, bool dirty);
+    bool save_book();
+    void preview_book();
+    void close_book_editor();
+    void resolve_book_close(std::function<void()> leave);
+    void choose_book_image();
+    void import_book_image(const godot::String& path);
+    void open_export_dialog();
+    void reset_workshop();
+    godot::Ref<godot::ImageTexture> book_page_texture(const book::Book& book, std::size_t page, int width,
+                                                     bool answers = false);
+    godot::Ref<godot::ImageTexture> ink_page_texture(const book::InkPage& page, int width);
     void notify_message(const char* key);
     void layout_changed();
 
@@ -184,7 +222,7 @@ private:
     godot::OptionButton* options(godot::VBoxContainer* parent, const char* caption);
     godot::CheckButton* toggle(godot::VBoxContainer* parent, const char* key, bool checked);
     godot::LineEdit* field(godot::VBoxContainer* parent, const char* caption, const godot::String& value, int max_size);
-    void setup_form(bool workshop);
+    void setup_form();
     void settings_form();
     void create_theme();
 
@@ -217,6 +255,7 @@ private:
     std::optional<Settings> display_restore;
     std::int64_t confirm_until_ms = 0;
     std::function<void()> confirmation_accept;
+    std::function<void()> confirmation_alternative;
     std::uint64_t confirmation_previous_focus = 0;
     std::optional<Profiles> player_store;
     PlayerPreferences player_preferences_data;
@@ -271,10 +310,21 @@ private:
     Assist pending_assist{};
     AssistPreset pending_preset = AssistPreset::None;
     std::optional<Generation> generation;
-    std::optional<Puzzle> print_puzzle;
-    PrintDocument document;
+    BookEditor book_editor{*this};
+    std::optional<book::Book> quick_book;
+    book::QuickOptions quick_options;
+    std::optional<QuickJob> quick_job;
+    book::InkDocument print_ink;
+    godot::Ref<godot::ImageTexture> print_texture;
+    int print_texture_width = 0;
+    std::size_t print_texture_page = 0;
+    std::vector<books::SavedBook> book_entries;
+    std::string selected_book_id;
+    bool renaming_book = false;
+    Screen book_exit = Screen::WorkshopHome;
     std::size_t print_page = 0;
     bool print_answer = false;
+    bool quick_answers = false;
     bool print_requested = false;
     bool workshop_advanced = false;
     godot::String workshop_code;
@@ -298,6 +348,11 @@ private:
     godot::CheckButton* highlight_toggle = nullptr;
     godot::CheckButton* paper_answer = nullptr;
     godot::OptionButton* paper_page_option = nullptr;
+    godot::OptionButton* quick_count_option = nullptr;
+    godot::OptionButton* quick_style_option = nullptr;
+    godot::OptionButton* quick_orientation_option = nullptr;
+    godot::LineEdit* quick_pages_field = nullptr;
+    godot::LineEdit* book_name_field = nullptr;
     godot::Button* export_button = nullptr;
     godot::Button* print_button = nullptr;
     godot::OptionButton* language_option = nullptr;
@@ -309,6 +364,7 @@ private:
     godot::Control* confirmation = nullptr;
     godot::Button* confirmation_confirm = nullptr;
     godot::Button* confirmation_cancel = nullptr;
+    godot::Button* confirmation_extra = nullptr;
     godot::Label* confirmation_countdown = nullptr;
     std::int64_t confirmation_seconds_shown = -1;
     godot::FileDialog* file_dialog = nullptr;

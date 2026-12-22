@@ -92,10 +92,7 @@ void GrideliumApp::apply_profile(PlayerPreferences preferences, std::optional<Ac
     pending_finish = false;
     completion_time_ms.reset();
     pending_puzzle.reset();
-    print_puzzle.reset();
-    print_answer = false;
-    print_page = 0;
-    document.pages.clear();
+    reset_workshop();
     if (generation) {
         generation->worker.request_stop();
     }

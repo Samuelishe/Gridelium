@@ -17,6 +17,7 @@ std::expected<std::string, std::error_code> new_profile_record_id();
 
 // Удаляет только файлы штатного формата и только внутри папки подтверждённого ID.
 void cleanup_campaign_files(const std::filesystem::path& profile_directory, bool delete_profile);
+void cleanup_book_files(const std::filesystem::path& profile_directory);
 
 inline std::unexpected<std::error_code> failure(std::errc code) {
     return std::unexpected(std::make_error_code(code));

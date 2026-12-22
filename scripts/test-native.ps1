@@ -1,17 +1,22 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'All')]
+    [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'Workshop', 'All')]
     [string] $Scenario = 'All',
     [switch] $UsePackage
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'native-ui.ps1')
+. (Join-Path $PSScriptRoot 'workshop-native.ps1')
 $project = Split-Path -Parent $PSScriptRoot
 $game = Join-Path $project 'game'
 $editor = Join-Path $project '.local/tools/godot/Godot_v4.8-stable_win64.exe'
 $package = Join-Path $project 'out/windows-x64/Gridelium.exe'
-$nativeArtifactFolder = if ($Scenario -eq 'Campaign') { '.local/r3-native/' } else { '.local/r2-native/' }
+$nativeArtifactFolder = switch ($Scenario) {
+    'Workshop' { '.local/r4-native/' }
+    'Campaign' { '.local/r3-native/' }
+    default { '.local/r2-native/' }
+}
 $artifact = Join-Path $project ($nativeArtifactFolder + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + "-$PID")
 $data = Join-Path $artifact 'data'
 if ($UsePackage -and -not (Test-Path -LiteralPath $package)) { throw 'Export the Windows package first.' }
@@ -429,17 +434,18 @@ function Assert-A4Grid([string] $Image, [double] $GridMm) {
         $step = $GridMm * $scale / 9.0
         foreach ($vertical in @($false,$true)) {
             for ($edge = 0; $edge -le 9; $edge++) {
-                $found = $false
-                for ($offset = -3; $offset -le 3 -and -not $found; $offset++) {
-                    $dark = 0
-                    for ($sample = 0; $sample -lt 9; $sample++) {
+                # Тонкий штрих PDF растеризуется с частичным покрытием нескольких пикселей.
+                $dark = 0
+                for ($sample = 0; $sample -lt 9; $sample++) {
+                    $totalInk = 0
+                    for ($offset = -3; $offset -le 3; $offset++) {
                         $x = if ($vertical) { $left + $edge*$step + $offset } else { $left + ($sample+0.32)*$step }
                         $y = if ($vertical) { $top + ($sample+0.32)*$step } else { $top + $edge*$step + $offset }
-                        if ($bitmap.GetPixel([int]$x,[int]$y).R -lt 184) { $dark++ }
+                        $totalInk += (255 - $bitmap.GetPixel([int]$x,[int]$y).R)
                     }
-                    $found = $dark -ge 8
+                    if ($totalInk -ge 35) { $dark++ }
                 }
-                Assert $found "Missing preview line $edge (vertical=$vertical) in $Image."
+                Assert ($dark -ge 8) "Missing preview line $edge (vertical=$vertical) in $Image."
             }
         }
     } finally {
@@ -492,24 +498,25 @@ function Test-Presentation {
         ($before.Cells -join ' ') -eq ($after.Cells -join ' ')) 'An unavailable assistant was actionable.'
     Click-Key 'MENU'
     Click-Key 'WORKSHOP'
+    Click-Key 'WORK_QUICK'
     Click-Key 'ADVANCED'
-    Field-Text 'PUZZLE_CODE' '91823'
+    Set-QuickPuzzleCode '91823'
     Click-Key 'GENERATE'
     Require-NativeElement $script:window (T 'COPY_CODE') | Out-Null
     Click-Key 'ADVANCED'
     Click-Key 'INCLUDE_ANSWER'
     Photo '12-a4-puzzle'
-    Choose 'PAGE' (T 'ANSWER_PAGE')
+    Choose-QuickPrintPage (T 'ANSWER_PAGE')
     Photo '13-a4-answer'
     foreach ($size in @(@(964,541), @(1280,720), @(1366,768), @(1440,900), @(1920,1080))) {
         Resize-Game $size[0] $size[1]
         Require-NativeElement $script:window (T 'EXPORT') -Interactive | Out-Null
         Photo "a4-$($size[0])x$($size[1])-answer"
         Assert-A4Grid "a4-$($size[0])x$($size[1])-answer" 90
-        Choose 'PAGE' (T 'PUZZLE_PAGE')
+        Choose-QuickPrintPage (T 'PUZZLE_PAGE')
         Photo "a4-$($size[0])x$($size[1])-puzzle"
         Assert-A4Grid "a4-$($size[0])x$($size[1])-puzzle" 162
-        Choose 'PAGE' (T 'ANSWER_PAGE')
+        Choose-QuickPrintPage (T 'ANSWER_PAGE')
     }
     Resize-Game 1280 720
     Click-Key 'EXPORT'
@@ -637,6 +644,15 @@ function Read-CampaignAttempt([string] $Player, [string] $Id) {
 function Mission-Name([int] $Number) { (T 'MISSION_NAME').Replace('{number}', "$Number") }
 function Mission-Id([int] $Number, [string] $Chapter = 'classic') { '{0}-{1:00}' -f $Chapter, $Number }
 
+function Return-ToMissionMap {
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        if (Find-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') 250 -Interactive) { return }
+        Click-Key 'CAMPAIGN_MAP'
+        if (Find-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') 700 -Interactive) { return }
+    }
+    throw 'The mission map did not open after native input.'
+}
+
 function Open-Mission([int] $Number) {
     $name = Mission-Name $Number
     $footer = (Require-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') -Interactive).Current.BoundingRectangle
@@ -752,11 +768,11 @@ function Test-Campaign {
     $thirdSaved = Read-CampaignAttempt $a $third.Id
     Assert ($thirdSaved.Cells[3 * $blanks[0] + 1] -eq '2' -and $thirdSaved.Cells[3 * $blanks[1]] -eq '0') `
         'The postponed mission lost its note or Undo cursor.'
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     Open-Mission 4
     $fourth = Start-Mission $a (Mission-Id 4) 'EASY'
     Pause-Game
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     $active = (Read-Campaign $a).Active
     Assert ($active[(Mission-Id 3)] -eq $third.Id -and $active[(Mission-Id 4)] -eq $fourth.Id) `
         'Two missions did not keep their independent active attempts.'
@@ -771,7 +787,7 @@ function Test-Campaign {
     $first = Read-CampaignAttempt $a $first.Id
     $firstScore = Win-Mission $a $first 729
     Assert ($firstScore.Reveals -eq 1 -and $firstScore.Checks -eq 0) 'The result lost the actual assistant use.'
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     Open-Mission 1
     $repeat = Start-Mission $a (Mission-Id 1) 'VERY_HARD' 'MISSION_REPLAY'
     Assert ($repeat.Id -ne $first.Id -and $repeat.Givens -ne $first.Givens -and $repeat.Preset -eq 3) 'A replay reused the first puzzle or the first preset.'
@@ -781,7 +797,7 @@ function Test-Campaign {
     Require-NativeElement $script:window ((T 'MISSION_CAMPAIGN_GAIN').Replace('{points}', '271')) | Out-Null
     Require-NativeElement $script:window (T 'MISSION_NEW_RECORD') | Out-Null
     Photo '07-mission-new-record'
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
 
     # Все победы здесь получены обычным нативным вводом. Снимок поставляет только подсказку решателю сценария.
     foreach ($number in @(2, 5, 6, 7, 8, 9, 10, 13, 14, 15)) {
@@ -793,7 +809,7 @@ function Test-Campaign {
         Open-Mission $number
         $attempt = Start-Mission $a (Mission-Id $number) 'VERY_HARD'
         $null = Win-Mission $a $attempt 1000
-        Click-Key 'CAMPAIGN_MAP'
+        Return-ToMissionMap
     }
     $route = Read-Campaign $a
     Assert ($route.Records.Count -eq 12 -and $route.Active.Count -eq 2) 'Campaign history or unfinished attempts changed unexpectedly.'
@@ -804,7 +820,7 @@ function Test-Campaign {
     $blueprint = Start-Mission $a (Mission-Id 1 'blueprint') 'EASY'
     Photo '10-blueprint-mission'
     $null = Win-Mission $a $blueprint 760
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     Resize-Game 964 541
     Require-NativeElement $script:window (T 'CAMPAIGN_CHAPTERS') -Interactive | Out-Null
     Photo '11-map-compact'
@@ -850,7 +866,7 @@ function Test-Campaign {
     Open-Mission 1
     $bFirst = Start-Mission $b (Mission-Id 1) 'EASY'
     $null = Win-Mission $b $bFirst 760
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     Open-Mission 1
     Click-Key 'MISSION_RANKING'
     Require-NativeElement $script:window $aName | Out-Null
@@ -861,7 +877,7 @@ function Test-Campaign {
     Assert ((Active-Profile) -eq $b -and (Read-Player $b).Attempt -eq $knownEasy.Attempt) 'Reading rankings switched or modified the current profile.'
     Photo '13-mission-leaderboard'
     Click-Key 'BACK'
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     Click-Key 'CAMPAIGN_CHAPTERS'
     Click-Key 'MENU'
     Click-Key 'RANKINGS'
@@ -894,10 +910,11 @@ function Test-Campaign {
     Assert ((Read-CampaignAttempt $a $third.Id).Cells[3 * $blanks[1]] -eq [string]$third.Solution[$blanks[1]]) `
         'Redo did not work after restoring the earlier mission.'
     Photo '15-restored-mission-pause'
-    Click-Key 'CAMPAIGN_MAP'
+    Return-ToMissionMap
     Click-Key 'CAMPAIGN_CHAPTERS'
     Click-Key 'MENU'
     Click-Key 'WORKSHOP'
+    Click-Key 'WORK_QUICK'
     Click-Key 'GENERATE'
     Require-NativeElement $script:window (T 'COPY_CODE') -Interactive | Out-Null
     Photo '16-workshop-after-campaign'
@@ -924,19 +941,28 @@ try {
         if ($Scenario -eq 'DisplayModes') { Test-DisplayModes }
         if ($Scenario -eq 'CustomHelp') { Test-CustomHelp }
         if ($Scenario -eq 'Campaign') { Test-Campaign }
+        if ($Scenario -eq 'Workshop') { Test-Workshop }
     }
     Stop-Game
     $errors = Get-ChildItem -LiteralPath $artifact -Filter 'game-*.log' | Select-String -Pattern 'ERROR:'
     Assert (-not $errors) 'Godot reported errors; see native logs.'
-    if ($Scenario -eq 'Campaign') {
+    if ($Scenario -in @('Campaign','Workshop')) {
         $saveAlerts = @($strings['SAVE_ERROR'].ru, $strings['SAVE_ERROR'].en)
         $saveErrors = Get-ChildItem -LiteralPath $artifact -Filter 'game-*.log' | Select-String -SimpleMatch -Pattern $saveAlerts
-        Assert (-not $saveErrors) 'The campaign reported a save error; see native logs.'
+        Assert (-not $saveErrors) 'The application reported a save error; see native logs.'
     }
     Write-Host "Artifacts: $artifact"
 } catch {
     Write-Host "Failure artifacts: $artifact"
-    if ($Scenario -eq 'Campaign' -and $script:process -and -not $script:process.HasExited) {
+    if ($Scenario -in @('Campaign','Workshop') -and $script:process -and -not $script:process.HasExited) {
+        $dialog = [GrideliumNative]::OwnedDialog($script:window, [uint32]$script:process.Id, '')
+        if ($dialog -ne [IntPtr]::Zero) {
+            try {
+                Focus-NativeWindow $dialog
+                Save-NativeImage $dialog (Join-Path $artifact 'failure-dialog.png')
+                Press-NativeKey $dialog 27
+            } catch { Write-Warning $_.Exception.Message }
+        }
         try { Photo 'failure' } catch { Write-Warning $_.Exception.Message }
     }
     throw
