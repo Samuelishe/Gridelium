@@ -281,10 +281,13 @@ void GrideliumApp::draw_classic_board() {
                 font_size(34, s), ivory);
     if (mission) draw_string(classic_regular_numerals, text_pos(147), mission_name(mission->number), HORIZONTAL_ALIGNMENT_LEFT, -1,
                              font_size(26, s), ivory);
-    const auto& state = session->state();
-    draw_string(classic_italic, text_pos(182), difficulty_name(state.puzzle.difficulty), HORIZONTAL_ALIGNMENT_LEFT,
-                -1, font_size(25, s), Color{"ebca9b"});
+    if (playing_preset) {
+        const float width = (rim.position.x - title_pos.x) / s - 14;
+        classic_fitted_text(campaign_preset_name(*playing_preset), layout.box(title_x, 158, width, 35),
+                            font_size(25, s), Color{"ebca9b"}, classic_italic, HORIZONTAL_ALIGNMENT_LEFT);
+    }
 
+    const auto& state = session->state();
     const auto& watch = classic_texture(ClassicArt::Watch);
     const auto clock = layout.box(1267, 10, 156, 183);
     if (watch.is_valid()) draw_texture_rect(watch, contain(clock, watch), false);
