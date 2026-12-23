@@ -12,6 +12,7 @@
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/theme.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/rect2.hpp>
@@ -31,15 +32,21 @@ namespace godot {
 class AudioStreamPlayer;
 class BaseButton;
 class Button;
+class Camera3D;
 class CheckButton;
 class FileDialog;
 class InputEventMouseMotion;
 class Label;
 class LineEdit;
 class LinkButton;
+class Material;
+class MeshInstance3D;
+class Node3D;
 class OptionButton;
 class ScrollContainer;
 class StyleBoxTexture;
+class SubViewport;
+class TextureRect;
 class VBoxContainer;
 }
 
@@ -97,6 +104,27 @@ private:
         godot::Rect2 board_view;
         godot::Rect2 rail;
         float rail_scale;
+    };
+    struct NeonBoard {
+        godot::SubViewport* viewport = nullptr;
+        godot::TextureRect* output = nullptr;
+        godot::Node3D* pieces = nullptr;
+        godot::Camera3D* camera = nullptr;
+        std::vector<godot::MeshInstance3D*> tiles;
+        std::vector<godot::Vector3> centers;
+        std::vector<float> lift;
+        std::vector<int> cage;
+        std::vector<int> sums;
+        std::vector<int> tubes;
+        std::vector<std::pair<godot::MeshInstance3D*, godot::MeshInstance3D*>> thermometers;
+        std::array<godot::Ref<godot::Material>, 7> surfaces;
+        std::vector<godot::Ref<godot::Material>> tube_lights;
+        std::optional<Puzzle> puzzle;
+        godot::Vector3 focus;
+        godot::Vector3 goal;
+        float angle = 0;
+        bool frontal = false;
+        bool panning = false;
     };
     struct ClassicLayout {
         godot::Vector2 origin;
@@ -447,7 +475,22 @@ private:
     godot::LineEdit* field(godot::VBoxContainer* parent, const char* caption, const godot::String& value, int max_size);
     void setup_form();
     void settings_form();
+    void controls_form(godot::VBoxContainer* page);
+    void begin_binding(int index);
+    void refresh_bindings();
+    void reset_controls();
+    bool capture_binding(const godot::Ref<godot::InputEventKey>& event);
+    bool binding_pressed(Binding binding, const godot::Ref<godot::InputEventKey>& event) const;
+    Controls pending_controls;
+    std::optional<std::size_t> binding_capture;
+    std::array<godot::Button*, binding_count> binding_buttons{};
+    godot::CheckButton* edge_pan_option = nullptr;
+    godot::CheckButton* reduced_effects_option = nullptr;
+    godot::OptionButton* camera_view_option = nullptr;
+    godot::OptionButton* camera_speed_option = nullptr;
+    godot::OptionButton* glow_option = nullptr;
     void create_theme();
+    void style_neon_controls();
 
     void draw_background();
     campaign::Theme ui_theme_context() const;
@@ -458,6 +501,29 @@ private:
     std::array<godot::Ref<godot::Texture2D>, 3> workshop_textures;
     void draw_board();
     void draw_grid();
+    bool uses_neon_board() const;
+    void update_neon_view();
+    void hide_neon_view();
+    void tick_neon(double delta);
+    void draw_neon_digits();
+    void draw_neon_panel(const godot::Rect2& bounds, godot::Color fill, godot::Color edge, float cut = 10);
+    void draw_neon_background();
+    void draw_neon_hero(const godot::Rect2& bounds);
+    bool uses_neon_ui() const;
+    const godot::Ref<godot::Texture2D>& neon_medal(campaign::Medal medal);
+    void layout_neon_map();
+    void draw_neon_map();
+    void layout_neon_preparation();
+    void draw_neon_preparation();
+    void layout_neon_victory();
+    void draw_neon_victory();
+    std::array<godot::Ref<godot::Texture2D>, 4> neon_medals;
+    int neon_cell_at(godot::Vector2 cursor) const;
+    int neon_note_at(int cell, godot::Vector2 cursor) const;
+    godot::Rect2 neon_glyph_at(int cell, int digit = 0) const;
+    void pan_neon(godot::Vector2 motion);
+    void reveal_neon_cell();
+    NeonBoard neon_board;
     [[nodiscard]] bool uses_classic_presentation() const;
     [[nodiscard]] ClassicLayout classic_layout() const;
     [[nodiscard]] godot::Rect2 classic_target_rect(const ClassicLayout& layout, TargetKind kind, int digit = 0) const;

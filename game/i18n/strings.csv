@@ -175,6 +175,36 @@ PUZZLE_TYPE,Puzzle type,Тип задачи
 CLASSIC_SUDOKU,Classic Sudoku,Классическое судоку
 KILLER_SUDOKU,Killer Sudoku,Суммовое судоку
 KILLER_SHORT,Killer,Суммовое
+THERMO_SUDOKU,Thermo Sudoku,Термосудоку
+THERMO_SHORT,Thermo,Термо
+THERMO_RULE,Digits increase from the bulb.,Числа возрастают от колбы.
+BOARD_VISIBLE_CONFLICT,Conflicts with the visible board rules,Конфликт с видимыми правилами поля
+BOARD_CONFIRMED,Value confirmed,Число подтверждено
+BOARD_WRONG_VALUE,Check found an incorrect value,Проверка выявила ошибку
+BOARD_OCCUPIED,Erase the current value first,Сначала сотрите текущее число
+CONTROL_BOARD,Game board,Игровое поле
+CONTROL_EDITOR,Print editor,Редактор сборников
+CONTROL_CAMERA,Camera,Камера
+CONTROL_SAVE_BOOK,Save book,Сохранить сборник
+CONTROL_DUPLICATE,Duplicate object,Копировать объект
+CONTROL_UP,Move up,Вверх
+CONTROL_LEFT,Move left,Влево
+CONTROL_DOWN,Move down,Вниз
+CONTROL_RIGHT,Move right,Вправо
+CONTROL_CENTER,Center board,Центрировать поле
+CONTROL_VIEW,Switch view,Сменить ракурс
+CONTROL_COPY,Copy during a drag,Копирование при переносе
+CONTROL_PAN,Pan with middle mouse button,Панорамирование средней кнопкой
+CONTROL_EDGE,Scroll at board edge,Прокрутка у края поля
+CONTROL_REDUCED,Reduced effects,Уменьшенные эффекты
+CONTROL_SPEED,Camera speed,Скорость камеры
+CONTROL_GLOW,Glow intensity,Интенсивность свечения
+CONTROL_DEFAULT_VIEW,Initial view,Начальный ракурс
+CONTROL_ISOMETRIC,Isometric,Изометрический
+CONTROL_FRONTAL,Frontal 3D,Фронтальный 3D
+CONTROL_RESET,Restore defaults,Восстановить настройки
+CONTROL_PRESS_KEY,Press a key,Нажмите клавишу
+CONTROL_KEY_CONFLICT,This shortcut is reserved or already in use.,Сочетание зарезервировано или уже назначено.
 CLASSIC_RULES_SHORT,Classic,Классика
 BUREAU_CAGE_TOTAL,Cage total,Сумма области
 BUREAU_CAGE_ENTERED,Entered,Введено

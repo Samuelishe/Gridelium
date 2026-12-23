@@ -27,6 +27,16 @@ using PuzzleKeys = std::set<Grid, GridOrder>;
 
 Grid puzzle_key(const Puzzle& puzzle) {
     auto key = puzzle.givens;
+    if (puzzle.type == PuzzleType::Thermo) {
+        key.push_back(255);
+        key.push_back(static_cast<std::uint8_t>(side(puzzle.format)));
+        for (const auto& path : puzzle.thermometers) {
+            key.push_back(static_cast<std::uint8_t>(path.size()));
+            for (const int cell : path) {
+                key.push_back(static_cast<std::uint8_t>(cell));
+            }
+        }
+    }
     if (puzzle.type == PuzzleType::Killer) {
         // Номер первой клетки и сумма кодируют область независимо от порядка клеток.
         key.resize(3 * cell_count);
@@ -582,8 +592,7 @@ std::optional<Book> update_quick(const QuickOptions& options, const Book& previo
                                  std::stop_token stop, const Progress& progress) {
     constexpr std::array layouts{1, 2, 4, 6};
     if (options.pages == 0 || options.pages > limits::pages || std::ranges::find(layouts, options.per_page) == layouts.end()
-        || !valid_format(options.format) || !is_value(options.type, PuzzleType::Killer)
-        || (options.type == PuzzleType::Killer && options.format != Format::Classic)
+        || !supports_format(options.type, options.format)
         || !is_value(options.style, Style::Soft)
         || !is_value(options.orientation, Orientation::Landscape)
         || (options.difficulty && !is_value(*options.difficulty, Difficulty::Hard))) {

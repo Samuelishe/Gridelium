@@ -77,6 +77,8 @@ if(GRIDELIUM_BUILD_GODOT)
         src/godot/player_journal.cpp
         src/godot/book_editor.cpp
         src/godot/campaign.cpp
+        src/godot/neon_board.cpp
+        src/godot/neon_shell.cpp
         src/godot/players.cpp
         src/godot/register_types.cpp
         src/godot/shell.cpp

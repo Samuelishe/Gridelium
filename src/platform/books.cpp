@@ -1,4 +1,5 @@
 #include "books.hpp"
+#include "thermo_storage.hpp"
 
 #include "../core/killer.hpp"
 
@@ -33,7 +34,7 @@ using platform::missing;
 using platform::number;
 using platform::valid_id;
 
-constexpr unsigned format_version = 3;
+constexpr unsigned format_version = 4;
 constexpr auto max_objects = book::limits::puzzles_per_page + book::limits::decorations_per_page
     + book::limits::texts_per_page;
 constexpr auto max_metadata_bytes = 2048 + book::limits::image_resources * 128 + book::limits::pages *
@@ -302,9 +303,9 @@ bool read_object(std::istream& input, book::Object& object, unsigned schema) {
         }
         if (schema >= 3) {
             std::size_t cages = 0;
-            if (!enumeration(input, puzzle.type, PuzzleType::Killer) || !number(input, cages)
-                || cages > cell_count || (puzzle.type == PuzzleType::Classic && cages != 0)
-                || (puzzle.type == PuzzleType::Killer && puzzle.format != Format::Classic)) {
+            if (!enumeration(input, puzzle.type, schema >= 4 ? PuzzleType::Thermo : PuzzleType::Killer) || !number(input, cages)
+                || cages > cell_count || (puzzle.type != PuzzleType::Killer && cages != 0)
+                || !supports_format(puzzle.type, puzzle.format)) {
                 return false;
             }
             for (std::size_t index = 0; index < cages; ++index) {
@@ -320,6 +321,9 @@ bool read_object(std::istream& input, book::Object& object, unsigned schema) {
                     }
                 }
                 puzzle.cages.push_back(std::move(cage));
+            }
+            if (puzzle.type == PuzzleType::Thermo && !platform::read_thermometers(input, puzzle)) {
+                return false;
             }
         }
         puzzle.generation = sudoku.generation;
@@ -386,6 +390,10 @@ void write_object(std::ostream& output, const book::Object& object, unsigned sch
                     for (const int cell : cage.cells) {
                         output << ' ' << cell;
                     }
+                }
+                if (puzzle.type == PuzzleType::Thermo) {
+                    output << ' ';
+                    platform::write_thermometers(output, puzzle);
                 }
             }
         } else if constexpr (std::is_same_v<T, book::Text>) {
@@ -483,8 +491,10 @@ std::string serialize(const Record& record) {
     for (const auto& page : doc.pages) {
         for (const auto& object : page.objects) {
             if (const auto* sudoku = std::get_if<book::Sudoku>(&object.data)) {
-                if (sudoku->puzzle.type == PuzzleType::Killer) {
-                    schema = format_version;
+                if (sudoku->puzzle.type == PuzzleType::Thermo) {
+                    schema = 4;
+                } else if (sudoku->puzzle.type == PuzzleType::Killer) {
+                    schema = std::max(schema, 3u);
                 } else if (sudoku->puzzle.format != Format::Classic) {
                     schema = std::max(schema, 2U);
                 }

@@ -100,6 +100,11 @@ void GrideliumApp::menu_form() {
     menu_items.clear();
     const auto entry = [&](const char* key, Command action, bool primary) {
         auto* item = button(form_frame, key, action, primary);
+        if (uses_neon_ui()) {
+            item->set_clip_text(true);
+            menu_items.push_back(item);
+            return;
+        }
         item->add_theme_font_override("font", display_font);
         item->add_theme_stylebox_override("normal", primary ? bevel("brass.svg") : wood);
         item->add_theme_stylebox_override("hover", primary ? bevel("brass_hover.svg") : hover);
@@ -125,6 +130,10 @@ void GrideliumApp::menu_form() {
 
     const auto badge = [&](const char* key, Command command, const char* file) {
         auto* item = button(form_frame, key, command);
+        if (uses_neon_ui()) {
+            item->set_clip_text(true);
+            return item;
+        }
         item->set_text("");
         item->set_accessibility_name(text(key));
         item->set_tooltip_text(text(key));
@@ -147,6 +156,40 @@ void GrideliumApp::menu_form() {
 void GrideliumApp::layout_menu() {
     const auto [scale, left, top] = menu_geometry(get_size());
     form_frame->set_size(get_size());
+    if (uses_neon_ui()) {
+        const auto p = classic_paper_layout();
+        const auto face = ui_theme->get_default_font();
+        menu_title->hide();
+        greeting->add_theme_font_override("font", face);
+        greeting->add_theme_font_size_override("font_size", p.font(29));
+        greeting->add_theme_color_override("font_color", Color{"e1c6ef"});
+        player_link->add_theme_font_override("font", face);
+        player_link->add_theme_font_size_override("font_size", p.font(29));
+        for (const auto* color : {"font_color", "font_hover_color", "font_focus_color", "font_pressed_color"}) {
+            player_link->add_theme_color_override(color, Color{"77f3ff"});
+        }
+        const float greeting_width = face->get_string_size(greeting->get_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, p.font(29)).x;
+        const auto base = p.rect(972, 185, 560, 55);
+        const auto left = base.position.x;
+        place_classic_paper_control(greeting, Rect2(left, base.position.y, greeting_width + 8 * p.scale, base.size.y));
+        place_classic_paper_control(player_link, Rect2(left + greeting_width + 8 * p.scale, base.position.y,
+            base.size.x - greeting_width - 8 * p.scale, base.size.y));
+        player_link->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+        for (std::size_t index = 0; index < menu_items.size(); ++index) {
+            auto* item = menu_items[index];
+            item->add_theme_font_size_override("font_size", p.font(34));
+            item->set_custom_minimum_size({0, 0});
+            place_classic_paper_control(item, p.rect(104, 155 + 111 * index, 615, 94));
+        }
+        for (auto* item : {menu_rankings, menu_statistics}) {
+            item->add_theme_font_size_override("font_size", p.font(26));
+            item->set_custom_minimum_size({0, 0});
+        }
+        place_classic_paper_control(menu_rankings, p.rect(104, 760, 295, 66));
+        place_classic_paper_control(menu_statistics, p.rect(421, 760, 298, 66));
+        queue_redraw();
+        return;
+    }
     if (uses_bureau_ui()) {
         const auto p = classic_paper_layout();
         const auto face = bureau_font(true);
@@ -210,6 +253,24 @@ void GrideliumApp::layout_menu() {
 }
 
 void GrideliumApp::draw_menu() {
+    if (uses_neon_ui()) {
+        const auto p = classic_paper_layout();
+        const auto chip = p.rect(261, 48, 300, 62);
+        draw_neon_panel(chip, Color{"201034"}, Color{"ac50ec"});
+        classic_fitted_text(chapter_name(campaign::Theme::Neon).to_upper(), chip.grow(-7), p.font(38),
+            Color{"fff4ff"}, ui_theme->get_default_font());
+        Ref<SystemFont> logo;
+        logo.instantiate();
+        logo->set_font_names(PackedStringArray({"Bahnschrift", "Segoe UI", "Arial"}));
+        logo->set_font_weight(800);
+        logo->set_font_italic(true);
+        const auto title = p.rect(797, 60, 802, 121);
+        classic_fitted_text(text("GAME_TITLE"), Rect2(title.position + Vector2(0, 3) * p.scale, title.size),
+            p.font(99), Color{"a14ceb"}, logo);
+        classic_fitted_text(text("GAME_TITLE"), title, p.font(99), Color{"fff1ff"}, logo);
+        draw_neon_hero(p.rect(762, 246, 880, 596));
+        return;
+    }
     if (uses_bureau_ui()) {
         draw_classic_paper(bureau_art(BureauArt::Setup));
         const auto p = classic_paper_layout();

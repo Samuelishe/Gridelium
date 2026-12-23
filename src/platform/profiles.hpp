@@ -25,6 +25,30 @@ struct GlobalPreferences {
     bool operator==(const GlobalPreferences&) const = default;
 };
 
+enum class Binding { Undo, Redo, Erase, Notes, Check, Reveal, SaveBook, Duplicate, Up, Left, Down, Right, Center, View, Count };
+inline constexpr std::size_t binding_count = static_cast<std::size_t>(Binding::Count);
+
+// Код физической клавиши и маска модификаторов совпадают с контрактом ввода Godot 4.
+inline constexpr std::uint32_t key_control = 1u << 28;
+inline constexpr std::uint32_t key_code_mask = (1u << 23) - 1;
+inline constexpr std::array<std::uint32_t, binding_count> default_bindings{
+    key_control | 'Z', key_control | 'Y', 4194312, 'P', 'C', 'R',
+    key_control | 'S', key_control | 'D', 'W', 'A', 'S', 'D', 4194317, 'V'
+};
+
+struct Controls {
+    std::array<std::uint32_t, binding_count> keys = default_bindings;
+    bool edge_pan = true;
+    bool frontal = false;
+    bool reduced_effects = false;
+    int camera_speed = 3;
+    int glow = 3;
+
+    bool operator==(const Controls&) const = default;
+};
+
+[[nodiscard]] bool valid_binding(const Controls& controls, std::size_t index, std::uint32_t chord);
+
 struct PlayerPreferences {
     bool russian = true;
     bool sound = true;
@@ -34,6 +58,7 @@ struct PlayerPreferences {
     Assist assist{true, true, 3, 1};
     Format format = Format::Classic;
     PuzzleType type = PuzzleType::Classic;
+    Controls controls{};
     bool operator==(const PlayerPreferences&) const = default;
 };
 

@@ -290,7 +290,7 @@ void GrideliumApp::missions_form() {
         label(column, text("DATA_ERROR"), 20);
         return;
     }
-    if (chapter->id == "classic" || chapter->theme == campaign::Theme::Blueprint) {
+    if (chapter->id == "classic" || chapter->theme == campaign::Theme::Blueprint || chapter->theme == campaign::Theme::Neon) {
         classic_map_form(*chapter, *data);
         return;
     }
@@ -395,7 +395,8 @@ void GrideliumApp::mission_form() {
         label(column, text("DATA_ERROR"), 20);
         return;
     }
-    if (chapter->theme == campaign::Theme::Classic || chapter->theme == campaign::Theme::Blueprint) {
+    if (chapter->theme == campaign::Theme::Classic || chapter->theme == campaign::Theme::Blueprint ||
+        chapter->theme == campaign::Theme::Neon) {
         classic_preparation_form(*mission, *data);
         return;
     }
@@ -508,7 +509,7 @@ bool GrideliumApp::preview_bureau_victory() {
 }
 
 void GrideliumApp::campaign_victory() {
-    if (uses_classic_presentation() || uses_bureau_ui()) {
+    if (uses_classic_presentation() || uses_bureau_ui() || uses_neon_ui()) {
         classic_victory_form();
         return;
     }
@@ -572,7 +573,7 @@ void GrideliumApp::rankings_form() {
             ranking_errors.push_back(player.name);
         }
     }
-    if (!ranking_from_mission || ranking_theme == campaign::Theme::Classic || ranking_theme == campaign::Theme::Blueprint) {
+    if (!ranking_from_mission || ranking_theme != campaign::Theme::Space) {
         classic_record_book_form();
         return;
     }

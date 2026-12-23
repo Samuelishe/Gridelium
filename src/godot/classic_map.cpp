@@ -84,7 +84,7 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
     selected_campaign_preset = data.preferences.last_preset;
 
     const auto action = [&](const char* title, Command command, bool icon) {
-        if (uses_bureau_ui()) {
+        if (uses_bureau_ui() || uses_neon_ui()) {
             return classic_paper_button(title, command, "award/dark_action.svg", icon, command == Command::ClassicMissionLaunch);
         }
         auto* result = button(form_frame, title, command);
@@ -104,10 +104,12 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
     view.back = action("BACK", Command::Back, true);
     view.home = action("MENU", Command::Home, true);
     view.launch = action("MISSION_START", Command::ClassicMissionLaunch, false);
-    for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color"}) {
-        view.launch->add_theme_color_override(state, ink);
+    if (!uses_neon_ui()) {
+        for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color"}) {
+            view.launch->add_theme_color_override(state, ink);
+        }
+        view.launch->add_theme_color_override("font_disabled_color", ink.lightened(0.28f));
     }
-    view.launch->add_theme_color_override("font_disabled_color", ink.lightened(0.28f));
     view.setup = action("MISSION_RESTART", Command::ClassicMissionSetup, false);
     view.ranking = action("CLASSIC_MISSION_RANKING", Command::CampaignMissionRank, false);
     generation_cancel_button = action("CANCEL_GENERATION", Command::CancelGeneration, false);
@@ -130,7 +132,7 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
             const auto& mission = group.missions[col];
             const auto type = campaign::puzzle_type(mission.rules);
             const auto* record = progress.best(mission.id, {}, type);
-            const auto* archived = type == PuzzleType::Killer ? progress.best(mission.id, {}, PuzzleType::Classic) : nullptr;
+            const auto* archived = type != PuzzleType::Classic ? progress.best(mission.id, {}, PuzzleType::Classic) : nullptr;
             const bool active = data.active_attempts.contains(mission.id);
             const bool available = progress.unlocked(mission.id);
             String requirement;
@@ -204,6 +206,10 @@ void GrideliumApp::classic_mission_command(Command command) {
 }
 
 void GrideliumApp::layout_classic_map() {
+    if (uses_neon_ui()) {
+        layout_neon_map();
+        return;
+    }
     auto& view = *classic_map;
     const auto layout = map_geometry(get_size());
     form_frame->set_size(get_size());
@@ -276,6 +282,10 @@ void GrideliumApp::animate_classic_map(float delta) {
 }
 
 void GrideliumApp::draw_classic_map() {
+    if (uses_neon_ui()) {
+        draw_neon_map();
+        return;
+    }
     if (uses_bureau_ui()) {
         draw_bureau_map();
         return;

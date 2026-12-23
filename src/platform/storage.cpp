@@ -1,4 +1,5 @@
 #include "storage.hpp"
+#include "thermo_storage.hpp"
 
 #include "file_io.hpp"
 #include "../core/killer.hpp"
@@ -303,7 +304,7 @@ bool solved(const SessionSnapshot& snapshot) {
 
 std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view record, const Session* verified) {
     int version = 0;
-    const auto payload = decode("PLAY", record, &version, 4);
+    const auto payload = decode("PLAY", record, &version, 5);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -351,6 +352,11 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
             }
             if (type == static_cast<int>(PuzzleType::Killer) && snapshot.puzzle.format == Format::Classic) {
                 snapshot.puzzle.type = PuzzleType::Killer;
+            } else if (version == 5 && type == static_cast<int>(PuzzleType::Thermo) && cage_count == 0) {
+                snapshot.puzzle.type = PuzzleType::Thermo;
+                if (!platform::read_thermometers(input, snapshot.puzzle)) {
+                    return failure(corrupted);
+                }
             } else if (version == 3 || type != static_cast<int>(PuzzleType::Classic) || cage_count != 0) {
                 return failure(corrupted);
             }
@@ -369,8 +375,7 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
                 snapshot.puzzle.cages.push_back(std::move(cage));
             }
         }
-        const int expected = snapshot.puzzle.type == PuzzleType::Killer
-            ? killer_generator_version : generation_for(snapshot.puzzle.format);
+        const int expected = generation_for(snapshot.puzzle.type, snapshot.puzzle.format);
         if (snapshot.puzzle.generation != expected) {
             return failure(std::errc::protocol_not_supported);
         }
@@ -398,7 +403,7 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
     std::size_t entries = 0;
     if (!read_number(input, entries) || entries > platform::max_session_history
         || !read_number(input, snapshot.cursor) || snapshot.cursor > entries
-        || (version == 4 && (!read_number(input, snapshot.fixed_history) || snapshot.fixed_history > snapshot.cursor))) {
+        || (version >= 4 && (!read_number(input, snapshot.fixed_history) || snapshot.fixed_history > snapshot.cursor))) {
         return failure(corrupted);
     }
     const auto read_edit = [&](CellEdit& change) {
@@ -409,7 +414,7 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
     for (std::size_t i = 0; i < entries; ++i) {
         Edit edit{};
         bool has_second = false;
-        if (!read_edit(edit) || (version == 4 && !read_bool(input, has_second))) {
+        if (!read_edit(edit) || (version >= 4 && !read_bool(input, has_second))) {
             return failure(corrupted);
         }
         if (has_second && !read_edit(edit.second.emplace())) {
@@ -433,8 +438,9 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
 
 std::string write_play(const std::optional<ResultSummary>& result, const SessionSnapshot* snapshot) {
     const bool killer = snapshot && snapshot->puzzle.type == PuzzleType::Killer;
-    const bool grouped = snapshot && (snapshot->fixed_history != 0 ||
-        std::ranges::any_of(snapshot->history, [](const Edit& edit) { return edit.second.has_value(); }));
+    const bool thermo = snapshot && snapshot->puzzle.type == PuzzleType::Thermo;
+    const bool grouped = thermo || (snapshot && (snapshot->fixed_history != 0 ||
+        std::ranges::any_of(snapshot->history, [](const Edit& edit) { return edit.second.has_value(); })));
     const bool extended = grouped || killer || (snapshot && snapshot->puzzle.format != Format::Classic);
     std::ostringstream output;
     output.imbue(std::locale::classic());
@@ -454,6 +460,10 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
             for (const auto& cage : snapshot->puzzle.cages) {
                 output << cage.sum << ' ' << cage.cells.size();
                 for (int cell : cage.cells) output << ' ' << cell;
+                output << '\n';
+            }
+            if (thermo) {
+                platform::write_thermometers(output, snapshot->puzzle);
                 output << '\n';
             }
         }
@@ -483,7 +493,7 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
             output << '\n';
         }
     }
-    return encode("PLAY", output.str(), grouped ? 4 : killer ? 3 : extended ? 2 : 1);
+    return encode("PLAY", output.str(), thermo ? 5 : grouped ? 4 : killer ? 3 : extended ? 2 : 1);
 }
 
 template<class T>

@@ -178,6 +178,25 @@ void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& sty
             add_path(page, geometry, std::move(blocks), style.alternate_gray, std::nullopt, 0);
         }
     }
+    if (puzzle.type == PuzzleType::Thermo) {
+        std::vector<InkContour> joins;
+        std::vector<InkContour> tubes;
+        for (const auto& path : puzzle.thermometers) {
+            InkContour tube;
+            for (const int cell : path) {
+                const Point center{(cell % dimension + 0.5) * step, (cell / dimension + 0.5) * step};
+                tube.points.push_back(center);
+                joins.push_back(ellipse(center, step * 0.094, step * 0.094, 18));
+            }
+            joins.push_back(ellipse(tube.points.front(), step * 0.26, step * 0.26));
+            tubes.push_back(std::move(tube));
+        }
+        add_path(page, geometry, std::move(tubes), std::nullopt, 0.78, step * 0.188);
+        // Контуры добавляются по одному, чтобы пересечения заливок не образовывали отверстия.
+        for (auto& join : joins) {
+            add_path(page, geometry, {std::move(join)}, 0.78, std::nullopt, 0);
+        }
+    }
     std::vector<InkContour> inner;
     std::vector<InkContour> divisions;
     for (int offset = 1; offset < dimension; ++offset) {

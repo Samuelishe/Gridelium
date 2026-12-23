@@ -269,7 +269,9 @@ void GrideliumApp::create_theme() {
         ui_theme->set_stylebox("scroll", "VScrollBar", scroll_style(base.darkened(0.31f)));
         ui_theme->set_stylebox("grabber", "VScrollBar", scroll_style(edge));
     }
-    if (workshop) {
+    if (context == campaign::Theme::Neon) {
+        style_neon_controls();
+    } else if (workshop) {
         style_workshop_controls();
     }
     set_theme(ui_theme);
@@ -524,6 +526,9 @@ void GrideliumApp::_process(double delta) {
             next_background_save_ms = now + 15000;
         }
         queue_redraw();
+        if (uses_neon_board()) {
+            tick_neon(delta);
+        }
         board_canvas->queue_redraw();
         if (classic_drag_layer && classic_drag_layer->is_visible()) {
             classic_drag_layer->queue_redraw();
@@ -616,7 +621,9 @@ Label* GrideliumApp::label(VBoxContainer* parent, const String& title, int size,
     auto* node = memnew(Label);
     node->set_text(title);
     node->add_theme_font_size_override("font_size", size);
-    if (!workshop_screen()) {
+    if (uses_neon_ui()) {
+        node->add_theme_color_override("font_color", subdued ? Color{"d8bde9"} : Color{"fbf0ff"});
+    } else if (!workshop_screen()) {
         node->add_theme_color_override("font_color", subdued ? quiet : paper);
     }
     node->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
@@ -630,7 +637,9 @@ Button* GrideliumApp::action_button(Control* parent, const char* key, bool prima
     node->set_custom_minimum_size(Vector2(0, workshop_screen() ? 36 : 43));
     node->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
-    if (primary && workshop_screen()) {
+    if (primary && uses_neon_ui()) {
+        node->set_theme_type_variation("NeonPrimary");
+    } else if (primary && workshop_screen()) {
         node->set_theme_type_variation("WorkshopPrimary");
     } else if (primary) {
         const bool bureau = uses_bureau_ui();
@@ -747,12 +756,17 @@ void GrideliumApp::show(Screen next) {
     eraser_active = false;
     decimal_input.reset();
     board_panning = false;
+    neon_board.panning = false;
+    binding_capture.reset();
     hover_value = 0;
     keyboard_value = 0;
     screen = next;
     create_theme();
     if (board_clip) {
         board_clip->set_visible(screen == Screen::Game);
+    }
+    if (screen != Screen::Game) {
+        hide_neon_view();
     }
     switch (screen) {
     case Screen::Menu: menu_form(); break;
@@ -831,6 +845,7 @@ void GrideliumApp::setup_form() {
     free_type_option = options(column, "PUZZLE_TYPE");
     free_type_option->add_item(puzzle_type_name(PuzzleType::Classic));
     free_type_option->add_item(puzzle_type_name(PuzzleType::Killer));
+    free_type_option->add_item(puzzle_type_name(PuzzleType::Thermo));
     free_type_option->select(static_cast<int>(player_preferences_data.type));
     free_type_option->connect("item_selected", callable_mp(this, &GrideliumApp::free_type_changed));
     difficulty_option = options(column, "DIFFICULTY");
@@ -894,7 +909,7 @@ void GrideliumApp::free_type_changed(int index) {
         player_preferences_data.format;
     free_format_option->clear();
     free_format_option->add_item(format_name(Format::Classic), side(Format::Classic));
-    if (index == static_cast<int>(PuzzleType::Classic)) {
+    if (index != static_cast<int>(PuzzleType::Killer)) {
         for (const auto size : {Format::Large, Format::ExtraLarge}) {
             free_format_option->add_item(format_name(size), side(size));
         }
@@ -905,7 +920,8 @@ void GrideliumApp::free_type_changed(int index) {
 }
 
 String GrideliumApp::puzzle_type_name(PuzzleType type) const {
-    return text(type == PuzzleType::Killer ? "KILLER_SUDOKU" : "CLASSIC_SUDOKU");
+    constexpr std::array keys{"CLASSIC_SUDOKU", "KILLER_SUDOKU", "THERMO_SUDOKU"};
+    return text(keys.at(static_cast<std::size_t>(type)));
 }
 
 void GrideliumApp::settings_form() {
@@ -951,6 +967,7 @@ void GrideliumApp::settings_form() {
     panel_option->add_item(text("PANEL_CLICK"));
     panel_option->add_item(text("PANEL_DRAG"));
     panel_option->select(settings.drag_digits ? 1 : 0);
+    controls_form(page(2));
     sound_option = toggle(page(3), "SOUND", settings.sound);
     button(page(4), "OPEN_DATA", Command::OpenData);
     label(page(5), text("GAME_TITLE"), 30);
@@ -966,6 +983,8 @@ void GrideliumApp::settings_form() {
 }
 
 void GrideliumApp::select_settings_tab(int index) {
+    binding_capture.reset();
+    refresh_bindings();
     settings_tab = index;
     for (std::size_t item = 0; item < settings_tabs.size(); ++item) {
         const bool current = static_cast<int>(item) == index;
@@ -1542,7 +1561,9 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
     }
     auto* shade = memnew(ColorRect);
     const bool bureau = uses_bureau_ui();
-    shade->set_color(bureau ? Color(0.025f, 0.06f, 0.10f, 0.84f) : Color(0.07f, 0.035f, 0.024f, 0.84f));
+    const bool neon = uses_neon_ui();
+    shade->set_color(neon ? Color(0.031f, 0.018f, 0.066f, 0.86f) :
+        bureau ? Color(0.025f, 0.06f, 0.10f, 0.84f) : Color(0.07f, 0.035f, 0.024f, 0.84f));
     shade->set_mouse_filter(MOUSE_FILTER_STOP);
     shade->set_force_pass_scroll_events(false);
     add_child(shade);
@@ -1555,7 +1576,8 @@ void GrideliumApp::open_confirmation(const String& message, bool display, const 
     center->set_anchors_and_offsets_preset(PRESET_FULL_RECT);
     auto* card = memnew(PanelContainer);
     card->set_custom_minimum_size(Vector2(424, 0));
-    const auto card_style = bureau ? style(Color{"172b3d"}, Color{"7896ae"}) : style(Color{"332219"}, Color{"96704e"});
+    const auto card_style = neon ? style(Color{"1f1335"}, Color{"b462e9"}) :
+        bureau ? style(Color{"172b3d"}, Color{"7896ae"}) : style(Color{"332219"}, Color{"96704e"});
     card_style->set_corner_radius_all(12);
     card_style->set_content_margin(SIDE_LEFT, 24);
     card_style->set_content_margin(SIDE_RIGHT, 24);
@@ -1759,11 +1781,20 @@ void GrideliumApp::save_preferences() {
     personal.russian = language_option->get_selected() == 0;
     personal.drag_digits = panel_option->get_selected() == 1;
     personal.sound = sound_option->is_pressed();
+    personal.controls = pending_controls;
+    personal.controls.edge_pan = edge_pan_option->is_pressed();
+    personal.controls.reduced_effects = reduced_effects_option->is_pressed();
+    personal.controls.frontal = camera_view_option->get_selected() == 1;
+    personal.controls.camera_speed = camera_speed_option->get_selected() + 1;
+    personal.controls.glow = glow_option->get_selected();
     if (!player_store || !player_store->save_player_preferences(personal)) {
         notify_message("SAVE_ERROR");
         return;
     }
     player_preferences_data = personal;
+    if (uses_neon_ui()) {
+        ui_theme.unref();
+    }
     settings.russian = personal.russian;
     settings.drag_digits = personal.drag_digits;
     settings.sound = personal.sound;

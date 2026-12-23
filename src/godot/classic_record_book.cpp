@@ -84,6 +84,10 @@ OptionButton* GrideliumApp::classic_paper_filter(const char* key) {
     item->set_text_alignment(HORIZONTAL_ALIGNMENT_CENTER);
     item->set_accessibility_name(text(key));
     item->set_tooltip_text(text(key));
+    if (uses_neon_ui()) {
+        form_frame->add_child(item);
+        return item;
+    }
     item->add_theme_font_override("font", classic_font);
     item->add_theme_icon_override("arrow", book_art("arrow.svg"));
     item->add_theme_stylebox_override("normal", normal);
@@ -128,6 +132,11 @@ void GrideliumApp::classic_record_book_form() {
         tab->set_custom_minimum_size({0, 0});
         tab->set_clip_text(true);
         tab->set_toggle_mode(true);
+        if (uses_neon_ui()) {
+            tab->connect("pressed", callable_mp(this, &GrideliumApp::ranking_scope_changed).bind(static_cast<int>(index)));
+            view.tabs[index] = tab;
+            continue;
+        }
         tab->add_theme_font_override("font", classic_bold);
         tab->add_theme_stylebox_override("normal", normal);
         tab->add_theme_stylebox_override("hover", hover);
@@ -188,6 +197,27 @@ void GrideliumApp::classic_record_book_form() {
 void GrideliumApp::layout_classic_record_book() {
     const auto layout = classic_paper_layout();
     auto& view = *classic_record_book;
+    if (uses_neon_ui()) {
+        form_frame->set_size(get_size());
+        place_classic_paper_control(view.back, layout.rect(35, 21, 66, 54));
+        place_classic_paper_control(view.home, layout.rect(113, 21, 66, 54));
+        for (std::size_t i = 0; i < view.tabs.size(); ++i) {
+            place_classic_paper_control(view.tabs[i], layout.rect(374 + i * 311, 187, 296, 60));
+            view.tabs[i]->add_theme_font_size_override("font_size", layout.font(32));
+        }
+        for (std::size_t i = 0; i < view.filters.size(); ++i) {
+            const float width = i == 0 ? 350 : 380;
+            place_classic_paper_control(view.filters[i], layout.rect(241 + i * 397, 266, width, 58));
+            view.filters[i]->add_theme_font_size_override("font_size", layout.font(27));
+        }
+        const float top = ranking_scope == 0 ? 337.0f : 404.0f;
+        place_classic_paper_control(view.scroll, layout.rect(156, top, 1362, 855 - top));
+        if (view.row_scale != layout.scale) {
+            render_classic_record_rows();
+        }
+        queue_redraw();
+        return;
+    }
     form_frame->set_size(get_size());
     if (uses_bureau_ui()) {
         place_classic_paper_control(view.back, layout.rect(276, 12, 82, 57));
@@ -232,6 +262,7 @@ void GrideliumApp::render_classic_record_rows() {
     auto& view = *classic_record_book;
     const auto layout = classic_paper_layout();
     const bool bureau = uses_bureau_ui();
+    const bool neon = uses_neon_ui();
     view.row_scale = layout.scale;
     while (ranking_body->get_child_count()) {
         auto* existing = ranking_body->get_child(0);
@@ -245,13 +276,15 @@ void GrideliumApp::render_classic_record_rows() {
         item->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
         item->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
         item->set_custom_minimum_size({0, height * layout.scale});
-        item->add_theme_font_override("font", bureau ? bureau_font() : classic_font);
-        item->add_theme_color_override("font_color", caption);
+        item->add_theme_font_override("font", neon ? ui_theme->get_default_font() : bureau ? bureau_font() : classic_font);
+        item->add_theme_color_override("font_color", neon ? Color{"dfc4ef"} : caption);
     };
     for (const auto& name : ranking_errors) {
         notice(text("RATING_PROFILE_ERROR").replace("{name}", String::utf8(name.c_str())), 52);
     }
-    if (ranking_scope == 0 || campaign::chapters()[static_cast<std::size_t>(ranking_chapter)].theme == campaign::Theme::Blueprint) {
+    if (ranking_scope == 0 ||
+        (ranking_scope > 0 && (campaign::chapters()[static_cast<std::size_t>(ranking_chapter)].theme == campaign::Theme::Blueprint ||
+        campaign::chapters()[static_cast<std::size_t>(ranking_chapter)].theme == campaign::Theme::Neon))) {
         notice(text("BUREAU_RANKING_CURRENT"), 48);
     }
     if (view.rows.empty()) {
@@ -264,7 +297,7 @@ void GrideliumApp::render_classic_record_rows() {
     const std::array accents{Color{"9a6a26"}, Color{"7d7770"}, Color{"975d39"}};
     for (const auto& result : view.rows) {
         auto* row = memnew(Control);
-        row->set_custom_minimum_size({0, (mission ? (bureau ? 84.0f : 112.0f) : 78.0f) * layout.scale});
+        row->set_custom_minimum_size({0, (neon ? 78.0f : mission ? (bureau ? 84.0f : 112.0f) : 78.0f) * layout.scale});
         row->set_h_size_flags(Control::SIZE_EXPAND_FILL);
         row->set_mouse_filter(MOUSE_FILTER_IGNORE);
         ranking_body->add_child(row);
@@ -272,13 +305,19 @@ void GrideliumApp::render_classic_record_rows() {
         const auto metal = podium ? accents[static_cast<std::size_t>(result.place - 1)] : Color{"b48d62"};
         auto* panel = memnew(PanelContainer);
         panel->set_mouse_filter(MOUSE_FILTER_IGNORE);
-        panel->add_theme_stylebox_override("panel", paper_style(podium ? Color(0.99f, 0.91f, 0.72f, 0.49f) :
-            Color(0.99f, 0.94f, 0.81f, 0.28f), metal, layout.font(13), podium ? 2 : 1));
+        if (neon) {
+            const bool own = result.id == loaded_profile_id;
+            panel->add_theme_stylebox_override("panel", paper_style(own ? Color{"163456"} : Color{"24123b"},
+                own ? Color{"63ddef"} : Color{"63347f"}, 4, 1));
+        } else {
+            panel->add_theme_stylebox_override("panel", paper_style(podium ? Color(0.99f, 0.91f, 0.72f, 0.49f) :
+                Color(0.99f, 0.94f, 0.81f, 0.28f), metal, layout.font(13), podium ? 2 : 1));
+        }
         row->add_child(panel);
         bounds(*panel, 0, 0, 1, 1);
         for (int index = 1; index < (mission ? 5 : 4); ++index) {
             auto* rule = memnew(ColorRect);
-            rule->set_color(Color(0.56f, 0.36f, 0.18f, 0.35f));
+            rule->set_color(neon ? Color{"53316e"} : Color(0.56f, 0.36f, 0.18f, 0.35f));
             rule->set_mouse_filter(MOUSE_FILTER_IGNORE);
             row->add_child(rule);
             const auto edge = column_edge(mission, index);
@@ -288,7 +327,7 @@ void GrideliumApp::render_classic_record_rows() {
             rule->set_anchor_and_offset(SIDE_TOP, 0.09f, 0);
         }
 
-        if (podium && !bureau) {
+        if (podium && !bureau && !neon) {
             auto* leaves = memnew(PanelContainer);
             leaves->set_mouse_filter(MOUSE_FILTER_IGNORE);
             leaves->add_theme_stylebox_override("panel", paper_texture(wreath, metal.lightened(0.25f)));
@@ -304,9 +343,9 @@ void GrideliumApp::render_classic_record_rows() {
             item->set_clip_text(true);
             item->set_horizontal_alignment(align);
             item->set_vertical_alignment(VERTICAL_ALIGNMENT_CENTER);
-            item->add_theme_font_override("font", bureau ? bureau_font(index != 4) : face);
+            item->add_theme_font_override("font", neon ? ui_theme->get_default_font() : bureau ? bureau_font(index != 4) : face);
             item->add_theme_font_size_override("font_size", layout.font(font_size));
-            item->add_theme_color_override("font_color", ink);
+            item->add_theme_color_override("font_color", neon ? Color{"fbf4ff"} : ink);
             row->add_child(item);
             bounds(*item, column_edge(mission, index), top, column_edge(mission, index + 1), bottom, 9 * layout.scale);
             return item;
@@ -326,7 +365,7 @@ void GrideliumApp::render_classic_record_rows() {
             const auto tools = text("RECORD_CHECKS") + ": " + number(record.checks_used) + String::utf8("  ·  ") +
                 text("RECORD_REVEALS") + ": " + number(record.reveals_used);
             auto* info = field(1, tools, 20, classic_italic, HORIZONTAL_ALIGNMENT_LEFT, 0.60f, 0.96f);
-            info->add_theme_color_override("font_color", caption);
+            info->add_theme_color_override("font_color", neon ? Color{"d3b3e7"} : caption);
             info->set_mouse_filter(MOUSE_FILTER_PASS);
             info->set_tooltip_text(tools);
         } else {
@@ -336,6 +375,27 @@ void GrideliumApp::render_classic_record_rows() {
 }
 
 void GrideliumApp::draw_classic_record_book() {
+    if (uses_neon_ui()) {
+        draw_neon_background();
+        const auto p = classic_paper_layout();
+        const auto font = ui_theme->get_default_font();
+        draw_neon_panel(p.rect(120, 102, 1432, 796), Color{"160c29"}, Color{"a34dd8"}, 25 * p.scale);
+        classic_fitted_text(chapter_name(campaign::Theme::Neon).to_upper(), p.rect(207, 19, 235, 60), p.font(44),
+            Color{"fff2ff"}, font);
+        classic_fitted_text(text("RANKINGS"), p.rect(402, 113, 870, 62), p.font(53), Color{"fff2ff"}, font);
+        const float y = ranking_scope == 0 ? 266.0f : 333.0f;
+        draw_neon_panel(p.rect(156, y, 1346, 59), Color{"231138"}, Color{"754797"}, 10 * p.scale);
+        constexpr std::array mission_fields{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "TIME", "RECORD_PRESET"};
+        constexpr std::array summary{"RECORD_PLACE", "RECORD_PLAYER", "CLASSIC_CHAPTER_POINTS", "CLASSIC_MISSIONS_CLEARED"};
+        const bool mission = ranking_scope == 2;
+        for (int i = 0; i < (mission ? 5 : 4); ++i) {
+            const float offset = column_edge(mission, i);
+            const float width = column_edge(mission, i + 1) - offset;
+            classic_fitted_text(text(mission ? mission_fields[i] : summary[i]),
+                p.rect(156 + offset * 1346 + 8, y + 4, width * 1346 - 16, 51), p.font(28), Color{"efd9fc"}, font);
+        }
+        return;
+    }
     if (uses_bureau_ui()) {
         draw_classic_paper(bureau_art(BureauArt::Records));
         const auto p = classic_paper_layout();

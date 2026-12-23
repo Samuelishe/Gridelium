@@ -15,9 +15,13 @@ namespace gridelium::campaign {
 enum class Preset { Easy = 0, Medium = 1, Hard = 2, Expert = 3 };
 enum class Tier { Early, Intermediate, Late };
 enum class Theme { Classic = 0, Blueprint = 1, Neon = 2, Space = 3 };
-enum class Ruleset { Classic9x9 = 0, Killer9x9 };
+enum class Ruleset { Classic9x9 = 0, Killer9x9, Thermo9x9 };
 constexpr PuzzleType puzzle_type(Ruleset rules) {
-    return rules == Ruleset::Killer9x9 ? PuzzleType::Killer : PuzzleType::Classic;
+    switch (rules) {
+    case Ruleset::Killer9x9: return PuzzleType::Killer;
+    case Ruleset::Thermo9x9: return PuzzleType::Thermo;
+    default: return PuzzleType::Classic;
+    }
 }
 enum class ContentAccess { Progression, AllContent };
 enum class Medal { Bronze, Silver, Gold, Platinum };

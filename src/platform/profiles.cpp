@@ -10,6 +10,7 @@
 #include <limits>
 #include <locale>
 #include <random>
+#include <ranges>
 #include <sstream>
 #include <unordered_set>
 #include <utility>
@@ -24,6 +25,29 @@
 #endif
 
 namespace gridelium {
+
+bool valid_binding(const Controls& controls, std::size_t index, std::uint32_t chord) {
+    constexpr std::uint32_t shift = 1u << 25;
+    const auto key = chord & key_code_mask;
+    const bool supported = (key >= 'A' && key <= 'Z') || (key >= 4194332 && key <= 4194343)
+        || key == 4194312 || key == 4194317;
+    if (index >= binding_count || !supported || (chord & ~(key_code_mask | key_control | shift))
+        || chord == (key_control | shift | 'Z') || chord == 'F' || chord == 'H' ||
+        (chord == 'E' && index != static_cast<std::size_t>(Binding::Erase))) {
+        return false;
+    }
+    if (index >= static_cast<std::size_t>(Binding::Up) && index <= static_cast<std::size_t>(Binding::Right)
+        && chord != key) {
+        return false;
+    }
+    for (std::size_t other = 0; other < binding_count; ++other) {
+        if (other != index && controls.keys[other] == chord) {
+            return false;
+        }
+    }
+    return true;
+}
+
 namespace {
 
 using platform::backup_path;
@@ -172,8 +196,24 @@ bool valid_preset(AssistPreset value) {
 
 bool valid_player(const PlayerPreferences& value) {
     return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset)
-        && valid_format(value.format)
-        && (value.type == PuzzleType::Classic || (value.type == PuzzleType::Killer && value.format == Format::Classic));
+        && supports_format(value.type, value.format) && value.controls.camera_speed >= 1 && value.controls.camera_speed <= 5
+        && value.controls.glow >= 0 && value.controls.glow <= 4
+        && std::ranges::all_of(std::views::iota(std::size_t{0}, binding_count), [&](std::size_t index) {
+            return valid_binding(value.controls, index, value.controls.keys[index]);
+        });
+}
+
+bool read_controls(std::istream& input, Controls& controls) {
+    if (!flag(input, controls.edge_pan) || !flag(input, controls.frontal) || !flag(input, controls.reduced_effects)
+        || !number(input, controls.camera_speed) || !number(input, controls.glow)) {
+        return false;
+    }
+    for (auto& key : controls.keys) {
+        if (!number(input, key)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool read_preferences(std::istream& input, PlayerPreferences& prefs) {
@@ -192,9 +232,9 @@ void write_preferences(std::ostream& output, const PlayerPreferences& prefs) {
 bool read_result(std::istream& input, AttemptResult& result, int schema) {
     bool dated = false;
     if (!(input >> result.attempt_id) || !valid_id(result.attempt_id)
-        || !enumeration(input, result.type, schema == 3 ? PuzzleType::Killer : PuzzleType::Classic) || !number(input, result.size)
-        || (result.type == PuzzleType::Killer && result.size != 9)
-        || !valid_format(static_cast<Format>(result.size)) || (schema == 1 && result.size != 9)
+        || !enumeration(input, result.type, schema >= 4 ? PuzzleType::Thermo :
+            schema == 3 ? PuzzleType::Killer : PuzzleType::Classic) || !number(input, result.size)
+        || !supports_format(result.type, static_cast<Format>(result.size)) || (schema == 1 && result.size != 9)
         || !enumeration(input, result.difficulty, Difficulty::Hard)
         || !enumeration(input, result.preset, AssistPreset::Custom) || !read_assist(input, result.assist)
         || !number(input, result.checks_used) || result.checks_used < 0
@@ -315,7 +355,7 @@ std::string write_registry(const Registry& registry) {
 
 std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string_view raw, const Session* verified) {
     int schema = 0;
-    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 3);
+    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 4);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -326,7 +366,8 @@ std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string
     int format = side(Format::Classic);
     if (!number(input, player.revision) || player.revision == 0 || !read_preferences(input, player.preferences)
         || (schema >= 2 && !number(input, format))
-        || (schema == 3 && !enumeration(input, player.preferences.type, PuzzleType::Killer))
+        || (schema >= 3 && !enumeration(input, player.preferences.type, schema >= 4 ? PuzzleType::Thermo : PuzzleType::Killer))
+        || (schema >= 4 && !read_controls(input, player.preferences.controls))
         || !flag(input, active)) {
         return failure(corrupted);
     }
@@ -343,7 +384,8 @@ std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string
             return std::unexpected(session.error());
         }
         if ((schema == 1 && session->state().puzzle.format != Format::Classic) ||
-            (schema < 3 && session->state().puzzle.type == PuzzleType::Killer)) {
+            (schema < 3 && session->state().puzzle.type != PuzzleType::Classic) ||
+            (schema < 4 && session->state().puzzle.type == PuzzleType::Thermo)) {
             return failure(corrupted);
         }
         // В старой записи мог сохраниться прежний тип рядом с новым большим форматом.
@@ -373,7 +415,10 @@ std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string
 }
 
 std::string write_player(const PlayerRecord& player) {
-    const bool typed = player.preferences.type == PuzzleType::Killer
+    const bool modern = player.preferences.controls != Controls{} || player.preferences.type == PuzzleType::Thermo
+        || (player.attempt && player.attempt->session.state().puzzle.type == PuzzleType::Thermo)
+        || std::ranges::any_of(player.results, [](const auto& item) { return item.type == PuzzleType::Thermo; });
+    const bool typed = modern || player.preferences.type == PuzzleType::Killer
         || (player.attempt && player.attempt->session.state().puzzle.type == PuzzleType::Killer)
         || std::ranges::any_of(player.results, [](const auto& item) { return item.type == PuzzleType::Killer; });
     const bool extended = typed || player.preferences.format != Format::Classic
@@ -389,6 +434,15 @@ std::string write_player(const PlayerRecord& player) {
     if (typed) {
         output << static_cast<int>(player.preferences.type) << '\n';
     }
+    if (modern) {
+        const auto& controls = player.preferences.controls;
+        output << controls.edge_pan << ' ' << controls.frontal << ' ' << controls.reduced_effects << ' '
+               << controls.camera_speed << ' ' << controls.glow;
+        for (const auto key : controls.keys) {
+            output << ' ' << key;
+        }
+        output << '\n';
+    }
     output << player.attempt.has_value() << '\n';
     if (player.attempt) {
         output << player.attempt->id << ' '
@@ -398,7 +452,7 @@ std::string write_player(const PlayerRecord& player) {
     for (const auto& item : player.results) {
         write_result(output, item);
     }
-    return platform::pack_record("PLAYER", output.str(), typed ? 3 : extended ? 2 : 1);
+    return platform::pack_record("PLAYER", output.str(), modern ? 4 : typed ? 3 : extended ? 2 : 1);
 }
 
 std::filesystem::path player_file(const std::filesystem::path& root, std::string_view id) {

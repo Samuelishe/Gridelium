@@ -2,6 +2,7 @@
 
 #include "killer.hpp"
 #include "topology.hpp"
+#include "thermo.hpp"
 
 #include <algorithm>
 #include <array>
@@ -281,6 +282,24 @@ void Session::collect_conflicts(int cell, const Edit& edit, std::vector<int>& bl
         if (value_at(peer) == digit) {
             add_blocker(peer);
         }
+    }
+    for (const auto& path : state_.puzzle.thermometers) {
+        if (std::ranges::find(path, cell) == path.end()) {
+            continue;
+        }
+        std::array<topology::Mask, max_side * max_side> domains;
+        for (const int member : path) {
+            const int value = value_at(member);
+            domains[member] = value ? topology::bit(value) : topology::all_digits(state_.puzzle.format);
+        }
+        if (!thermo::propagate(path, domains)) {
+            for (const int member : path) {
+                if (value_at(member)) {
+                    add_blocker(member);
+                }
+            }
+        }
+        break;
     }
     if (const int index = cage_index(state_.puzzle, cell); index >= 0) {
         const auto& cage = state_.puzzle.cages[index];

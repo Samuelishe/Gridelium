@@ -25,7 +25,8 @@ Chapter make_chapter(std::string id, Theme theme, std::optional<std::string> pre
         }
         for (const int number : numbers) {
             const auto id_suffix = (number < 10 ? "0" : "") + std::to_string(number);
-            const auto rules = theme == Theme::Blueprint ? Ruleset::Killer9x9 : Ruleset::Classic9x9;
+            const auto rules = theme == Theme::Blueprint ? Ruleset::Killer9x9 :
+                theme == Theme::Neon ? Ruleset::Thermo9x9 : Ruleset::Classic9x9;
             group.missions.push_back({chapter.id + '-' + id_suffix, number, tier, rules, {}});
         }
         chapter.groups.push_back(std::move(group));

@@ -83,6 +83,10 @@ void GrideliumApp::draw_workshop_panel(const Rect2& rect, bool stage) {
     if (rect.size.x <= 0 || rect.size.y <= 0) {
         return;
     }
+    if (uses_neon_ui()) {
+        draw_neon_panel(rect, stage ? Color{"0c091a"} : Color{"170e27"}, Color{"8549aa"}, 9);
+        return;
+    }
     const bool bureau = uses_bureau_ui();
     const auto dark = bureau ? Color{"0c2437"} : Color{"44231a"};
     const auto rim = bureau ? Color{"8096a5"} : Color{"bd8c4b"};
@@ -111,6 +115,27 @@ void GrideliumApp::draw_workshop_panel(const Rect2& rect, bool stage) {
 }
 
 void GrideliumApp::draw_workshop_chrome() {
+    if (uses_neon_ui()) {
+        draw_neon_background();
+        const auto width = get_size().x;
+        const Rect2 header(12, 9, width - 24, 58);
+        draw_neon_panel(header, Color{"170e27"}, Color{"8749aa"});
+        if (screen == Screen::BookEdit) {
+            book_editor.draw_chrome();
+            return;
+        }
+        const char* title = screen == Screen::Workshop ? "WORK_QUICK" : screen == Screen::BookPreview ? "WORK_PREVIEW"
+            : screen == Screen::BookLibrary ? "WORK_LIBRARY" : "WORKSHOP";
+        classic_fitted_text(text(title), Rect2(132, 9, width - 156, 58), 29, Color{"fbf0ff"},
+            ui_theme->get_default_font(), HORIZONTAL_ALIGNMENT_LEFT);
+        if (form_frame) {
+            draw_workshop_panel(form_frame->get_rect().grow(8), false);
+        }
+        if (print_preview_controls) {
+            draw_workshop_panel(print_preview_controls->get_rect().grow(6), true);
+        }
+        return;
+    }
     constexpr std::array paths{"walnut.png", "drafting_table.png", "leather.png"};
     for (std::size_t index = 0; index < paths.size(); ++index) {
         if (workshop_textures[index].is_null()) {
@@ -225,6 +250,7 @@ void GrideliumApp::quick_print_form() {
     quick_type_option = options(column, "PUZZLE_TYPE", true);
     quick_type_option->add_item(puzzle_type_name(PuzzleType::Classic));
     quick_type_option->add_item(puzzle_type_name(PuzzleType::Killer));
+    quick_type_option->add_item(puzzle_type_name(PuzzleType::Thermo));
     quick_type_option->select(static_cast<int>(quick_options.type));
     difficulty_option = options(column, "DIFFICULTY", true);
     for (int index = 0; index < 3; ++index) difficulty_option->add_item(difficulty_name(static_cast<Difficulty>(index)));
@@ -909,7 +935,8 @@ void GrideliumApp::draw_workshop() {
             }
         }
         if (spread && first + index == print_page) {
-            canvas.draw_rect(page, uses_bureau_ui() ? Color{"95c2dc"} : Color{"d5a66c"}, false, 2);
+            canvas.draw_rect(page, uses_neon_ui() ? Color{"8657a9"} :
+                uses_bureau_ui() ? Color{"95c2dc"} : Color{"d5a66c"}, false, 2);
         }
         position.x += size.x + gutter;
     }

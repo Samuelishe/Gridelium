@@ -328,6 +328,16 @@ void GrideliumApp::draw_classic_drag() {
         return;
     }
     const auto drag = press->target;
+    if (uses_neon_board()) {
+        const bool note = dragging_note();
+        const auto title = drag.digit ? number(drag.digit) : text(drag.kind == TargetKind::Erase ? "ERASE" :
+            drag.kind == TargetKind::Check ? "CHECK" : "REVEAL");
+        const auto extent = drag.digit ? (note ? Vector2(31, 27) : Vector2(44, 39)) : Vector2(108, 38);
+        const Rect2 badge(pointer + Vector2(13, 10), extent);
+        classic_drag_layer->draw_style_box(ui_theme->get_stylebox("normal", "NeonPrimary"), badge.grow(4));
+        centered_on(*classic_drag_layer, title, badge, note ? 14 : 18, Color{"f8efff"});
+        return;
+    }
     const float step = game_layout().board.size.x / side(Format::Classic);
     const bool note = dragging_note();
     const bool bureau = uses_bureau_board();

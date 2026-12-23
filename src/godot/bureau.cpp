@@ -36,6 +36,9 @@ Rect2 fit(const Rect2& box, const Ref<Texture2D>& image) {
 } // namespace
 
 campaign::Theme GrideliumApp::ui_theme_context() const {
+    if (screen == Screen::Game && uses_neon_board()) {
+        return campaign::Theme::Neon;
+    }
     if (screen == Screen::Rankings) {
         return ranking_theme;
     }
@@ -144,6 +147,9 @@ void GrideliumApp::bureau_drawing(const Rect2& box, bool light) {
 }
 
 const Ref<Texture2D>& GrideliumApp::chapter_medal(campaign::Theme theme, campaign::Medal medal) {
+    if (theme == campaign::Theme::Neon) {
+        return neon_medal(medal);
+    }
     if (theme == campaign::Theme::Blueprint) {
         return bureau_art(static_cast<BureauArt>(static_cast<int>(BureauArt::Bronze) + static_cast<int>(medal)));
     }

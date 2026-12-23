@@ -2,11 +2,13 @@
 #include "killer.hpp"
 
 #include "topology.hpp"
+#include "thermo.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <charconv>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -18,6 +20,8 @@ namespace {
 using topology::Mask;
 using topology::Topology;
 using topology::bit;
+using Domains = std::array<Mask, max_side * max_side>;
+using Thermometers = std::span<const Thermometer>;
 
 using Random = std::mt19937_64;
 
@@ -56,8 +60,9 @@ struct SearchBudget {
 
 class Solver {
 public:
-    Solver(Grid grid, const Topology& topology)
-        : grid_(std::move(grid)), topology_(topology), all_digits_(topology::all_digits(topology.format())) {
+    Solver(Grid grid, const Topology& topology, Thermometers paths = {})
+        : grid_(std::move(grid)), topology_(topology), all_digits_(topology::all_digits(topology.format())),
+          paths_(paths) {
         for (int cell = 0; cell < topology_.cell_count(); ++cell) {
             const int digit = grid_[cell];
             if (digit == 0) {
@@ -84,6 +89,15 @@ public:
             return 0;
         }
 
+        Domains constrained;
+        for (const auto& path : paths_) {
+            for (const int cell : path) {
+                constrained[cell] = grid_[cell] ? bit(grid_[cell]) : candidates(cell);
+            }
+            if (!thermo::propagate(path, constrained)) {
+                return 0;
+            }
+        }
         int best_cell = -1;
         int best_count = topology_.size() + 1;
         Mask choices = 0;
@@ -91,7 +105,7 @@ public:
             if (grid_[cell] != 0) {
                 continue;
             }
-            const Mask allowed = candidates(cell);
+            const Mask allowed = paths_.empty() || !on_path_[cell] ? candidates(cell) : constrained[cell];
             const int count = std::popcount(allowed);
             if (count == 0) {
                 return 0;
@@ -143,13 +157,24 @@ private:
     Grid grid_;
     const Topology& topology_;
     const Mask all_digits_;
+    Thermometers paths_;
+    std::array<bool, max_side * max_side> on_path_ = [this] {
+        std::array<bool, max_side * max_side> result{};
+        for (const auto& path : paths_) {
+            for (const int cell : path) {
+                result[cell] = true;
+            }
+        }
+        return result;
+    }();
     std::array<Mask, 3 * max_side> used_{};
     bool valid_ = true;
 };
 
 class LogicalSolver {
 public:
-    LogicalSolver(Grid grid, const Topology& topology) : grid_(std::move(grid)), topology_(topology) {
+    LogicalSolver(Grid grid, const Topology& topology, Thermometers paths = {})
+        : grid_(std::move(grid)), topology_(topology), paths_(paths) {
         const Solver solver(grid_, topology_);
         valid_ = solver.valid();
         if (!valid_) {
@@ -167,6 +192,9 @@ public:
     [[nodiscard]] std::optional<Difficulty> solve(std::stop_token stop = {}) {
         Difficulty hardest = Difficulty::Easy;
         while (valid_ && !stop.stop_requested()) {
+            if (!propagate_thermometers()) {
+                return std::nullopt;
+            }
             if (empty_ == 0) {
                 return hardest;
             }
@@ -177,7 +205,7 @@ public:
                 hardest = std::max(hardest, Difficulty::Medium);
                 continue;
             }
-            if (locked_candidate() || naked_pair()) {
+            if (locked_candidate() || naked_pair() || thermometer_unit()) {
                 hardest = Difficulty::Hard;
                 continue;
             }
@@ -187,6 +215,24 @@ public:
     }
 
 private:
+    bool propagate_thermometers() {
+        Domains constrained;
+        for (const auto& path : paths_) {
+            for (const int cell : path) {
+                constrained[cell] = grid_[cell] ? bit(grid_[cell]) : options_[cell];
+            }
+            if (!thermo::propagate(path, constrained)) {
+                return false;
+            }
+            for (const int cell : path) {
+                if (!grid_[cell]) {
+                    options_[cell] = constrained[cell];
+                }
+            }
+        }
+        return true;
+    }
+
     void place(int cell, int digit) {
         grid_[cell] = static_cast<std::uint8_t>(digit);
         options_[cell] = 0;
@@ -323,9 +369,66 @@ private:
         return false;
     }
 
+    bool thermometer_unit() {
+        if (!valid_) {
+            return false;
+        }
+        Domains alternatives;
+        for (const auto& path : paths_) {
+            Mask possible = 0;
+            Mask present = 0;
+            for (const int cell : path) {
+                possible |= options_[cell];
+                if (grid_[cell]) {
+                    present |= bit(grid_[cell]);
+                }
+            }
+            for (Mask digits = possible & ~present; digits; digits &= digits - 1) {
+                const Mask digit = bit(std::countr_zero(digits));
+                for (const int cell : path) {
+                    alternatives[cell] = grid_[cell] ? bit(grid_[cell]) : options_[cell] & ~digit;
+                }
+                if (thermo::propagate(path, alternatives)) {
+                    continue;
+                }
+                // Если без цифры цепочка невозможна, она займёт одну из поддержанных
+                // позиций. Общая строка, столбец или блок исключают её в других клетках.
+                for (int group = 0; group < 3; ++group) {
+                    int unit = -1;
+                    bool shared = true;
+                    for (const int cell : path) {
+                        if ((options_[cell] & digit) == 0) {
+                            continue;
+                        }
+                        const int next = topology_.unit_index(cell, group);
+                        if (unit != -1 && next != unit) {
+                            shared = false;
+                            break;
+                        }
+                        unit = next;
+                    }
+                    if (!shared || unit < 0) {
+                        continue;
+                    }
+                    bool reduced = false;
+                    for (const int cell : topology_.unit(unit)) {
+                        if (std::ranges::find(path, cell) == path.end()) {
+                            reduced |= remove(cell, digit);
+                        }
+                    }
+                    if (reduced) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     Grid grid_;
     const Topology& topology_;
-    std::array<Mask, max_side * max_side> options_{};
+    Thermometers paths_;
+    Domains options_{};
     int empty_ = 0;
     bool valid_ = true;
 };
@@ -341,6 +444,119 @@ const Topology* grid_topology(const Grid& grid) {
 
 bool valid_difficulty(Difficulty difficulty) {
     return difficulty == Difficulty::Easy || difficulty == Difficulty::Medium || difficulty == Difficulty::Hard;
+}
+
+bool valid_thermometers(const Puzzle& puzzle) {
+    if (puzzle.thermometers.empty()) {
+        return false;
+    }
+    const int size = side(puzzle.format);
+    std::array<bool, max_side * max_side> occupied{};
+    for (const auto& path : puzzle.thermometers) {
+        if (path.size() < 2 || path.size() > static_cast<std::size_t>(size)) {
+            return false;
+        }
+        int previous = -1;
+        for (const int cell : path) {
+            if (cell < 0 || cell >= cells(puzzle.format) || occupied[cell]) {
+                return false;
+            }
+            if (previous >= 0 && (std::abs(cell / size - previous / size) +
+                std::abs(cell % size - previous % size) != 1 || puzzle.solution[previous] >= puzzle.solution[cell])) {
+                return false;
+            }
+            occupied[cell] = true;
+            previous = cell;
+        }
+    }
+    return true;
+}
+
+std::vector<Thermometer> make_thermometers(const Grid& solution, Format format, Random& random) {
+    const int size = side(format);
+    const int count = cells(format);
+    std::array<int, max_side * max_side> starts{};
+    std::iota(starts.begin(), starts.begin() + count, 0);
+    shuffle(starts, count, random);
+    std::array<bool, max_side * max_side> occupied{};
+    std::vector<Thermometer> result;
+    int covered = 0;
+    const int target = count * (28 + static_cast<int>(random_below(random, 19))) / 100;
+    for (int index = 0; index < count && covered < target; ++index) {
+        const int start = starts[index];
+        if (occupied[start]) {
+            continue;
+        }
+        Thermometer path{start};
+        const auto length = 3 + random_below(random, static_cast<std::size_t>(size / 2));
+        while (path.size() < length) {
+            const int cell = path.back();
+            const int x = cell % size, y = cell / size;
+            const std::array neighbours{x > 0 ? cell - 1 : -1, y > 0 ? cell - size : -1,
+                x + 1 < size ? cell + 1 : -1, y + 1 < size ? cell + size : -1};
+            std::array<int, 4> choices{};
+            std::size_t available = 0;
+            for (const int next : neighbours) {
+                if (next >= 0 && !occupied[next] && solution[next] > solution[cell]) {
+                    choices[available++] = next;
+                }
+            }
+            if (!available) {
+                break;
+            }
+            path.push_back(choices[random_below(random, available)]);
+        }
+        if (path.size() >= 2) {
+            for (const int cell : path) {
+                occupied[cell] = true;
+            }
+            covered += static_cast<int>(path.size());
+            result.push_back(std::move(path));
+        }
+    }
+    return result;
+}
+
+std::optional<Puzzle> generate_thermo(Format format, Difficulty difficulty, std::uint64_t seed,
+                                     std::stop_token stop) {
+    const auto& topology = topology::for_format(format);
+    const int count = topology.cell_count();
+    const int min_empty = count * 53 / 100;
+    Random random(seed);
+    for (int attempt = 0; attempt < 32 && !stop.stop_requested(); ++attempt) {
+        Puzzle puzzle;
+        puzzle.type = PuzzleType::Thermo;
+        puzzle.format = format;
+        puzzle.generation = thermo_generator_version;
+        puzzle.seed = seed;
+        puzzle.difficulty = difficulty;
+        SearchBudget filling{80'000, stop};
+        if (Solver(Grid(count), topology).search(1, filling, &random, &puzzle.solution) != 1) {
+            continue;
+        }
+        puzzle.thermometers = make_thermometers(puzzle.solution, format, random);
+        puzzle.givens = puzzle.solution;
+        std::array<int, max_side * max_side> order{};
+        std::iota(order.begin(), order.begin() + count, 0);
+        shuffle(order, count, random);
+        int empty = 0;
+        for (int index = 0; index < count && !stop.stop_requested(); ++index) {
+            const int cell = order[index];
+            puzzle.givens[cell] = 0;
+            const auto rating = LogicalSolver(puzzle.givens, topology, puzzle.thermometers).solve(stop);
+            if (!rating || *rating > difficulty) {
+                puzzle.givens[cell] = puzzle.solution[cell];
+                continue;
+            }
+            if (++empty >= min_empty && rating == difficulty) {
+                SearchBudget proof{120'000, stop};
+                if (Solver(puzzle.givens, topology, puzzle.thermometers).search(2, proof) == 1 && !proof.interrupted) {
+                    return puzzle;
+                }
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<Puzzle> generate_classic(Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
@@ -437,8 +653,9 @@ bool parse_number(std::string_view token, T& value) {
 } // namespace
 
 std::string puzzle_code(const Puzzle& puzzle) {
-    if (puzzle.type == PuzzleType::Killer) {
-        return "K" + std::to_string(puzzle.generation) + "-9-" +
+    if (puzzle.type != PuzzleType::Classic) {
+        const char* prefix = puzzle.type == PuzzleType::Thermo ? "T" : "K";
+        return prefix + std::to_string(puzzle.generation) + "-" + std::to_string(side(puzzle.format)) + "-" +
             std::to_string(static_cast<int>(puzzle.difficulty)) + "-" + std::to_string(puzzle.seed);
     }
     if (puzzle.format == Format::Classic) {
@@ -449,8 +666,9 @@ std::string puzzle_code(const Puzzle& puzzle) {
 }
 
 std::optional<PuzzleCode> parse_puzzle_code(std::string_view code) {
-    const bool killer = code.starts_with('K');
-    if (killer) {
+    const auto type = code.starts_with('T') ? PuzzleType::Thermo :
+        code.starts_with('K') ? PuzzleType::Killer : PuzzleType::Classic;
+    if (type != PuzzleType::Classic) {
         code.remove_prefix(1);
     }
     std::array<int, 3> fields{};
@@ -464,13 +682,13 @@ std::optional<PuzzleCode> parse_puzzle_code(std::string_view code) {
     const auto format = static_cast<Format>(fields[1]);
     const auto difficulty = static_cast<Difficulty>(fields[2]);
     std::uint64_t seed = 0;
-    const bool supported = killer ? format == Format::Classic && fields[0] == killer_generator_version :
-        format != Format::Classic && valid_format(format) && fields[0] == generation_for(format);
+    const bool supported = supports_format(type, format) &&
+        (type != PuzzleType::Classic || format != Format::Classic) && fields[0] == generation_for(type, format);
     if (!supported ||
         !valid_difficulty(difficulty) || !parse_number(code, seed)) {
         return std::nullopt;
     }
-    return PuzzleCode{format, difficulty, seed, killer ? PuzzleType::Killer : PuzzleType::Classic};
+    return PuzzleCode{format, difficulty, seed, type};
 }
 
 bool valid_solution(const Grid& grid) {
@@ -480,9 +698,8 @@ bool valid_solution(const Grid& grid) {
 }
 
 bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness) {
-    if (!valid_format(puzzle.format) || !valid_difficulty(puzzle.difficulty) ||
-        (puzzle.type != PuzzleType::Classic && puzzle.type != PuzzleType::Killer) ||
-        puzzle.generation != (puzzle.type == PuzzleType::Killer ? killer_generator_version : generation_for(puzzle.format))) {
+    if (!supports_format(puzzle.type, puzzle.format) || !valid_difficulty(puzzle.difficulty) ||
+        puzzle.generation != generation_for(puzzle.type, puzzle.format)) {
         return false;
     }
     const auto size = static_cast<std::size_t>(cells(puzzle.format));
@@ -492,12 +709,20 @@ bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness) {
         })) {
         return false;
     }
+    if (puzzle.type != PuzzleType::Thermo && !puzzle.thermometers.empty()) {
+        return false;
+    }
     if (puzzle.type == PuzzleType::Killer) {
         return valid_killer_solution(puzzle, puzzle.solution) &&
             (!verify_uniqueness || classify_killer(puzzle) || count_killer_solutions(puzzle) == 1);
     }
     if (!puzzle.cages.empty()) {
         return false;
+    }
+    if (puzzle.type == PuzzleType::Thermo) {
+        // Полное логическое решение однозначно, поскольку каждый шаг обязателен.
+        return valid_thermometers(puzzle) && (!verify_uniqueness ||
+            LogicalSolver(puzzle.givens, topology::for_format(puzzle.format), puzzle.thermometers).solve() == puzzle.difficulty);
     }
     if (!verify_uniqueness || classify(puzzle.givens)) {
         return true;
@@ -520,6 +745,20 @@ std::optional<Difficulty> classify(Grid grid) {
     return topology ? LogicalSolver(std::move(grid), *topology).solve() : std::nullopt;
 }
 
+std::optional<Difficulty> classify(const Puzzle& puzzle) {
+    switch (puzzle.type) {
+    case PuzzleType::Thermo:
+        if (!valid_puzzle(puzzle, false)) {
+            return std::nullopt;
+        }
+        return LogicalSolver(puzzle.givens, topology::for_format(puzzle.format), puzzle.thermometers).solve();
+    case PuzzleType::Killer:
+        return classify_killer(puzzle);
+    default:
+        return classify(puzzle.givens);
+    }
+}
+
 std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
     return generate(Format::Classic, difficulty, seed, stop);
 }
@@ -535,6 +774,12 @@ std::optional<Puzzle> generate(Format format, Difficulty difficulty, std::uint64
 }
 
 std::optional<Puzzle> generate(PuzzleType type, Format format, Difficulty difficulty, std::uint64_t seed, std::stop_token stop) {
+    if (!supports_format(type, format) || !valid_difficulty(difficulty) || stop.stop_requested()) {
+        return std::nullopt;
+    }
+    if (type == PuzzleType::Thermo) {
+        return generate_thermo(format, difficulty, seed, stop);
+    }
     if (type == PuzzleType::Killer && format == Format::Classic) {
         return generate_killer(difficulty, seed, stop);
     }

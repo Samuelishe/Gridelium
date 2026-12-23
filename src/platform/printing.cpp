@@ -99,10 +99,10 @@ book::InkDocument to_ink(const PrintDocument& document) {
 
 PrintDocument make_print_document(const Puzzle& puzzle, bool include_answer) {
     PrintDocument result;
-    if (puzzle.format != Format::Classic || !valid_puzzle(puzzle, false)) {
+    if ((puzzle.type != PuzzleType::Thermo && puzzle.format != Format::Classic) || !valid_puzzle(puzzle, false)) {
         return result;
     }
-    if (puzzle.type == PuzzleType::Killer) {
+    if (puzzle.type != PuzzleType::Classic) {
         auto model = book::make_book();
         auto style = book::style_for(book::Style::Magazine);
         style.number = false;

@@ -51,7 +51,7 @@ void GrideliumApp::classic_preparation_form(const campaign::Mission& mission, co
         view.best = *best;
         classic_medal_texture(campaign::medal_for_points(best->points));
     }
-    if (campaign::puzzle_type(mission.rules) == PuzzleType::Killer) {
+    if (campaign::puzzle_type(mission.rules) != PuzzleType::Classic) {
         if (const auto* archived = progress.best(mission.id, {}, PuzzleType::Classic)) {
             view.archived_points = archived->points;
         }
@@ -174,6 +174,10 @@ void GrideliumApp::animate_classic_preparation(float delta) {
 }
 
 void GrideliumApp::layout_classic_preparation() {
+    if (uses_neon_ui()) {
+        layout_neon_preparation();
+        return;
+    }
     const auto layout = classic_paper_layout();
     const auto& view = *classic_preparation;
     form_frame->set_size(get_size());
@@ -225,6 +229,10 @@ void GrideliumApp::layout_classic_preparation() {
 }
 
 void GrideliumApp::draw_classic_preparation() {
+    if (uses_neon_ui()) {
+        draw_neon_preparation();
+        return;
+    }
     if (uses_bureau_ui()) {
         draw_bureau_preparation();
         return;

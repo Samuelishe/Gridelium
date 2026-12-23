@@ -501,7 +501,7 @@ void BookEditor::populate_properties() {
     }
     layers->connect("item_selected", callable_mp(this, &BookEditor::select_layer));
     if (!selected) {
-        labelled_choice(properties, "PUZZLE_TYPE", Choice::NewType, {"CLASSIC_SUDOKU", "KILLER_SUDOKU"},
+        labelled_choice(properties, "PUZZLE_TYPE", Choice::NewType, {"CLASSIC_SUDOKU", "KILLER_SUDOKU", "THERMO_SUDOKU"},
                         static_cast<int>(new_type));
         labelled_choice(properties, "DIFFICULTY", Choice::NewDifficulty, {"EASY", "MEDIUM", "HARD"},
                         static_cast<int>(new_difficulty));
@@ -1076,10 +1076,11 @@ void BookEditor::redraw_canvas() {
     } else {
         canvas->draw_rect(paper, Color(1, 1, 1));
     }
-    canvas->draw_rect(paper, panel, false, 1);
     const bool bureau = app.uses_bureau_ui();
-    const Color ruler = bureau ? Color{"54849b"} : guide;
-    const Color grip = bureau ? Color{"6bd7ed"} : handle;
+    const bool neon = app.uses_neon_ui();
+    canvas->draw_rect(paper, neon ? Color{"854bad"} : panel, false, 1);
+    const Color ruler = neon ? Color{"277f98"} : bureau ? Color{"54849b"} : guide;
+    const Color grip = neon ? Color{"45e1f3"} : bureau ? Color{"6bd7ed"} : handle;
     const auto margin = current().margin_mm * canvas_scale();
     const auto inner = paper.grow(-static_cast<float>(margin));
     if (margin > 0 && inner.size.x > 2 && inner.size.y > 2) {
@@ -1276,17 +1277,17 @@ bool BookEditor::input(const Ref<InputEvent>& event) {
         if (!drag) canvas_clip->set_default_cursor_shape(Control::CURSOR_CAN_DROP);
         return true;
     }
-    if (key->is_ctrl_pressed() && !key->is_echo()) {
-        switch (code) {
-        case KEY_S: command(static_cast<int>(Action::Save)); return true;
-        case KEY_Z: command(static_cast<int>(key->is_shift_pressed() ? Action::Redo : Action::Undo)); return true;
-        case KEY_Y: command(static_cast<int>(Action::Redo)); return true;
-        case KEY_D: command(static_cast<int>(Action::Duplicate)); return true;
-        default: break;
+    if (!key->is_echo()) {
+        for (const auto& [binding, action] : {std::pair{Binding::SaveBook, Action::Save}, {Binding::Undo, Action::Undo},
+                {Binding::Redo, Action::Redo}, {Binding::Duplicate, Action::Duplicate}}) {
+            if (app.binding_pressed(binding, key)) {
+                command(static_cast<int>(action));
+                return true;
+            }
         }
     }
     if (!job && !drag && object()) {
-        if (code == KEY_DELETE && !key->is_echo()) {
+        if (app.binding_pressed(Binding::Erase, key) && !key->is_echo()) {
             command(static_cast<int>(Action::Erase));
             return true;
         }

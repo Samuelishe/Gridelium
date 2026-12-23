@@ -119,6 +119,19 @@ Button* GrideliumApp::classic_paper_button(const char* key, Command command, con
         item->set_text("");
         item->set_tooltip_text(text(key));
     }
+    if (uses_neon_ui()) {
+        if (light) {
+            item->set_theme_type_variation("NeonPrimary");
+        }
+        if (icon) {
+            const auto file = command == Command::Back ? "res://art/back.svg" : "res://art/home.svg";
+            item->set_button_icon(ResourceLoader::get_singleton()->load(file, "Texture2D"));
+            item->set_expand_icon(true);
+            item->set_icon_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+            item->add_theme_constant_override("icon_max_width", 28);
+        }
+        return item;
+    }
     if (uses_bureau_ui()) {
         const auto finish = light ? BureauFinish::Nickel : BureauFinish::Steel;
         item->add_theme_stylebox_override("normal", bureau_control_style(finish));
@@ -184,7 +197,7 @@ void GrideliumApp::classic_victory_form() {
     view.map = classic_paper_button("AWARD_MAP", Command::CampaignMap, "award/dark_action.svg", false, false);
     view.next_button = classic_paper_button("AWARD_NEXT", Command::CampaignNext, "map/action.svg", false, true);
     view.retry = classic_paper_button("MISSION_RETRY_SAVE", Command::CampaignRetrySave, "map/action.svg", false, true);
-    if (uses_bureau_ui()) {
+    if (uses_bureau_ui() || uses_neon_ui()) {
         view.replay = classic_paper_button("MISSION_REPLAY", Command::CampaignReplay, "map/action.svg", false, true);
         view.replay->set_visible(mission_result.has_value());
         view.next_button->hide();
@@ -243,6 +256,10 @@ void GrideliumApp::replay_accepted_mission() {
 }
 
 void GrideliumApp::layout_classic_victory() {
+    if (uses_neon_ui()) {
+        layout_neon_victory();
+        return;
+    }
     const auto layout = classic_paper_layout();
     const auto& view = *classic_victory;
     form_frame->set_size(get_size());
@@ -274,6 +291,10 @@ void GrideliumApp::layout_classic_victory() {
 }
 
 void GrideliumApp::draw_classic_victory() {
+    if (uses_neon_ui()) {
+        draw_neon_victory();
+        return;
+    }
     if (uses_bureau_ui()) {
         draw_bureau_victory();
         return;

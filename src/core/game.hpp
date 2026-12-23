@@ -13,6 +13,7 @@ namespace gridelium {
 inline constexpr int cell_count = 81;
 inline constexpr int generator_version = 1;
 inline constexpr int killer_generator_version = 1;
+inline constexpr int thermo_generator_version = 1;
 inline constexpr int max_side = 16;
 using Grid = std::vector<std::uint8_t>;
 
@@ -29,7 +30,22 @@ constexpr int block_columns(Format format) { return format == Format::Classic ? 
 constexpr int generation_for(Format format) { return format == Format::Classic ? generator_version : 2; }
 
 enum class Difficulty { Easy, Medium, Hard };
-enum class PuzzleType { Classic, Killer };
+enum class PuzzleType { Classic, Killer, Thermo };
+
+constexpr bool supports_format(PuzzleType type, Format format) {
+    return valid_format(format) && (type == PuzzleType::Classic || type == PuzzleType::Thermo ||
+        (type == PuzzleType::Killer && format == Format::Classic));
+}
+
+constexpr int generation_for(PuzzleType type, Format format) {
+    switch (type) {
+    case PuzzleType::Killer: return killer_generator_version;
+    case PuzzleType::Thermo: return thermo_generator_version;
+    default: return generation_for(format);
+    }
+}
+
+using Thermometer = std::vector<int>;
 
 struct Cage {
     int sum = 0;
@@ -46,6 +62,7 @@ struct Puzzle {
     int generation = generator_version;
     PuzzleType type = PuzzleType::Classic;
     std::vector<Cage> cages;
+    std::vector<Thermometer> thermometers;
 
     bool operator==(const Puzzle&) const = default;
 };
@@ -63,6 +80,7 @@ struct PuzzleCode {
 [[nodiscard]] bool valid_puzzle(const Puzzle& puzzle, bool verify_uniqueness = true);
 [[nodiscard]] int count_solutions(Grid grid, int limit = 2);
 [[nodiscard]] std::optional<Difficulty> classify(Grid grid);
+[[nodiscard]] std::optional<Difficulty> classify(const Puzzle& puzzle);
 [[nodiscard]] std::optional<Puzzle> generate(Difficulty difficulty, std::uint64_t seed,
                                              std::stop_token stop = {});
 [[nodiscard]] std::optional<Puzzle> generate(Format format, Difficulty difficulty, std::uint64_t seed,

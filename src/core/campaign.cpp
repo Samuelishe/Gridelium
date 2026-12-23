@@ -122,13 +122,13 @@ Setup setup(Tier tier, Preset choice) {
 
 Setup setup(const Mission& mission, Preset choice) {
     auto result = setup(mission.tier, choice);
-    if (mission.rules == Ruleset::Killer9x9) {
-        constexpr std::array<std::array<Difficulty, 4>, 3> killer_recipes{{
+    if (mission.rules == Ruleset::Killer9x9 || mission.rules == Ruleset::Thermo9x9) {
+        constexpr std::array<std::array<Difficulty, 4>, 3> variant_recipes{{
             {Difficulty::Easy, Difficulty::Medium, Difficulty::Medium, Difficulty::Hard},
             {Difficulty::Easy, Difficulty::Medium, Difficulty::Hard, Difficulty::Hard},
             {Difficulty::Medium, Difficulty::Medium, Difficulty::Hard, Difficulty::Hard},
         }};
-        result.difficulty = killer_recipes.at(index(mission.tier)).at(index(choice));
+        result.difficulty = variant_recipes.at(index(mission.tier)).at(index(choice));
     }
     return result;
 }
@@ -187,7 +187,7 @@ bool valid_catalog(std::span<const Chapter> catalog) {
             for (const auto& mission : group.missions) {
                 if (mission.id.empty() || mission.number <= 0 || !numbers.insert(mission.number).second
                     || index(mission.tier) >= recipes.size() ||
-                    (mission.rules != Ruleset::Classic9x9 && mission.rules != Ruleset::Killer9x9)
+                    (mission.rules < Ruleset::Classic9x9 || mission.rules > Ruleset::Thermo9x9)
                     || !graph.try_emplace(mission.id).second) {
                     return false;
                 }
@@ -232,8 +232,8 @@ bool valid_record(const Record& record) {
     const auto* mission = find_mission(record.mission_id);
     return !record.attempt_id.empty() && mission && record.completed_unix_ms >= 0
         && (record.type == PuzzleType::Classic ||
-            (record.type == PuzzleType::Killer && mission->rules == Ruleset::Killer9x9 &&
-             record.generator_version == killer_generator_version))
+            (record.type == puzzle_type(mission->rules) &&
+             record.generator_version == generation_for(record.type, Format::Classic)))
         && record.generator_version > 0 && record.formula_version == score_version
         && valid_usage(record.checks_used, record.assist.checks) && valid_usage(record.reveals_used, record.assist.reveals)
         && record.points > 0

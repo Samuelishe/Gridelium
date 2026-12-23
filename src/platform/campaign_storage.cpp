@@ -22,7 +22,7 @@ using platform::number;
 using platform::publish;
 using platform::valid_id;
 
-constexpr unsigned campaign_schema = 2;
+constexpr unsigned campaign_schema = 3;
 
 struct CampaignManifest {
     std::uint64_t revision = 0;
@@ -90,7 +90,7 @@ bool read_campaign_record(std::istream& input, campaign::Record& record, unsigne
         && number(input, record.elapsed_ms) && number(input, record.completed_unix_ms)
         && number(input, record.points) && number(input, record.formula_version)
         && number(input, record.seed) && number(input, record.generator_version)
-        && (schema == 1 || enumeration(input, record.type, PuzzleType::Killer))
+        && (schema == 1 || enumeration(input, record.type, schema >= 3 ? PuzzleType::Thermo : PuzzleType::Killer))
         && campaign::valid_record(record);
 }
 
@@ -173,8 +173,9 @@ std::string write_manifest(const CampaignManifest& manifest) {
     output.imbue(std::locale::classic());
     const auto& state = manifest.state;
     const auto& prefs = state.preferences;
-    const unsigned schema = prefs.shell_theme != campaign::Theme::Classic ||
-        std::ranges::any_of(state.records, [](const auto& record) { return record.type == PuzzleType::Killer; }) ? campaign_schema : 1;
+    const bool thermo = std::ranges::any_of(state.records, [](const auto& record) { return record.type == PuzzleType::Thermo; });
+    const bool typed = std::ranges::any_of(state.records, [](const auto& record) { return record.type == PuzzleType::Killer; });
+    const unsigned schema = thermo ? 3 : prefs.shell_theme != campaign::Theme::Classic || typed ? 2 : 1;
     output << schema << '\n' << manifest.revision << '\n'
            << static_cast<int>(prefs.last_preset) << ' ' << static_cast<int>(prefs.tutorial) << ' '
            << prefs.show_all_themes << ' ' << static_cast<int>(prefs.free_theme);
@@ -218,8 +219,8 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
         return std::unexpected(session.error());
     }
     const auto& puzzle = session->state().puzzle;
-    if (puzzle.format != Format::Classic || (puzzle.type == PuzzleType::Killer &&
-        (*schema == 1 || campaign::find_mission(mission)->rules != campaign::Ruleset::Killer9x9))) {
+    if (puzzle.format != Format::Classic || *schema < 1u + static_cast<unsigned>(puzzle.type) ||
+        (puzzle.type != PuzzleType::Classic && puzzle.type != campaign::puzzle_type(campaign::find_mission(mission)->rules))) {
         return failure(corrupted);
     }
     return StoredCampaignAttempt{revision, std::move(mission), preset, std::move(*session)};
@@ -228,7 +229,7 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
 std::string write_campaign_attempt(const StoredCampaignAttempt& attempt) {
     std::ostringstream output;
     output.imbue(std::locale::classic());
-    const unsigned schema = attempt.session.state().puzzle.type == PuzzleType::Killer ? campaign_schema : 1;
+    const unsigned schema = 1 + static_cast<unsigned>(attempt.session.state().puzzle.type);
     output << schema << '\n' << attempt.revision << '\n' << attempt.mission << '\n'
            << static_cast<int>(attempt.preset) << '\n'
            << std::quoted(platform::encode_snapshot(attempt.session.state())) << '\n';
@@ -319,6 +320,21 @@ std::uint64_t campaign_puzzle_signature(const Puzzle& puzzle) {
         for (const auto& cage : puzzle.cages) {
             hash = (hash ^ (128 + cage.sum)) * 1099511628211ull;
             for (int cell : cage.cells) hash = (hash ^ cell) * 1099511628211ull;
+        }
+    }
+    if (puzzle.type == PuzzleType::Thermo) {
+        const auto add = [&](int value) { hash = (hash ^ value) * 1099511628211ull; };
+        add(static_cast<int>(puzzle.type));
+        add(side(puzzle.format));
+        add(puzzle.generation);
+        for (const int digit : puzzle.solution) {
+            add(digit);
+        }
+        for (const auto& path : puzzle.thermometers) {
+            add(static_cast<int>(path.size()));
+            for (const int cell : path) {
+                add(cell);
+            }
         }
     }
     return hash;
@@ -427,8 +443,7 @@ std::expected<std::string, std::error_code> Profiles::campaign_start(std::string
         || snapshot.history.size() > platform::max_session_history) {
         return failure(std::errc::invalid_argument);
     }
-    const auto rating = snapshot.puzzle.type == PuzzleType::Killer ? classify_killer(snapshot.puzzle) : classify(snapshot.puzzle.givens);
-    if (rating != setup.difficulty) {
+    if (snapshot.puzzle.type != PuzzleType::Thermo && classify(snapshot.puzzle) != setup.difficulty) {
         return failure(std::errc::invalid_argument);
     }
     auto restored = Session::restore(snapshot);
