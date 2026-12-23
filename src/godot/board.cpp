@@ -150,6 +150,10 @@ void GrideliumApp::draw_centered(const String& title, const Rect2& rect, int siz
 
 void GrideliumApp::draw_background() {
     const auto size = get_size();
+    if (workshop_screen()) {
+        draw_workshop_chrome();
+        return;
+    }
     if (uses_bureau_ui()) {
         const auto& art = bureau_art(BureauArt::Board);
         if (art.is_valid()) {
@@ -212,16 +216,11 @@ void GrideliumApp::_draw() {
         }
         return;
     }
-    if (screen == Screen::BookEdit || screen == Screen::Pause || screen == Screen::Victory) return;
-    const bool paper_view = screen == Screen::Workshop || screen == Screen::BookPreview;
+    if (workshop_screen() || screen == Screen::Pause || screen == Screen::Victory) return;
     const char* heading = "GAME_TITLE";
     switch (screen) {
     case Screen::Setup: heading = "SETUP_TITLE"; break;
     case Screen::Settings: heading = "SETTINGS"; break;
-    case Screen::WorkshopHome: heading = "WORKSHOP"; break;
-    case Screen::Workshop: heading = "WORK_QUICK"; break;
-    case Screen::BookLibrary: heading = "WORK_LIBRARY"; break;
-    case Screen::BookPreview: heading = "WORK_PREVIEW"; break;
     case Screen::Profiles: heading = "PROFILES"; break;
     case Screen::Statistics: heading = "STATISTICS"; break;
     case Screen::CampaignIntro:
@@ -233,19 +232,15 @@ void GrideliumApp::_draw() {
     }
     if (uses_bureau_ui() && form_frame) {
         const float title_y = std::max(6.0f, form_frame->get_position().y - 68.0f);
-        const float left = paper_view ? form_frame->get_position().x : get_size().x * 0.15f;
-        const float width = paper_view ? form_frame->get_size().x : get_size().x * 0.70f;
+        const float left = get_size().x * 0.15f;
+        const float width = get_size().x * 0.70f;
         const Rect2 title(left, title_y, width, 58);
         bureau_sprite(BureauArt::Header, title);
         classic_fitted_text(text(heading).to_upper(), title.grow(-5), 33, cream, bureau_font(true));
         return;
     }
-    if (paper_view && form_frame) {
-        draw_text_at(text(heading), Vector2(form_frame->get_position().x, 93), 34, cream);
-    } else {
-        const float title_y = form_frame ? std::max(15.0f, form_frame->get_position().y - 70.0f) : 15.0f;
-        draw_centered(text(heading), Rect2(130, title_y, std::max(1.0f, get_size().x - 260), 58), 37, cream);
-    }
+    const float title_y = form_frame ? std::max(15.0f, form_frame->get_position().y - 70.0f) : 15.0f;
+    draw_centered(text(heading), Rect2(130, title_y, std::max(1.0f, get_size().x - 260), 58), 37, cream);
 }
 
 Format GrideliumApp::board_format() const {
@@ -1245,7 +1240,17 @@ void GrideliumApp::perform_target(Target target, int cell, ActionKind digit_acti
     case TargetKind::Undo: dispatch(ActionKind::Undo); break;
     case TargetKind::Redo: dispatch(ActionKind::Redo); break;
     case TargetKind::Pause: pause(); break;
-    case TargetKind::Back: handle_command(static_cast<int>(Command::CampaignMap)); break;
+    case TargetKind::Back:
+        session->pause(now_ms());
+        if (tutorial_playing || !playing_mission_id.empty()) {
+            handle_command(static_cast<int>(Command::CampaignMap));
+        } else if (persist()) {
+            show(Screen::Menu);
+        }
+        if (screen == Screen::Game) {
+            session->resume(now_ms());
+        }
+        break;
     case TargetKind::Fit:
         board_zoom = 1.0f;
         board_offset = {};

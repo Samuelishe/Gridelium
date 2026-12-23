@@ -251,6 +251,9 @@ void GrideliumApp::render_classic_record_rows() {
     for (const auto& name : ranking_errors) {
         notice(text("RATING_PROFILE_ERROR").replace("{name}", String::utf8(name.c_str())), 52);
     }
+    if (ranking_scope == 0 || campaign::chapters()[static_cast<std::size_t>(ranking_chapter)].theme == campaign::Theme::Blueprint) {
+        notice(text("BUREAU_RANKING_CURRENT"), 48);
+    }
     if (view.rows.empty()) {
         notice(text("RATING_EMPTY"), 194);
         return;

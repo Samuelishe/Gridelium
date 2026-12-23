@@ -34,7 +34,6 @@ using namespace godot;
 namespace gridelium::presentation {
 namespace {
 
-const Color ink = Color::hex(0x241911ff);
 const Color panel = Color::hex(0x4d3526ff);
 const Color guide = Color::hex(0xb28159ff);
 const Color handle = Color::hex(0xf0bd86ff);
@@ -239,6 +238,7 @@ void BookEditor::enter() {
     scale_label->set_custom_minimum_size(Vector2(50, 0));
     scale_label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
     scale_label->add_theme_font_size_override("font_size", 14);
+    scale_label->add_theme_color_override("font_color", Color{"fff0d4"});
     toolbar->add_child(scale_label);
     auto* zoom_in = button(toolbar, "BK_ZOOM_IN", Action::ZoomIn, "+");
     auto* fit = button(toolbar, "BK_FIT", Action::Fit);
@@ -252,11 +252,13 @@ void BookEditor::enter() {
     name_label = memnew(Label);
     name_label->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     name_label->set_clip_text(true);
-    name_label->add_theme_font_size_override("font_size", 15);
+    name_label->add_theme_font_size_override("font_size", 16);
+    name_label->add_theme_color_override("font_color", Color{"fff0d4"});
     toolbar->add_child(name_label);
 
     status = memnew(Label);
     status->add_theme_font_size_override("font_size", 14);
+    status->add_theme_color_override("font_color", Color{"fff0d4"});
     status->set_clip_text(true);
     root->add_child(status);
     app.status = status;
@@ -303,10 +305,10 @@ void BookEditor::layout() {
         return;
     }
     const auto window = app.get_size();
-    const Vector2 gap{14, 14};
+    const Vector2 gap{24, 16};
     const float side_left = std::clamp(window.x * 0.13f, 122.0f, 184.0f);
     const float side_right = std::clamp(window.x * 0.29f, 234.0f, 315.0f);
-    const float body_top = 68;
+    const float body_top = 84;
     const float body_height = std::max(180.0f, window.y - body_top - 34);
     root->set_size(window);
     top->set_position({126, 18});
@@ -328,6 +330,14 @@ void BookEditor::layout() {
 void BookEditor::draw() {
     if (canvas) {
         canvas->queue_redraw();
+    }
+}
+
+void BookEditor::draw_chrome() {
+    if (root) {
+        app.draw_workshop_panel(panel_left->get_rect().grow(8), false);
+        app.draw_workshop_panel(panel_right->get_rect().grow(8), false);
+        app.draw_workshop_panel(canvas_clip->get_rect().grow(8), true);
     }
 }
 
@@ -490,12 +500,8 @@ void BookEditor::populate_properties() {
     }
     layers->connect("item_selected", callable_mp(this, &BookEditor::select_layer));
     if (!selected) {
-        labelled_choice(properties, "BK_ORIENTATION", Choice::Orientation, {"BK_PORTRAIT", "BK_LANDSCAPE"},
-                        static_cast<int>(current().orientation));
-        numeric(properties, "BK_MARGIN", Field::Margin, current().margin_mm);
-        labelled_choice(properties, "BK_BACKGROUND", Choice::Background,
-                        {"BK_BG_WHITE", "BK_BG_DOTS", "BK_BG_GRID", "BK_BG_BORDER"}, static_cast<int>(active->background));
-        numeric(properties, "BK_BG_STRENGTH", Field::BackgroundStrength, active->background_strength * 100);
+        labelled_choice(properties, "PUZZLE_TYPE", Choice::NewType, {"CLASSIC_SUDOKU", "KILLER_SUDOKU"},
+                        static_cast<int>(new_type));
         labelled_choice(properties, "DIFFICULTY", Choice::NewDifficulty, {"EASY", "MEDIUM", "HARD"},
                         static_cast<int>(new_difficulty));
         auto* puzzle_format = app.options(properties, "PUZZLE_FORMAT");
@@ -503,8 +509,16 @@ void BookEditor::populate_properties() {
             const auto dimension = String::num_int64(side(format));
             puzzle_format->add_item(dimension + String::utf8(" × ") + dimension);
         }
-        puzzle_format->select(std::ranges::find(puzzle_formats, new_format) - puzzle_formats.begin());
+        const bool killer = new_type == PuzzleType::Killer;
+        puzzle_format->select(killer ? 0 : std::ranges::find(puzzle_formats, new_format) - puzzle_formats.begin());
+        puzzle_format->set_disabled(killer);
         puzzle_format->connect("item_selected", callable_mp(this, &BookEditor::choose).bind(static_cast<int>(Choice::NewFormat)));
+        labelled_choice(properties, "BK_ORIENTATION", Choice::Orientation, {"BK_PORTRAIT", "BK_LANDSCAPE"},
+                        static_cast<int>(current().orientation));
+        numeric(properties, "BK_MARGIN", Field::Margin, current().margin_mm);
+        labelled_choice(properties, "BK_BACKGROUND", Choice::Background,
+                        {"BK_BG_WHITE", "BK_BG_DOTS", "BK_BG_GRID", "BK_BG_BORDER"}, static_cast<int>(active->background));
+        numeric(properties, "BK_BG_STRENGTH", Field::BackgroundStrength, active->background_strength * 100);
         button(properties, "BK_REGEN_PAGE", Action::RegenPage);
         button(properties, "BK_REGEN_BOOK", Action::RegenBook);
         return;
@@ -534,6 +548,7 @@ void BookEditor::populate_properties() {
     }
 
     if (const auto* value = std::get_if<book::Sudoku>(&selected->data)) {
+        app.label(properties, app.puzzle_type_name(value->puzzle.type), 16);
         labelled_choice(properties, "BK_STYLE", Choice::Style,
                         {"BK_STYLE_KEEP", "BK_STYLE_MAGAZINE", "BK_STYLE_MINIMAL", "BK_STYLE_BLUEPRINT", "BK_STYLE_SOFT"}, 0);
         auto* caption = app.field(properties, "BK_CAPTION", from_utf8(value->caption), 170);
@@ -753,6 +768,10 @@ void BookEditor::choose(int index, int kind) {
         break;
     case Choice::NewDifficulty:
         new_difficulty = static_cast<Difficulty>(index);
+        return;
+    case Choice::NewType:
+        new_type = static_cast<PuzzleType>(index);
+        refresh_panels = true;
         return;
     case Choice::NewFormat:
         new_format = puzzle_formats.at(index);
@@ -1039,7 +1058,6 @@ void BookEditor::redraw_canvas() {
         return;
     }
     const auto paper = paper_rect();
-    canvas->draw_rect(Rect2({}, canvas->get_size()), ink);
     canvas->draw_rect(Rect2(paper.position + Vector2(3, 4), paper.size), Color{"140d08"});
     if (texture.is_valid()) {
         texture->draw_rect(canvas->get_canvas_item(), paper, false);
@@ -1047,10 +1065,13 @@ void BookEditor::redraw_canvas() {
         canvas->draw_rect(paper, Color(1, 1, 1));
     }
     canvas->draw_rect(paper, panel, false, 1);
+    const bool bureau = app.uses_bureau_ui();
+    const Color ruler = bureau ? Color{"54849b"} : guide;
+    const Color grip = bureau ? Color{"6bd7ed"} : handle;
     const auto margin = current().margin_mm * canvas_scale();
     const auto inner = paper.grow(-static_cast<float>(margin));
     if (margin > 0 && inner.size.x > 2 && inner.size.y > 2) {
-        canvas->draw_rect(inner, Color(0.65f, 0.46f, 0.31f, 0.56f), false, 1);
+        canvas->draw_rect(inner, Color(ruler.r, ruler.g, ruler.b, 0.56f), false, 1);
     }
     const auto* selected = object();
     if (!selected) {
@@ -1061,15 +1082,15 @@ void BookEditor::redraw_canvas() {
     std::array<Vector2, 4> points;
     std::ranges::transform(outline, points.begin(), [this](book::Point point) { return to_canvas(point); });
     for (std::size_t index = 0; index < points.size(); ++index) {
-        canvas->draw_line(points[index], points[(index + 1) % points.size()], guide, 2, true);
+        canvas->draw_line(points[index], points[(index + 1) % points.size()], ruler, 2, true);
     }
     const auto top_center = (points[0] + points[1]) * 0.5f;
     const auto outward = (points[0] - points[3]).normalized();
     const auto rotation = top_center + outward * rotate_offset;
-    canvas->draw_line(top_center, rotation, guide, 2, true);
-    canvas->draw_circle(rotation, 6, handle, true, -1, true);
+    canvas->draw_line(top_center, rotation, ruler, 2, true);
+    canvas->draw_circle(rotation, 6, grip, true, -1, true);
     for (const auto& point : points) {
-        canvas->draw_rect({point - Vector2(5, 5), {10, 10}}, handle);
+        canvas->draw_rect({point - Vector2(5, 5), {10, 10}}, grip);
     }
 }
 
@@ -1325,17 +1346,19 @@ void BookEditor::start_sudoku() {
     }
     const auto center = from_canvas(canvas->get_size() * 0.5f);
     const auto offset = 5.0 * (count % 5);
-    const auto width = std::max(68.0, side(new_format) * book::recommended_cell_mm(new_format));
+    const auto format = new_type == PuzzleType::Killer ? Format::Classic : new_format;
+    const auto width = std::max(68.0, side(format) * book::recommended_cell_mm(format));
     const book::Geometry geometry{center.x - width / 2 + offset, center.y - width / 2 + offset, width, width, 0};
     schedule_generation([copy = current(), geometry, page_id = active_page, difficulty = new_difficulty,
-                         format = new_format, seed = document_seed()]
+                         format, type = new_type, seed = document_seed()]
         (std::stop_token stop, const book::Progress& progress) mutable -> std::optional<book::Book> {
             progress(0, 1);
-            auto puzzle = book::generate_unique(copy, difficulty, seed, stop, format);
+            auto puzzle = book::generate_unique(copy, difficulty, seed, stop, format, type);
             if (!puzzle || stop.stop_requested()) {
                 return std::nullopt;
             }
-            if (!book::add_object(copy, page_id, geometry, book::Sudoku{std::move(*puzzle), generation_for(format),
+            const auto generation = puzzle->generation;
+            if (!book::add_object(copy, page_id, geometry, book::Sudoku{std::move(*puzzle), generation,
                                   book::style_for(book::Style::Magazine), {}})) {
                 return std::nullopt;
             }

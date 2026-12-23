@@ -1,5 +1,7 @@
 #include "books.hpp"
 
+#include "../core/killer.hpp"
+
 #include "profile_records.hpp"
 #include "profiles.hpp"
 
@@ -31,11 +33,11 @@ using platform::missing;
 using platform::number;
 using platform::valid_id;
 
-constexpr unsigned format_version = 2;
+constexpr unsigned format_version = 3;
 constexpr auto max_objects = book::limits::puzzles_per_page + book::limits::decorations_per_page
     + book::limits::texts_per_page;
 constexpr auto max_metadata_bytes = 2048 + book::limits::image_resources * 128 + book::limits::pages *
-    (128 + max_objects * 768 + 2 * book::limits::text_bytes * (book::limits::puzzles_per_page + book::limits::texts_per_page));
+    (128 + max_objects * 768 + book::limits::puzzles_per_page * 1024 + 2 * book::limits::text_bytes * (book::limits::puzzles_per_page + book::limits::texts_per_page));
 constexpr std::uintmax_t max_record_bytes = book::limits::resource_bytes + max_metadata_bytes;
 
 struct Metadata {
@@ -298,6 +300,28 @@ bool read_object(std::istream& input, book::Object& object, unsigned schema) {
             || !(input >> std::quoted(sudoku.caption))) {
             return false;
         }
+        if (schema >= 3) {
+            std::size_t cages = 0;
+            if (!enumeration(input, puzzle.type, PuzzleType::Killer) || !number(input, cages)
+                || cages > cell_count || (puzzle.type == PuzzleType::Classic && cages != 0)
+                || (puzzle.type == PuzzleType::Killer && puzzle.format != Format::Classic)) {
+                return false;
+            }
+            for (std::size_t index = 0; index < cages; ++index) {
+                Cage cage;
+                std::size_t count = 0;
+                if (!number(input, cage.sum) || !number(input, count) || count == 0 || count > max_cage_size) {
+                    return false;
+                }
+                cage.cells.resize(count);
+                for (auto& cell : cage.cells) {
+                    if (!number(input, cell) || cell < 0 || cell >= cell_count) {
+                        return false;
+                    }
+                }
+                puzzle.cages.push_back(std::move(cage));
+            }
+        }
         puzzle.generation = sudoku.generation;
         object.data = std::move(sudoku);
         return true;
@@ -355,6 +379,15 @@ void write_object(std::ostream& output, const book::Object& object, unsigned sch
                    << style.line_gray << ' ' << style.fill_gray << ' ' << style.alternate_gray << ' '
                    << style.digit_scale << ' ' << static_cast<int>(style.typeface) << ' '
                    << style.fill << ' ' << style.number << ' ' << std::quoted(data.caption);
+            if (schema >= 3) {
+                output << ' ' << static_cast<int>(puzzle.type) << ' ' << puzzle.cages.size();
+                for (const auto& cage : puzzle.cages) {
+                    output << ' ' << cage.sum << ' ' << cage.cells.size();
+                    for (const int cell : cage.cells) {
+                        output << ' ' << cell;
+                    }
+                }
+            }
         } else if constexpr (std::is_same_v<T, book::Text>) {
             output << "1 " << data.size_mm << ' ' << data.gray << ' ' << static_cast<int>(data.typeface) << ' '
                    << static_cast<int>(data.alignment) << ' ' << std::quoted(data.text);
@@ -446,13 +479,18 @@ std::string serialize(const Record& record) {
     output.imbue(std::locale::classic());
     output << std::setprecision(std::numeric_limits<double>::max_digits10);
     const auto& doc = record.document;
-    const auto has_large = std::ranges::any_of(doc.pages, [](const auto& page) {
-        return std::ranges::any_of(page.objects, [](const auto& object) {
-            const auto* sudoku = std::get_if<book::Sudoku>(&object.data);
-            return sudoku && sudoku->puzzle.format != Format::Classic;
-        });
-    });
-    const unsigned schema = has_large ? format_version : 1;
+    unsigned schema = 1;
+    for (const auto& page : doc.pages) {
+        for (const auto& object : page.objects) {
+            if (const auto* sudoku = std::get_if<book::Sudoku>(&object.data)) {
+                if (sudoku->puzzle.type == PuzzleType::Killer) {
+                    schema = format_version;
+                } else if (sudoku->puzzle.format != Format::Classic) {
+                    schema = std::max(schema, 2U);
+                }
+            }
+        }
+    }
     output << schema << '\n' << record.revision << '\n' << doc.id << '\n' << std::quoted(doc.name) << '\n'
            << static_cast<int>(doc.orientation) << ' ' << doc.margin_mm << ' ' << doc.include_answers
            << ' ' << doc.next_id << ' ' << doc.pages.size() << '\n';

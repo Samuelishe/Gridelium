@@ -54,7 +54,7 @@ void draw_digit(PrintPage& page, int digit, double center_x, double center_y, do
 }
 
 PrintPage draw_page(const Grid& grid, double size_mm, double top_mm) {
-    PrintPage page{a4_width_mm, a4_height_mm, {}};
+    PrintPage page{a4_width_mm, a4_height_mm, {}, {}};
     const double left_mm = (page.width_mm - size_mm) / 2.0;
     const double step_mm = size_mm / 9.0;
     for (int line = 0; line <= 9; ++line) {
@@ -76,8 +76,11 @@ book::InkDocument to_ink(const PrintDocument& document) {
     book::InkDocument result;
     if (document.pages.empty() || document.pages.size() > 2) return result;
     for (const auto& page : document.pages) {
-        if (page.width_mm != a4_width_mm || page.height_mm != a4_height_mm || page.strokes.empty()) return {};
-        book::InkPage converted{{page.width_mm, page.height_mm}, {}};
+        if (page.width_mm != a4_width_mm || page.height_mm != a4_height_mm
+            || (page.strokes.empty() && page.drawings.empty())) {
+            return {};
+        }
+        book::InkPage converted{{page.width_mm, page.height_mm}, page.drawings};
         for (const auto& stroke : page.strokes) {
             const auto within = [](double value, double edge) { return value >= 0 && value <= edge; };
             if (!within(stroke.x1_mm, page.width_mm) || !within(stroke.x2_mm, page.width_mm)
@@ -97,6 +100,20 @@ book::InkDocument to_ink(const PrintDocument& document) {
 PrintDocument make_print_document(const Puzzle& puzzle, bool include_answer) {
     PrintDocument result;
     if (puzzle.format != Format::Classic || !valid_puzzle(puzzle, false)) {
+        return result;
+    }
+    if (puzzle.type == PuzzleType::Killer) {
+        auto model = book::make_book();
+        auto style = book::style_for(book::Style::Magazine);
+        style.number = false;
+        if (!book::add_object(model, model.pages.front().id, {24, 57, 162, 162, 0},
+                              book::Sudoku{puzzle, puzzle.generation, style, {}})) {
+            return result;
+        }
+        auto ink = book::draw_document(model, include_answer);
+        for (auto& page : ink.pages) {
+            result.pages.push_back({page.size.width_mm, page.size.height_mm, {}, std::move(page.drawings)});
+        }
         return result;
     }
     result.pages.push_back(draw_page(puzzle.givens, 162.0, 57.0));

@@ -62,9 +62,9 @@ bool history_matches(const SessionSnapshot& snapshot) {
     return snapshot.cursor != snapshot.history.size() || matches_cursor();
 }
 
-bool valid_snapshot(const SessionSnapshot& snapshot) {
+bool valid_snapshot(const SessionSnapshot& snapshot, bool verified_puzzle) {
     if (snapshot.elapsed_ms < 0 || !valid_count(snapshot.assist.checks, snapshot.checks_used) ||
-        !valid_count(snapshot.assist.reveals, snapshot.reveals_used) || !valid_puzzle(snapshot.puzzle)) {
+        !valid_count(snapshot.assist.reveals, snapshot.reveals_used) || (!verified_puzzle && !valid_puzzle(snapshot.puzzle))) {
         return false;
     }
     const Format format = snapshot.puzzle.format;
@@ -133,8 +133,8 @@ Session::Session(Puzzle puzzle, Assist assist, AssistPreset choice) {
     }
 }
 
-std::optional<Session> Session::restore(SessionSnapshot snapshot) {
-    if (!valid_snapshot(snapshot)) {
+std::optional<Session> Session::restore(SessionSnapshot snapshot, const Session* verified) {
+    if (!valid_snapshot(snapshot, verified && verified->state().puzzle == snapshot.puzzle)) {
         return std::nullopt;
     }
     Session session(snapshot.puzzle, snapshot.assist, snapshot.preset);

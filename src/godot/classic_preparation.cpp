@@ -51,6 +51,11 @@ void GrideliumApp::classic_preparation_form(const campaign::Mission& mission, co
         view.best = *best;
         classic_medal_texture(campaign::medal_for_points(best->points));
     }
+    if (campaign::puzzle_type(mission.rules) == PuzzleType::Killer) {
+        if (const auto* archived = progress.best(mission.id, {}, PuzzleType::Classic)) {
+            view.archived_points = archived->points;
+        }
+    }
     const bool has_attempt = data.active_attempts.contains(mission.id);
     if (has_attempt) {
         const auto attempt = player_store->campaign_attempt(mission.id);

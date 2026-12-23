@@ -134,7 +134,8 @@ class Session {
 public:
     // Для новой игры нужна проверенная головоломка. Внешние данные проходят через restore().
     Session(Puzzle puzzle, Assist assist, AssistPreset choice);
-    [[nodiscard]] static std::optional<Session> restore(SessionSnapshot snapshot);
+    // Проверенная сессия позволяет повторно использовать проверку только для той же задачи.
+    [[nodiscard]] static std::optional<Session> restore(SessionSnapshot snapshot, const Session* verified = nullptr);
     ActionResult apply(Action action, std::int64_t now_ms);
     void pause(std::int64_t now_ms);
     void resume(std::int64_t now_ms);

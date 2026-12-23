@@ -194,7 +194,7 @@ std::string write_manifest(const CampaignManifest& manifest) {
     return platform::pack_record("CAMPAIGN", output.str());
 }
 
-std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std::string_view raw) {
+std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std::string_view raw, const Session* verified) {
     auto payload = campaign_payload("CAMPAIGN-ATTEMPT", raw);
     if (!payload) {
         return std::unexpected(payload.error());
@@ -213,7 +213,7 @@ std::expected<StoredCampaignAttempt, std::error_code> read_campaign_attempt(std:
         || !(input >> std::quoted(encoded)) || !(input >> std::ws).eof()) {
         return failure(corrupted);
     }
-    auto session = platform::decode_snapshot(encoded);
+    auto session = platform::decode_snapshot(encoded, verified);
     if (!session) {
         return std::unexpected(session.error());
     }
@@ -260,12 +260,14 @@ std::expected<void, std::error_code> save_manifest(const std::filesystem::path& 
 }
 
 std::expected<StoredCampaignAttempt, std::error_code> load_linked_attempt(const std::filesystem::path& directory,
-    const CampaignState& state, std::string_view mission, std::string_view id) {
+    const CampaignState& state, std::string_view mission, std::string_view id, const Session* verified = nullptr) {
     const auto active = state.active_attempts.find(mission);
     if (active == state.active_attempts.end() || active->second != id) {
         return failure(missing);
     }
-    auto attempt = latest(attempt_path(directory, id), read_campaign_attempt);
+    auto attempt = latest(attempt_path(directory, id), [verified](std::string_view raw) {
+        return read_campaign_attempt(raw, verified);
+    });
     const auto signature = state.recent_puzzles.find(mission);
     if (attempt && (attempt->mission != mission || signature == state.recent_puzzles.end()
         || campaign_puzzle_signature(attempt->session.state().puzzle) != signature->second)) {
@@ -496,7 +498,7 @@ std::expected<std::string, std::error_code> Profiles::campaign_start(std::string
 }
 
 std::expected<void, std::error_code> Profiles::campaign_save(std::string_view mission_id,
-    std::string_view id, const SessionSnapshot& snapshot) {
+    std::string_view id, const SessionSnapshot& snapshot, const Session* verified) {
     if (snapshot.history.size() > platform::max_session_history) {
         return failure(std::errc::invalid_argument);
     }
@@ -505,14 +507,14 @@ std::expected<void, std::error_code> Profiles::campaign_save(std::string_view mi
         return std::unexpected(manifest.error());
     }
     const auto directory = profile_directory(*this, active_id());
-    auto prior = load_linked_attempt(directory, manifest->state, mission_id, id);
+    auto prior = load_linked_attempt(directory, manifest->state, mission_id, id, verified);
     if (!prior) {
         return std::unexpected(prior.error());
     }
     if (!same_attempt(prior->session.state(), snapshot)) {
         return failure(std::errc::invalid_argument);
     }
-    auto restored = Session::restore(snapshot);
+    auto restored = Session::restore(snapshot, &prior->session);
     if (!restored) {
         return failure(std::errc::invalid_argument);
     }

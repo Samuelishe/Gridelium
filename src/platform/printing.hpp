@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/game.hpp"
+#include "core/book.hpp"
 
 #include <cstdint>
 #include <expected>
@@ -22,6 +22,7 @@ struct PrintPage {
     double width_mm = 210;
     double height_mm = 297;
     std::vector<PrintStroke> strokes;
+    std::vector<book::Ink> drawings;
 };
 
 struct PrintDocument {

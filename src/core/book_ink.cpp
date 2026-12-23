@@ -91,8 +91,74 @@ void page_background(InkPage& page, Background background, double strength) {
     page.drawings.emplace_back(InkPath{std::move(marks), std::nullopt, ink, 0.15});
 }
 
-void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& style, Format format, const Grid& cells,
+void draw_cages(InkPage& page, const Geometry& geometry, const Puzzle& puzzle, double step) {
+    constexpr int dimension = 9;
+    std::array<int, cell_count> owners;
+    owners.fill(-1);
+    for (std::size_t index = 0; index < puzzle.cages.size(); ++index) {
+        for (const int cell : puzzle.cages[index].cells) {
+            owners[cell] = static_cast<int>(index);
+        }
+    }
+
+    const double inset = step * 0.13;
+    std::vector<InkContour> dashes;
+    for (int cell = 0; cell < cell_count; ++cell) {
+        const int row = cell / dimension;
+        const int column = cell % dimension;
+        const auto same = [&](int x, int y) {
+            return x >= 0 && x < dimension && y >= 0 && y < dimension
+                && owners[y * dimension + x] == owners[cell];
+        };
+        const double x = column * step;
+        const double y = row * step;
+        const auto edge = [&](double start, double end, double fixed, bool vertical) {
+            const int count = std::max(1, static_cast<int>(std::round((end - start) / (step * 0.21))));
+            const double period = (end - start) / count;
+            for (int index = 0; index < count; ++index) {
+                const double a = start + period * (index + 0.15);
+                const double b = start + period * (index + 0.85);
+                dashes.push_back(vertical ? line({fixed, a}, {fixed, b}) : line({a, fixed}, {b, fixed}));
+            }
+        };
+        for (const int direction : {-1, 1}) {
+            if (!same(column, row + direction)) {
+                const auto extension = [&](int dx) {
+                    if (!same(column + dx, row)) {
+                        return -inset;
+                    }
+                    return same(column + dx, row + direction) ? inset : 0.0;
+                };
+                edge(x - extension(-1), x + step + extension(1),
+                     y + (direction < 0 ? inset : step - inset), false);
+            }
+            if (!same(column + direction, row)) {
+                const auto extension = [&](int dy) {
+                    if (!same(column, row + dy)) {
+                        return -inset;
+                    }
+                    return same(column + direction, row + dy) ? inset : 0.0;
+                };
+                edge(y - extension(-1), y + step + extension(1),
+                     x + (direction < 0 ? inset : step - inset), true);
+            }
+        }
+    }
+    add_path(page, geometry, std::move(dashes), std::nullopt, 0.26, std::min(0.20, step * 0.035));
+
+    for (const auto& cage : puzzle.cages) {
+        const int anchor = *std::ranges::min_element(cage.cells);
+        const double x = (anchor % dimension + 0.19) * step;
+        const double y = (anchor / dimension + 0.19) * step;
+        add_text(page, geometry, {x, y}, step * 0.57, step * 0.23,
+                 Text{std::to_string(cage.sum), step * 0.25, 0, Typeface::Sans, Alignment::Left});
+    }
+}
+
+void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& style, const Puzzle& puzzle, const Grid& cells,
                  std::string caption, std::size_t number) {
+    const auto format = puzzle.format;
+    const bool killer = puzzle.type == PuzzleType::Killer;
     const auto side = geometry.width_mm;
     const int dimension = gridelium::side(format);
     const int rows = block_rows(format);
@@ -119,16 +185,25 @@ void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& sty
         (offset % rows == 0 ? divisions : inner).push_back(line({0, axis}, {side, axis}));
         (offset % columns == 0 ? divisions : inner).push_back(line({axis, 0}, {axis, side}));
     }
-    add_path(page, geometry, std::move(inner), std::nullopt, style.line_gray, style.line_mm);
-    add_path(page, geometry, std::move(divisions), std::nullopt, style.line_gray, style.block_mm);
-    add_path(page, geometry, {rectangle(0, 0, side, side)}, std::nullopt, style.line_gray, style.border_mm);
+    const double inner_width = killer ? std::min(style.line_mm, step * 0.045) : style.line_mm;
+    const double block_width = killer ? std::clamp(style.block_mm, inner_width * 1.65, step * 0.11) : style.block_mm;
+    const double border_width = killer ? std::clamp(style.border_mm, block_width, step * 0.16) : style.border_mm;
+    const double gray = killer ? std::min(style.line_gray, 0.55) : style.line_gray;
+    add_path(page, geometry, std::move(inner), std::nullopt, gray, inner_width);
+    add_path(page, geometry, std::move(divisions), std::nullopt, gray, block_width);
+    add_path(page, geometry, {rectangle(0, 0, side, side)}, std::nullopt, gray, border_width);
+    if (killer) {
+        draw_cages(page, geometry, puzzle, step);
+    }
 
     for (std::size_t cell = 0; cell < cells.size(); ++cell) {
         if (cells[cell] > 0) {
             const auto x = static_cast<double>(cell % dimension) * step;
             const auto y = static_cast<double>(cell / dimension) * step;
-            const auto text_size = step * (cells[cell] < 10 ? style.digit_scale : std::min(style.digit_scale, 0.65));
-            add_text(page, geometry, {x, y + (step - text_size) / 2}, step, text_size * 1.12,
+            const double max_scale = killer ? 0.45 : cells[cell] < 10 ? 1.10 : 0.65;
+            const double text_size = step * std::min(style.digit_scale, max_scale);
+            const double center_y = killer ? 0.63 : 0.50;
+            add_text(page, geometry, {x, y + step * center_y - text_size / 2}, step, text_size * 1.12,
                      Text{std::to_string(cells[cell]), text_size, 0, style.typeface, Alignment::Center});
         }
     }
@@ -312,7 +387,7 @@ InkPage render_page(const Book& book, const Page& source, std::size_t& current) 
     for (const auto& object : source.objects) {
         const auto& geometry = object.geometry;
         if (const auto* sudoku = std::get_if<Sudoku>(&object.data)) {
-            draw_sudoku(page, geometry, sudoku->style, sudoku->puzzle.format, sudoku->puzzle.givens,
+            draw_sudoku(page, geometry, sudoku->style, sudoku->puzzle, sudoku->puzzle.givens,
                         sudoku->caption, ++current);
         } else if (const auto* text = std::get_if<Text>(&object.data)) {
             add_text(page, geometry, {0, 0}, geometry.width_mm, geometry.height_mm, *text);
@@ -345,7 +420,7 @@ void add_answers(InkDocument& document, const Book& book) {
     if (puzzles.size() == 1) {
         InkPage answer{size, {}};
         const auto& puzzle = puzzles.front()->puzzle;
-        draw_sudoku(answer, {(size.width_mm - 90) / 2, 57, 90, 90, 0}, style, puzzle.format, puzzle.solution, {}, 1);
+        draw_sudoku(answer, {(size.width_mm - 90) / 2, 57, 90, 90, 0}, style, puzzle, puzzle.solution, {}, 1);
         document.pages.push_back(std::move(answer));
         return;
     }
@@ -375,7 +450,7 @@ void add_answers(InkDocument& document, const Book& book) {
             const auto x = margin + (placement % columns) * (width + gutter) + (width - side) / 2;
             const auto y = margin + (placement / columns) * (height + gutter) + (height - side - 6) / 2;
             const auto& puzzle = puzzles[item]->puzzle;
-            draw_sudoku(answer, {x, y, side, side, 0}, style, puzzle.format, puzzle.solution, {}, item + 1);
+            draw_sudoku(answer, {x, y, side, side, 0}, style, puzzle, puzzle.solution, {}, item + 1);
         }
         document.pages.push_back(std::move(answer));
     }

@@ -182,7 +182,11 @@ BUREAU_CAGE_LEFT,Remaining,Осталось
 BUREAU_SET,Set {number},Комплект {number}
 BUREAU_ACCEPTED,PROJECT ACCEPTED,ПРОЕКТ ПРИНЯТ
 BUREAU_PROTOCOL,Project acceptance record,Протокол приёмки проекта
-BUREAU_LEGACY,Classic attempt,Классическая попытка
+BUREAU_LEGACY,Archived Classic,Архивная классика
+BUREAU_ARCHIVE_SHORT,Archive,Архив
+BUREAU_ARCHIVED_BEST,Archived Classic · {points} pts,Архивная классика · {points} очк.
+BUREAU_ARCHIVED_COUNT,Missions with archived Classic results · {count},Миссии с архивной классикой · {count}
+BUREAU_RANKING_CURRENT,Rankings use current mission rules. Archived Classic results are in the Player Journal.,Рейтинг учитывает действующие правила миссий. Архивная классика доступна в Дневнике игрока.
 CHAPTER_NEON,Neon,Неон
 CHAPTER_SPACE,Space,Космос
 CHAPTER_GATE,Earn {points} points in {chapter} to unlock.,Наберите {points} очков в главе «{chapter}» для открытия.

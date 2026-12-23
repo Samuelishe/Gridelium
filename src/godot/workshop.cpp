@@ -15,6 +15,9 @@
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/line_edit.hpp>
 #include <godot_cpp/classes/option_button.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/style_box_flat.hpp>
+#include <godot_cpp/classes/theme.hpp>
 #include <godot_cpp/classes/theme_db.hpp>
 #include <godot_cpp/classes/v_box_container.hpp>
 #include <godot_cpp/classes/viewport.hpp>
@@ -70,6 +73,82 @@ std::uint64_t workshop_seed() {
 }
 
 } // namespace
+
+bool GrideliumApp::workshop_screen() const {
+    return screen == Screen::WorkshopHome || screen == Screen::Workshop || screen == Screen::BookEdit
+        || screen == Screen::BookPreview || screen == Screen::BookLibrary;
+}
+
+void GrideliumApp::draw_workshop_panel(const Rect2& rect, bool stage) {
+    if (rect.size.x <= 0 || rect.size.y <= 0) {
+        return;
+    }
+    const bool bureau = uses_bureau_ui();
+    const auto dark = bureau ? Color{"0c2437"} : Color{"44231a"};
+    const auto rim = bureau ? Color{"8096a5"} : Color{"bd8c4b"};
+    const auto fill = stage ? dark : bureau ? Color{"0b1c28"} : Color{"eddbb6"};
+    draw_rect(Rect2(rect.position + Vector2(3, 4), rect.size), Color(0, 0, 0, 0.53f));
+    draw_rect(rect, fill);
+    if (stage) {
+        const auto& texture = workshop_textures[bureau ? 1 : 2];
+        if (texture.is_valid()) {
+            const auto size = texture->get_size();
+            const auto clip = rect.size / std::max(rect.size.x / size.x, rect.size.y / size.y);
+            draw_texture_rect_region(texture, rect, Rect2((size - clip) * 0.5f, clip), Color(1, 1, 1, 0.72f));
+        }
+    }
+    draw_rect(rect, rim, false, 2);
+    draw_rect(rect.grow(-4), rim.darkened(0.25f), false, 1);
+    for (const auto& offset : {Vector2(6, 6), Vector2(rect.size.x - 6, 6),
+                               Vector2(6, rect.size.y - 6), rect.size - Vector2(6, 6)}) {
+        draw_circle(rect.position + offset, 2.5f, rim);
+        if (bureau && stage) {
+            const auto center = rect.position + offset;
+            draw_line(center - Vector2(4, 0), center + Vector2(4, 0), rim.lightened(0.25f), 1);
+            draw_line(center - Vector2(0, 4), center + Vector2(0, 4), rim.lightened(0.25f), 1);
+        }
+    }
+}
+
+void GrideliumApp::draw_workshop_chrome() {
+    constexpr std::array paths{"walnut.png", "drafting_table.png", "leather.png"};
+    for (std::size_t index = 0; index < paths.size(); ++index) {
+        if (workshop_textures[index].is_null()) {
+            workshop_textures[index] = ResourceLoader::get_singleton()->load(
+                String("res://art/workshop/") + paths[index], "Texture2D");
+        }
+    }
+    const bool bureau = uses_bureau_ui();
+    const auto size = get_size();
+    const auto& background = workshop_textures[bureau ? 1 : 0];
+    draw_rect(Rect2({}, size), bureau ? Color{"0a1722"} : Color{"2e180e"});
+    if (background.is_valid()) {
+        const auto native = background->get_size();
+        const auto extent = native * std::max(size.x / native.x, size.y / native.y);
+        draw_texture_rect(background, Rect2((size - extent) * 0.5f, extent), false);
+    }
+
+    const Rect2 header(12, 9, size.x - 24, 58);
+    const auto metal = bureau ? Color{"8197a6"} : Color{"bc8b48"};
+    draw_rect(header, bureau ? Color{"102432"} : Color{"311b12"});
+    draw_rect(header, metal, false, 2);
+    draw_line({116, 19}, {116, 57}, metal, 1);
+    if (screen == Screen::BookEdit) {
+        book_editor.draw_chrome();
+        return;
+    }
+    const char* title = screen == Screen::Workshop ? "WORK_QUICK" : screen == Screen::BookPreview ? "WORK_PREVIEW"
+        : screen == Screen::BookLibrary ? "WORK_LIBRARY" : "WORKSHOP";
+    const auto face = bureau ? bureau_font(true) : ui_theme->get_default_font();
+    classic_fitted_text(bureau ? text(title).to_upper() : text(title), Rect2(132, 9, size.x - 156, 58),
+                        32, Color{"fff0d4"}, face, HORIZONTAL_ALIGNMENT_LEFT);
+    if (form_frame) {
+        draw_workshop_panel(form_frame->get_rect().grow(9), false);
+    }
+    if (print_preview_controls) {
+        draw_workshop_panel(print_preview_controls->get_rect().grow(6), true);
+    }
+}
 
 bool GrideliumApp::handle_workshop_command(Command command) {
     switch (command) {
@@ -144,15 +223,19 @@ void GrideliumApp::quick_print_form() {
     quick_count_option = options(counts, "WORK_PUZZLES_COUNT");
     for (const auto count : puzzle_counts) quick_count_option->add_item(String::num_int64(count));
     quick_count_option->select(std::ranges::find(puzzle_counts, quick_options.per_page) - puzzle_counts.begin());
-    difficulty_option = options(column, "DIFFICULTY");
+    quick_type_option = options(column, "PUZZLE_TYPE", true);
+    quick_type_option->add_item(puzzle_type_name(PuzzleType::Classic));
+    quick_type_option->add_item(puzzle_type_name(PuzzleType::Killer));
+    quick_type_option->select(static_cast<int>(quick_options.type));
+    difficulty_option = options(column, "DIFFICULTY", true);
     for (int index = 0; index < 3; ++index) difficulty_option->add_item(difficulty_name(static_cast<Difficulty>(index)));
     difficulty_option->add_item(text("WORK_MIXED"));
     difficulty_option->select(quick_options.difficulty ? static_cast<int>(*quick_options.difficulty) : 3);
-    quick_style_option = options(column, "WORK_STYLE");
+    quick_style_option = options(column, "WORK_STYLE", true);
     for (const auto* key : style_keys) quick_style_option->add_item(text(key));
     quick_style_option->select(static_cast<int>(quick_options.style));
 
-    quick_format_option = options(column, "PUZZLE_FORMAT");
+    quick_format_option = options(column, "PUZZLE_FORMAT", true);
     for (const auto format : formats) quick_format_option->add_item(format_label(format));
     quick_format_option->select(std::ranges::find(formats, quick_options.format) - formats.begin());
     quick_layout_warning = label(column, "", 14, true);
@@ -194,7 +277,7 @@ void GrideliumApp::quick_print_form() {
     const auto changed = callable_mp(this, &GrideliumApp::queue_quick_book).unbind(1);
     quick_pages_field->connect("text_changed", changed);
     seed_field->connect("text_changed", changed);
-    for (auto* choice : {quick_count_option, difficulty_option, quick_style_option, quick_format_option, quick_orientation_option}) {
+    for (auto* choice : {quick_count_option, quick_type_option, difficulty_option, quick_style_option, quick_format_option, quick_orientation_option}) {
         choice->connect("item_selected", changed);
     }
     queue_quick_book();
@@ -218,19 +301,26 @@ void GrideliumApp::request_quick_book(bool replace) {
     auto seed = unsigned_number(input_code);
     auto difficulty = difficulty_option->get_selected();
     auto format_index = quick_format_option->get_selected();
+    auto type = static_cast<PuzzleType>(quick_type_option->get_selected());
     if (const auto encoded = parse_puzzle_code(utf8(input_code))) {
         const auto encoded_format = static_cast<int>(std::ranges::find(formats, encoded->format) - formats.begin());
         const auto encoded_difficulty = static_cast<int>(encoded->difficulty);
-        if (input_code != workshop_code || (format_index == encoded_format && difficulty == encoded_difficulty)) {
+        if (input_code != workshop_code || (format_index == encoded_format && difficulty == encoded_difficulty && type == encoded->type)) {
             seed = encoded->seed;
             format_index = encoded_format;
             difficulty = encoded_difficulty;
-            quick_format_option->select(format_index);
+            type = encoded->type;
+            quick_type_option->select(static_cast<int>(type));
             difficulty_option->select(difficulty);
         } else {
             seed_field->set_text("");
         }
     }
+    if (type == PuzzleType::Killer) {
+        format_index = 0;
+    }
+    quick_format_option->select(format_index);
+    quick_format_option->set_disabled(type == PuzzleType::Killer);
     workshop_code = seed_field->get_text().strip_edges();
     if (workshop_code.is_empty()) {
         seed = replace || quick_options.seed == 0 ? workshop_seed() : quick_options.seed;
@@ -248,7 +338,7 @@ void GrideliumApp::request_quick_book(bool replace) {
     quick_options = {static_cast<std::size_t>(*count), puzzle_counts.at(quick_count_option->get_selected()),
         difficulty < 3 ? std::optional{static_cast<Difficulty>(difficulty)} : std::nullopt,
         static_cast<book::Style>(quick_style_option->get_selected()),
-        static_cast<book::Orientation>(quick_orientation_option->get_selected()), *seed, formats.at(format_index)};
+        static_cast<book::Orientation>(quick_orientation_option->get_selected()), *seed, formats.at(format_index), type};
     if (quick_job && quick_job->options != quick_options) {
         quick_job->worker.request_stop();
     }
@@ -266,6 +356,7 @@ void GrideliumApp::request_quick_book(bool replace) {
 void GrideliumApp::start_quick_book() {
     quick_update_due.reset();
     const bool same_tasks = applied_quick_options && applied_quick_options->format == quick_options.format
+        && applied_quick_options->type == quick_options.type
         && applied_quick_options->difficulty == quick_options.difficulty && applied_quick_options->seed == quick_options.seed;
     const bool reuse = same_tasks && !quick_replace;
     auto previous = quick_book && (reuse || quick_replace) ? *quick_book : book::make_book();
@@ -545,13 +636,13 @@ void GrideliumApp::change_print_sides(int index) {
 }
 
 void GrideliumApp::build_print_preview_controls() {
-    auto* sides = options(column, "WORK_SIDES");
+    auto* sides = options(column, "WORK_SIDES", true);
     for (const auto* key : {"WORK_SIMPLEX", "WORK_LONG_EDGE", "WORK_SHORT_EDGE"}) {
         sides->add_item(text(key));
     }
     sides->select(print_sides);
     sides->connect("item_selected", callable_mp(this, &GrideliumApp::change_print_sides));
-    print_scope_option = options(column, "WORK_PRINT_SCOPE");
+    print_scope_option = options(column, "WORK_PRINT_SCOPE", true);
     for (const auto* key : {"WORK_AS_PREVIEW", "WORK_TASKS_ONLY", "WORK_ANSWERS_ONLY"}) {
         print_scope_option->add_item(text(key));
     }
@@ -613,10 +704,13 @@ void GrideliumApp::build_print_preview_controls() {
     footer->add_child(print_page_field);
     footer->move_child(print_page_field, 0);
     print_page_count = memnew(Label);
+    print_page_count->add_theme_color_override("font_color", Color{"fff0d4"});
     print_page_count->set_custom_minimum_size({45, 0});
     footer->add_child(print_page_count);
     footer->move_child(print_page_count, 1);
     print_side_label = memnew(Label);
+    print_side_label->add_theme_color_override("font_color", Color{"fff0d4"});
+    print_side_label->add_theme_font_size_override("font_size", 18);
     print_side_label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
     print_preview_controls->add_child(print_side_label);
     form_frame->connect("resized", callable_mp(this, &GrideliumApp::layout_print_preview));
@@ -816,7 +910,7 @@ void GrideliumApp::draw_workshop() {
             }
         }
         if (spread && first + index == print_page) {
-            canvas.draw_rect(page, Color{"d5a66c"}, false, 2);
+            canvas.draw_rect(page, uses_bureau_ui() ? Color{"95c2dc"} : Color{"d5a66c"}, false, 2);
         }
         position.x += size.x + gutter;
     }

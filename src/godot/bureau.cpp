@@ -35,19 +35,23 @@ Rect2 fit(const Rect2& box, const Ref<Texture2D>& image) {
 
 } // namespace
 
-bool GrideliumApp::uses_bureau_ui() const {
-    if (screen == Screen::Rankings && ranking_from_mission) {
-        return campaign::chapters()[static_cast<std::size_t>(ranking_chapter)].theme == campaign::Theme::Blueprint;
+campaign::Theme GrideliumApp::ui_theme_context() const {
+    if (screen == Screen::Rankings) {
+        return ranking_theme;
     }
     if (screen == Screen::Mission || screen == Screen::Missions) {
         const auto* chapter = campaign::find_chapter(selected_chapter_id);
-        return chapter && chapter->theme == campaign::Theme::Blueprint;
+        return chapter ? chapter->theme : shell_theme;
     }
     if ((screen == Screen::Victory || screen == Screen::Pause) && !playing_mission_id.empty()) {
         const auto* chapter = campaign::chapter_for(playing_mission_id);
-        return chapter && chapter->theme == campaign::Theme::Blueprint;
+        return chapter ? chapter->theme : shell_theme;
     }
-    return shell_theme == campaign::Theme::Blueprint;
+    return shell_theme;
+}
+
+bool GrideliumApp::uses_bureau_ui() const {
+    return ui_theme_context() == campaign::Theme::Blueprint;
 }
 
 bool GrideliumApp::uses_bureau_board() const {
@@ -288,6 +292,9 @@ void GrideliumApp::draw_bureau_map() {
     bureau_header(chapter_name(campaign::Theme::Blueprint), 435, 575);
     say(number(view.completed) + " / " + number(view.tiles.size()) + "   " + text("CLASSIC_MISSIONS_CLEARED"), 1014, 15, 218, 49, 27, paper);
     say(number(view.points) + " / " + number(view.maximum) + "   " + text("CLASSIC_CHAPTER_POINTS"), 1238, 15, 300, 49, 25, paper);
+    if (view.archived) {
+        say(text("BUREAU_ARCHIVED_COUNT").replace("{count}", number(view.archived)), 1004, 68, 539, 32, 23, paper);
+    }
     for (int row = 0; row < 4; ++row) {
         const auto box = p.rect(143, 223 + row * 170, 159, 54);
         draw_rect(box, brass, false, 1.6f * p.scale);
@@ -315,12 +322,19 @@ void GrideliumApp::draw_bureau_map() {
             if (medal.is_valid()) draw_texture_rect(medal, fit(label(0.70f, 0.16f, 0.23f, 0.30f), medal), false);
             classic_fitted_text(number(*tile.best), label(0.51f, 0.74f, 0.39f, 0.15f), p.font(24), ink, bureau_font(true));
         }
+        if (tile.archived_points) {
+            classic_fitted_text(text("BUREAU_ARCHIVE_SHORT"), label(0.10f, 0.74f, 0.44f, 0.15f),
+                p.font(19), ink, bureau_font(true));
+        }
         if (tile.active) draw_circle(label(0.84f, 0.54f, 0, 0).position, 7 * p.scale, Color{"168d9f"}, true, -1, true);
     }
     say(mission_name(picked.mission->number), 1180, 187, 384, 88, 58, ink);
     say(text(picked.active ? "MISSION_IN_PROGRESS" : picked.best ? "CLASSIC_MISSION_COMPLETED" :
         picked.available ? "MISSION_AVAILABLE" : "MISSION_LOCKED"), 1184, 286, 375, 48, 34, ink);
-    say(puzzle_type_name(PuzzleType::Killer), 1184, 343, 375, 58, 32, ink);
+    say(puzzle_type_name(PuzzleType::Killer), 1184, 343, 375, 45, 32, ink);
+    if (picked.archived_points) {
+        say(text("BUREAU_ARCHIVED_BEST").replace("{points}", number(*picked.archived_points)), 1184, 387, 375, 34, 23, ink);
+    }
     if (picked.available) {
         bureau_drawing(p.rect(1252, 417, 230, 139), false);
         if (picked.best) say(text("MISSION_BEST").replace("{points}", number(*picked.best)), 1195, 547, 354, 50, 26, ink);
@@ -347,9 +361,13 @@ void GrideliumApp::draw_bureau_preparation() {
     } else {
         say(text("PREPARATION_NO_RESULT"), 132, 552, 346, 58, 28, ink);
     }
+    if (v.archived_points) {
+        say(text("BUREAU_ARCHIVED_BEST").replace("{points}", number(*v.archived_points)), 128, 659, 353, 32, 23, ink);
+    }
     if (v.saved_preset) {
         say(text("MISSION_SAVED_PRESET").replace("{preset}", campaign_preset_name(*v.saved_preset)), 128, 695, 353, 40, 27, ink);
-        say(puzzle_type_name(v.saved_type) + String::utf8(" · ") + v.saved_time, 128, 740, 353, 38, 24, ink);
+        const auto saved_rules = v.saved_type == PuzzleType::Classic ? text("BUREAU_LEGACY") : puzzle_type_name(v.saved_type);
+        say(saved_rules + String::utf8(" · ") + v.saved_time, 128, 740, 353, 38, 24, ink);
     }
     say(text("PREPARATION_TITLE"), 584, 145, 885, 68, 57, paper);
     for (std::size_t index = 0; index < v.cards.size(); ++index) {

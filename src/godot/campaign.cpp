@@ -156,6 +156,7 @@ bool GrideliumApp::handle_campaign_command(Command command) {
         break;
     case Command::Rankings:
         ranking_from_mission = false;
+        ranking_theme = shell_theme;
         ranking_scope = ranking_chapter = ranking_mission = ranking_preset = 0;
         show(Screen::Rankings);
         break;
@@ -174,6 +175,7 @@ bool GrideliumApp::handle_campaign_command(Command command) {
             break;
         }
         ranking_from_mission = true;
+        ranking_theme = found_chapter->theme;
         ranking_return = screen;
         ranking_scope = 2;
         ranking_chapter = static_cast<int>(found_chapter - chapters.begin());
@@ -570,8 +572,7 @@ void GrideliumApp::rankings_form() {
             ranking_errors.push_back(player.name);
         }
     }
-    const auto& context = campaign::chapters()[static_cast<std::size_t>(ranking_chapter)];
-    if (!ranking_from_mission || context.id == "classic" || context.theme == campaign::Theme::Blueprint) {
+    if (!ranking_from_mission || ranking_theme == campaign::Theme::Classic || ranking_theme == campaign::Theme::Blueprint) {
         classic_record_book_form();
         return;
     }

@@ -131,7 +131,8 @@ public:
     std::expected<std::optional<ActiveAttempt>, std::error_code> load_attempt() const;
     std::expected<std::optional<ActiveAttempt>, std::error_code> load_attempt(std::string_view id) const;
     std::expected<std::string, std::error_code> start_attempt(const SessionSnapshot& snapshot);
-    std::expected<void, std::error_code> save_attempt(std::string_view id, const SessionSnapshot& snapshot);
+    std::expected<void, std::error_code> save_attempt(std::string_view id, const SessionSnapshot& snapshot,
+                                                     const Session* verified = nullptr);
     std::expected<void, std::error_code> finish_attempt(std::string_view id, const SessionSnapshot& snapshot,
                                                        std::int64_t completed_unix_ms);
     std::expected<std::vector<AttemptResult>, std::error_code> history() const;
@@ -143,7 +144,7 @@ public:
     std::expected<std::string, std::error_code> campaign_start(std::string_view mission_id, campaign::Preset preset,
         const SessionSnapshot& snapshot, campaign::ContentAccess access = campaign::ContentAccess::Progression);
     std::expected<void, std::error_code> campaign_save(std::string_view mission_id, std::string_view attempt_id,
-                                                      const SessionSnapshot& snapshot);
+                                                      const SessionSnapshot& snapshot, const Session* verified = nullptr);
     std::expected<campaign::Record, std::error_code> campaign_finish(std::string_view mission_id,
         std::string_view attempt_id, const SessionSnapshot& snapshot, std::int64_t completed_unix_ms);
 

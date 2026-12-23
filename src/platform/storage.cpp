@@ -301,7 +301,7 @@ bool solved(const SessionSnapshot& snapshot) {
     return true;
 }
 
-std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
+std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view record, const Session* verified) {
     int version = 0;
     const auto payload = decode("PLAY", record, &version, 3);
     if (!payload) {
@@ -408,11 +408,15 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
     if (!complete(input) || solved(snapshot)) {
         return failure(corrupted);
     }
-    data.session = Session::restore(std::move(snapshot));
+    data.session = Session::restore(std::move(snapshot), verified);
     if (!data.session) {
         return failure(corrupted);
     }
     return data;
+}
+
+std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
+    return parse_play_with_puzzle(record, nullptr);
 }
 
 std::string write_play(const std::optional<ResultSummary>& result, const SessionSnapshot* snapshot) {
@@ -518,8 +522,8 @@ std::string platform::encode_snapshot(const SessionSnapshot& snapshot) {
     return write_play(std::nullopt, &snapshot);
 }
 
-std::expected<Session, std::error_code> platform::decode_snapshot(std::string_view record) {
-    auto parsed = parse_play(record);
+std::expected<Session, std::error_code> platform::decode_snapshot(std::string_view record, const Session* verified) {
+    auto parsed = parse_play_with_puzzle(record, verified);
     if (!parsed) {
         return std::unexpected(parsed.error());
     }

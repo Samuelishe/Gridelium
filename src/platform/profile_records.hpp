@@ -77,9 +77,6 @@ inline std::filesystem::path backup_path(std::filesystem::path path) {
 }
 
 template<class Record>
-using Parser = std::expected<Record, std::error_code>(*)(std::string_view);
-
-template<class Record>
 std::expected<Record, std::error_code> newest(std::expected<Record, std::error_code> primary,
                                               std::expected<Record, std::error_code> backup) {
     if (!primary && primary.error() == std::errc::protocol_not_supported) {
@@ -97,8 +94,8 @@ std::expected<Record, std::error_code> newest(std::expected<Record, std::error_c
     return primary;
 }
 
-template<class Record>
-std::expected<Record, std::error_code> latest(const std::filesystem::path& path, Parser<Record> parse) {
+template<class Parser>
+auto latest(const std::filesystem::path& path, Parser parse) {
     return newest(platform::read_record(path).and_then(parse),
                   platform::read_record(backup_path(path)).and_then(parse));
 }

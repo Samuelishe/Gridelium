@@ -9,6 +9,8 @@
 #include <godot_cpp/classes/file_dialog.hpp>
 #include <godot_cpp/classes/h_box_container.hpp>
 #include <godot_cpp/classes/input.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/system_font.hpp>
 #include <godot_cpp/classes/label.hpp>
 #include <godot_cpp/classes/line_edit.hpp>
 #include <godot_cpp/classes/option_button.hpp>
@@ -30,6 +32,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <iterator>
 #include <random>
@@ -142,6 +145,13 @@ String GrideliumApp::difficulty_name(Difficulty difficulty) const {
 }
 
 void GrideliumApp::create_theme() {
+    const auto context = ui_theme_context();
+    const bool workshop = workshop_screen();
+    if (ui_theme.is_valid() && controls_theme == context && controls_in_workshop == workshop) {
+        return;
+    }
+    controls_theme = context;
+    controls_in_workshop = workshop;
     ui_theme.instantiate();
     ui_theme->set_default_font_size(20);
     for (const auto& control : {StringName("Button"), StringName("OptionButton"), StringName("CheckButton")}) {
@@ -220,10 +230,10 @@ void GrideliumApp::create_theme() {
     ui_theme->set_type_variation("ActiveTab", "Button");
     ui_theme->set_stylebox("normal", "ActiveTab", tab_selected);
     ui_theme->set_stylebox("hover", "ActiveTab", tab_selected);
-    if (shell_theme != campaign::Theme::Classic) {
-        const bool bureau = shell_theme == campaign::Theme::Blueprint;
-        const auto base = bureau ? Color{"15283e"} : shell_theme == campaign::Theme::Neon ? Color{"341a42"} : Color{"202142"};
-        const auto edge = bureau ? Color{"739ab4"} : shell_theme == campaign::Theme::Neon ? Color{"dc86c8"} : Color{"9e9cd5"};
+    if (context != campaign::Theme::Classic) {
+        const bool bureau = context == campaign::Theme::Blueprint;
+        const auto base = bureau ? Color{"15283e"} : context == campaign::Theme::Neon ? Color{"341a42"} : Color{"202142"};
+        const auto edge = bureau ? Color{"739ab4"} : context == campaign::Theme::Neon ? Color{"dc86c8"} : Color{"9e9cd5"};
         if (bureau) {
             ui_theme->set_default_font(bureau_font());
         }
@@ -259,7 +269,115 @@ void GrideliumApp::create_theme() {
         ui_theme->set_stylebox("scroll", "VScrollBar", scroll_style(base.darkened(0.31f)));
         ui_theme->set_stylebox("grabber", "VScrollBar", scroll_style(edge));
     }
+    if (workshop) {
+        style_workshop_controls();
+    }
     set_theme(ui_theme);
+}
+
+void GrideliumApp::style_workshop_controls() {
+    const bool bureau = uses_bureau_ui();
+    const Color face = bureau ? Color{"213c4c"} : Color{"f4e5c6"};
+    const Color edge = bureau ? Color{"748a99"} : Color{"92704a"};
+    const Color glyph = bureau ? Color{"fff4db"} : Color{"382416"};
+    const Color inactive = bureau ? Color{"a0afba"} : Color{"71573c"};
+    const Color field_face = bureau ? Color{"102433"} : Color{"fff3da"};
+    Ref<SystemFont> serif;
+    if (!bureau) {
+        serif.instantiate();
+        serif->set_font_names(PackedStringArray({"Georgia", "Cambria", "Times New Roman"}));
+        ui_theme->set_default_font(serif);
+    }
+    ui_theme->set_default_font_size(16);
+    const auto focus = style(Color(0, 0, 0, 0), bureau ? Color{"9adcf8"} : Color{"7d4a19"}, 2);
+    focus->set_expand_margin_all(-2);
+    for (const auto* control : {"Button", "CompactButton", "OptionButton", "LineEdit", "TextEdit", "PopupMenu"}) {
+        const bool entry = StringName(control) == StringName("LineEdit") || StringName(control) == StringName("TextEdit");
+        const Color surface = entry ? field_face : face;
+        const auto border_box = [&](Color fill, Color rim) {
+            auto box = style(fill, rim);
+            box->set_corner_radius_all(bureau ? 5 : 7);
+            box->set_content_margin(SIDE_LEFT, 8);
+            box->set_content_margin(SIDE_RIGHT, 8);
+            box->set_content_margin(SIDE_TOP, 4);
+            box->set_content_margin(SIDE_BOTTOM, 4);
+            return box;
+        };
+        const auto normal = border_box(surface, edge);
+        const auto hover = border_box(surface.lightened(0.13f), edge.lightened(0.14f));
+        const auto pressed = border_box(surface.darkened(0.10f), edge);
+        const auto disabled = border_box(surface.lerp(edge, 0.25f), edge.darkened(0.12f));
+        ui_theme->set_stylebox("normal", control, normal);
+        ui_theme->set_stylebox("panel", control, normal);
+        ui_theme->set_stylebox("hover", control, hover);
+        ui_theme->set_stylebox("pressed", control, pressed);
+        ui_theme->set_stylebox("hover_pressed", control, pressed);
+        ui_theme->set_stylebox("disabled", control, disabled);
+        ui_theme->set_stylebox("read_only", control, disabled);
+        ui_theme->set_stylebox("focus", control, focus);
+        for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color",
+                                  "font_hover_pressed_color", "caret_color"}) {
+            ui_theme->set_color(state, control, glyph);
+        }
+        for (const auto* state : {"font_disabled_color", "font_uneditable_color", "font_placeholder_color"}) {
+            ui_theme->set_color(state, control, inactive);
+        }
+        if (entry) {
+            ui_theme->set_color("selection_color", control, bureau ? Color{"32566a"} : Color{"d0ae76"});
+            ui_theme->set_color("font_selected_color", control, glyph);
+        }
+    }
+    ui_theme->set_constant("modulate_arrow", "OptionButton", 1);
+    ui_theme->set_color("font_color", "Label", glyph);
+    ui_theme->set_color("font_color", "TooltipLabel", glyph);
+    ui_theme->set_stylebox("panel", "TooltipPanel", style(face, edge));
+    ui_theme->set_stylebox("focus", "CheckButton", focus);
+    ui_theme->set_constant("h_separation", "CheckButton", 5);
+    for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"}) {
+        ui_theme->set_color(state, "CheckButton", glyph);
+    }
+    ui_theme->set_color("font_disabled_color", "CheckButton", inactive);
+    ui_theme->set_stylebox("hover", "CheckButton", style(Color(edge.r, edge.g, edge.b, 0.13f), Color(0, 0, 0, 0), 0));
+    ui_theme->set_stylebox("hover_pressed", "CheckButton", ui_theme->get_stylebox("hover", "CheckButton"));
+    const Color track = bureau ? Color{"0d1e2b"} : Color{"b8a182"};
+    const Color on = bureau ? Color{"38748a"} : Color{"416144"};
+    for (int index = 0; index < 4; ++index) {
+        const bool checked = index % 2 == 0;
+        const bool disabled = index >= 2;
+        const auto image = Image::create_empty(38, 22, false, Image::FORMAT_RGBA8);
+        image->fill(Color(0, 0, 0, 0));
+        const Color knob = disabled ? inactive : Color{"fff1cf"};
+        for (int y = 1; y < 21; ++y) {
+            for (int x = 1; x < 37; ++x) {
+                const float ty = y - 10.5f;
+                const float tx = x - std::clamp(x, 11, 26);
+                const float radius = std::sqrt(tx * tx + ty * ty);
+                const float kx = x - (checked ? 26.0f : 11.0f);
+                if (radius <= 9.5f) {
+                    const Color fill = radius >= 8.5f ? edge : checked && !disabled ? on : track;
+                    image->set_pixel(x, y, kx * kx + ty * ty < 45.0f ? knob : fill);
+                }
+            }
+        }
+        constexpr std::array states{"checked", "unchecked", "checked_disabled", "unchecked_disabled"};
+        ui_theme->set_icon(states[index], "CheckButton", ImageTexture::create_from_image(image));
+    }
+    for (const auto* control : {"VScrollBar", "HScrollBar"}) {
+        ui_theme->set_stylebox("scroll", control, scroll_style(track));
+        ui_theme->set_stylebox("grabber", control, scroll_style(edge));
+        ui_theme->set_stylebox("grabber_highlight", control, scroll_style(edge.lightened(0.18f)));
+        ui_theme->set_stylebox("grabber_pressed", control, scroll_style(edge.lightened(0.32f)));
+    }
+    ui_theme->set_type_variation("WorkshopPrimary", "Button");
+    const Color accent = bureau ? Color{"e9d9b8"} : Color{"29432f"};
+    for (const auto& [state, tint] : std::array<std::pair<const char*, Color>, 3>{
+             std::pair{"normal", accent}, {"hover", accent.lightened(0.13f)}, {"pressed", accent.darkened(0.12f)}}) {
+        ui_theme->set_stylebox(state, "WorkshopPrimary", style(tint, edge, 2));
+    }
+    const Color accent_text = bureau ? Color{"11283b"} : Color{"fff0ce"};
+    for (const auto* state : {"font_color", "font_hover_color", "font_pressed_color", "font_focus_color"}) {
+        ui_theme->set_color(state, "WorkshopPrimary", accent_text);
+    }
 }
 
 void GrideliumApp::_ready() {
@@ -429,7 +547,7 @@ VBoxContainer* GrideliumApp::new_column(float width, bool fixed_actions) {
     form_width = width;
     auto* result = memnew(VBoxContainer);
     result->set_h_size_flags(Control::SIZE_EXPAND_FILL);
-    result->add_theme_constant_override("separation", 8);
+    result->add_theme_constant_override("separation", workshop_screen() ? 4 : 8);
     scroll->add_child(result);
     form_actions = nullptr;
     if (fixed_actions) {
@@ -475,11 +593,12 @@ void GrideliumApp::layout_changed() {
     const auto window = get_size();
     const bool paper = screen == Screen::Workshop || screen == Screen::BookPreview;
     const float scale = std::clamp(window.y / 720.0f, 0.92f, 1.22f);
-    const float width = std::min(form_width * scale, paper ? window.x * 0.44f : window.x - 100.0f);
-    const float left = paper ? std::clamp(window.x * 0.043f, 24.0f, 54.0f) :
+    const float width = paper ? std::clamp(window.x * 0.33f, 336.0f, 500.0f)
+        : std::min(form_width * scale, window.x - 100.0f);
+    const float left = paper ? 25.0f :
         std::max(24.0f, (window.x - width) * 0.5f);
-    constexpr float header = 110.0f;
-    const float available_height = std::max(100.0f, window.y - header - 26.0f);
+    const float header = paper ? 84.0f : 110.0f;
+    const float available_height = std::max(100.0f, window.y - header - 25.0f);
     const float actions = form_actions ? form_actions->get_combined_minimum_size().y + 10.0f : 0.0f;
     const float content = std::max(column->get_combined_minimum_size().y + actions + 12.0f,
         screen == Screen::Settings ? 360.0f * scale : 96.0f);
@@ -497,7 +616,9 @@ Label* GrideliumApp::label(VBoxContainer* parent, const String& title, int size,
     auto* node = memnew(Label);
     node->set_text(title);
     node->add_theme_font_size_override("font_size", size);
-    node->add_theme_color_override("font_color", subdued ? quiet : paper);
+    if (!workshop_screen()) {
+        node->add_theme_color_override("font_color", subdued ? quiet : paper);
+    }
     node->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
     parent->add_child(node);
     return node;
@@ -506,10 +627,12 @@ Label* GrideliumApp::label(VBoxContainer* parent, const String& title, int size,
 Button* GrideliumApp::action_button(Control* parent, const char* key, bool primary) {
     auto* node = memnew(Button);
     node->set_text(text(key));
-    node->set_custom_minimum_size(Vector2(0, 43));
+    node->set_custom_minimum_size(Vector2(0, workshop_screen() ? 36 : 43));
     node->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
-    if (primary) {
+    if (primary && workshop_screen()) {
+        node->set_theme_type_variation("WorkshopPrimary");
+    } else if (primary) {
         const bool bureau = uses_bureau_ui();
         if (bureau) {
             node->add_theme_stylebox_override("normal", bureau_control_style(BureauFinish::Nickel));
@@ -536,16 +659,31 @@ Button* GrideliumApp::button(Control* parent, const char* key, Command command, 
     return node;
 }
 
-OptionButton* GrideliumApp::options(VBoxContainer* parent, const char* caption) {
+OptionButton* GrideliumApp::options(VBoxContainer* parent, const char* caption, bool inline_label) {
     const auto title = text(caption);
-    label(parent, title, 15, true);
+    Control* target = parent;
+    if (inline_label) {
+        auto* row = memnew(HBoxContainer);
+        row->add_theme_constant_override("separation", 8);
+        parent->add_child(row);
+        auto* name = memnew(Label);
+        name->set_text(title);
+        name->set_custom_minimum_size({110, 0});
+        name->add_theme_font_size_override("font_size", 14);
+        name->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+        row->add_child(name);
+        target = row;
+    } else {
+        label(parent, title, 15, true);
+    }
     auto* node = memnew(OptionButton);
     node->set_accessibility_name(title);
     node->set_fit_to_longest_item(false);
     node->set_clip_text(true);
-    node->set_custom_minimum_size(Vector2(0, 40));
+    node->set_custom_minimum_size(Vector2(0, workshop_screen() ? 32 : 40));
+    node->set_h_size_flags(Control::SIZE_EXPAND_FILL);
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
-    parent->add_child(node);
+    target->add_child(node);
     return node;
 }
 
@@ -553,7 +691,7 @@ CheckButton* GrideliumApp::toggle(VBoxContainer* parent, const char* key, bool c
     auto* node = memnew(CheckButton);
     node->set_text(text(key));
     node->set_pressed_no_signal(checked);
-    node->set_custom_minimum_size(Vector2(0, 36));
+    node->set_custom_minimum_size(Vector2(0, workshop_screen() ? 27 : 36));
     node->set_default_cursor_shape(Control::CURSOR_POINTING_HAND);
     parent->add_child(node);
     return node;
@@ -566,7 +704,7 @@ LineEdit* GrideliumApp::field(VBoxContainer* parent, const char* caption, const 
     node->set_accessibility_name(title);
     node->set_max_length(max_size);
     node->set_text(value);
-    node->set_custom_minimum_size(Vector2(0, 37));
+    node->set_custom_minimum_size(Vector2(0, workshop_screen() ? 31 : 37));
     parent->add_child(node);
     return node;
 }
@@ -612,6 +750,7 @@ void GrideliumApp::show(Screen next) {
     hover_value = 0;
     keyboard_value = 0;
     screen = next;
+    create_theme();
     if (board_clip) {
         board_clip->set_visible(screen == Screen::Game);
     }
@@ -1120,9 +1259,6 @@ void GrideliumApp::start_puzzle() {
     effect_until_ms = 0;
     incorrect_until_ms = 0;
     resume();
-    if (!player_store->save_player_preferences(player_preferences_data)) {
-        notify_message("SAVE_ERROR");
-    }
 }
 
 void GrideliumApp::request_mission(bool continue_existing) {
@@ -1275,7 +1411,7 @@ bool GrideliumApp::persist() {
     }
     if (!playing_mission_id.empty()) {
         if (!session->won()) {
-            if (auto saved = player_store->campaign_save(playing_mission_id, attempt_id, snapshot); !saved) {
+            if (auto saved = player_store->campaign_save(playing_mission_id, attempt_id, snapshot, &*session); !saved) {
                 UtilityFunctions::print("[Gridelium] campaign_save ", saved.error().category().name(), " ", saved.error().value());
                 notify_message("SAVE_ERROR");
                 return false;
@@ -1305,7 +1441,7 @@ bool GrideliumApp::persist() {
     }
     const auto written = session->won()
         ? player_store->finish_attempt(attempt_id, snapshot, *completion_time_ms)
-        : player_store->save_attempt(attempt_id, snapshot);
+        : player_store->save_attempt(attempt_id, snapshot, &*session);
     if (!written) {
         notify_message("SAVE_ERROR");
         return false;

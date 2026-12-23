@@ -128,7 +128,9 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
         const auto& group = chapter.groups[row];
         for (std::size_t col = 0; col < group.missions.size(); ++col) {
             const auto& mission = group.missions[col];
-            const auto* record = progress.best(mission.id);
+            const auto type = campaign::puzzle_type(mission.rules);
+            const auto* record = progress.best(mission.id, {}, type);
+            const auto* archived = type == PuzzleType::Killer ? progress.best(mission.id, {}, PuzzleType::Classic) : nullptr;
             const bool active = data.active_attempts.contains(mission.id);
             const bool available = progress.unlocked(mission.id);
             String requirement;
@@ -144,6 +146,12 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
                                     record ? "CLASSIC_MISSION_COMPLETED" : "MISSION_AVAILABLE");
             if (record) {
                 description += ". " + text("MISSION_BEST").replace("{points}", String::num_int64(record->points));
+            }
+            if (archived) {
+                description += ". " + text("BUREAU_ARCHIVED_BEST").replace("{points}", String::num_int64(archived->points));
+                ++view.archived;
+            }
+            if (record || archived) {
                 ++view.completed;
             }
             tile->set_accessibility_description(description);
@@ -152,7 +160,8 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
             tile->connect("pressed", callable_mp(this, &GrideliumApp::select_classic_mission).bind(index));
             view.tiles.push_back({&mission, tile, static_cast<int>(row), static_cast<int>(col),
                 static_cast<int>(group.missions.size()), available, active,
-                record ? std::optional{record->points} : std::nullopt, requirement});
+                record ? std::optional{record->points} : std::nullopt,
+                archived ? std::optional{archived->points} : std::nullopt, requirement});
         }
     }
     const auto selected_tile = std::ranges::find_if(view.tiles, [&](const ClassicMissionTile& tile) {

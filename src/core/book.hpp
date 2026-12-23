@@ -159,6 +159,7 @@ struct QuickOptions {
     Orientation orientation = Orientation::Portrait;
     std::uint64_t seed = 0;
     Format format = Format::Classic;
+    PuzzleType type = PuzzleType::Classic;
     bool operator==(const QuickOptions&) const = default;
 };
 
@@ -254,7 +255,8 @@ void prune_images(Book& book);
 [[nodiscard]] double quick_cell_mm(const QuickOptions& options);
 [[nodiscard]] double recommended_cell_mm(Format format);
 [[nodiscard]] std::optional<Puzzle> generate_unique(const Book& book, Difficulty difficulty, std::uint64_t seed,
-                                                   std::stop_token stop = {}, Format format = Format::Classic);
+                                                   std::stop_token stop = {}, Format format = Format::Classic,
+                                                   PuzzleType type = PuzzleType::Classic);
 [[nodiscard]] std::optional<Book> regenerate(const Book& book, const RegenScope& scope, std::uint64_t seed,
                                              std::stop_token stop = {}, const Progress& progress = {});
 [[nodiscard]] std::vector<PuzzleNumber> number_puzzles(const Book& book);

@@ -149,6 +149,7 @@ private:
     struct ClassicPreparationView {
         const campaign::Mission* mission = nullptr;
         std::optional<campaign::Record> best;
+        std::optional<int> archived_points;
         std::optional<campaign::Preset> saved_preset;
         PuzzleType saved_type = PuzzleType::Classic;
         godot::String saved_time;
@@ -180,6 +181,7 @@ private:
         int maximum = 0;
         int cleared = 0;
         int missions = 0;
+        int archived = 0;
         std::size_t attempts = 0;
         std::array<int, 4> medals{};
         const campaign::Record* best = nullptr;
@@ -194,7 +196,7 @@ private:
         std::array<int, 4> medals{};
         std::array<int, 3> distribution{};
         campaign::Progress progress;
-        std::map<std::string, std::size_t, std::less<>> mission_attempts;
+        std::map<std::pair<std::string, PuzzleType>, std::size_t> mission_attempts;
         std::vector<JournalChapter> chapters;
         std::size_t chapter = 0;
         std::size_t current_chapter = 0;
@@ -224,6 +226,7 @@ private:
         bool available;
         bool active;
         std::optional<int> best;
+        std::optional<int> archived_points;
         godot::String requirement;
         float hover = 0;
         float pressed = 0;
@@ -231,6 +234,7 @@ private:
     struct ClassicMapView {
         std::vector<ClassicMissionTile> tiles;
         int completed = 0;
+        int archived = 0;
         int points = 0;
         int maximum = 0;
         std::size_t selected = 0;
@@ -437,7 +441,7 @@ private:
     godot::Label* label(godot::VBoxContainer* parent, const godot::String& name, int size, bool subdued = false);
     godot::Button* button(godot::Control* parent, const char* key, Command command, bool primary = false);
     godot::Button* action_button(godot::Control* parent, const char* key, bool primary);
-    godot::OptionButton* options(godot::VBoxContainer* parent, const char* caption);
+    godot::OptionButton* options(godot::VBoxContainer* parent, const char* caption, bool inline_label = false);
     godot::CheckButton* toggle(godot::VBoxContainer* parent, const char* key, bool checked);
     godot::LineEdit* field(godot::VBoxContainer* parent, const char* caption, const godot::String& value, int max_size);
     void setup_form();
@@ -445,6 +449,12 @@ private:
     void create_theme();
 
     void draw_background();
+    campaign::Theme ui_theme_context() const;
+    bool workshop_screen() const;
+    void draw_workshop_chrome();
+    void draw_workshop_panel(const godot::Rect2& rect, bool stage);
+    void style_workshop_controls();
+    std::array<godot::Ref<godot::Texture2D>, 3> workshop_textures;
     void draw_board();
     void draw_grid();
     [[nodiscard]] bool uses_classic_presentation() const;
@@ -556,6 +566,7 @@ private:
     int ranking_mission = 0;
     int ranking_preset = 0;
     bool ranking_from_mission = false;
+    campaign::Theme ranking_theme = campaign::Theme::Classic;
     Screen ranking_return = Screen::Mission;
     godot::VBoxContainer* ranking_body = nullptr;
     godot::OptionButton* ranking_mission_option = nullptr;
@@ -606,6 +617,8 @@ private:
     godot::String workshop_code;
 
     godot::Ref<godot::Theme> ui_theme;
+    campaign::Theme controls_theme = campaign::Theme::Classic;
+    bool controls_in_workshop = false;
     godot::Ref<godot::Font> display_font;
     godot::Ref<godot::Texture2D> menu_art;
     godot::Ref<godot::Texture2D> menu_mark;
@@ -656,6 +669,7 @@ private:
     godot::Label* print_side_label = nullptr;
     godot::OptionButton* print_scope_option = nullptr;
     godot::OptionButton* quick_count_option = nullptr;
+    godot::OptionButton* quick_type_option = nullptr;
     godot::OptionButton* quick_format_option = nullptr;
     godot::OptionButton* quick_style_option = nullptr;
     godot::OptionButton* quick_orientation_option = nullptr;

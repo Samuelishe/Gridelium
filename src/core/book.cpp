@@ -23,7 +23,28 @@ struct GridOrder {
     }
 };
 
-using Grids = std::set<Grid, GridOrder>;
+using PuzzleKeys = std::set<Grid, GridOrder>;
+
+Grid puzzle_key(const Puzzle& puzzle) {
+    auto key = puzzle.givens;
+    if (puzzle.type == PuzzleType::Killer) {
+        // Номер первой клетки и сумма кодируют область независимо от порядка клеток.
+        key.resize(3 * cell_count);
+        for (const auto& cage : puzzle.cages) {
+            if (cage.cells.empty()) {
+                continue;
+            }
+            const int anchor = *std::ranges::min_element(cage.cells);
+            for (const int cell : cage.cells) {
+                if (cell >= 0 && cell < cell_count) {
+                    key[cell_count + cell] = static_cast<std::uint8_t>(anchor);
+                    key[2 * cell_count + cell] = static_cast<std::uint8_t>(cage.sum);
+                }
+            }
+        }
+    }
+    return key;
+}
 constexpr double tolerance = 1e-8;
 
 template<class Enum>
@@ -85,7 +106,7 @@ bool valid_geometry(const Geometry& geometry) {
 bool valid_sudoku(const Sudoku& sudoku, bool verify_uniqueness) {
     const auto& puzzle = sudoku.puzzle;
     const auto& style = sudoku.style;
-    if (puzzle.type != PuzzleType::Classic || sudoku.generation != puzzle.generation
+    if (sudoku.generation != puzzle.generation
         || !valid_puzzle(puzzle, verify_uniqueness)
         || !in_range(style.border_mm, 0.03, 5) || !in_range(style.block_mm, 0.03, 5)
         || !in_range(style.line_mm, 0.03, 5) || !gray(style.line_gray) || !gray(style.fill_gray)
@@ -172,24 +193,24 @@ Geometry normalized(const Book& book, const ObjectData& data, Geometry geometry,
     return geometry;
 }
 
-Grids present_grids(const Book& book) {
-    Grids present;
+PuzzleKeys present_puzzles(const Book& book) {
+    PuzzleKeys present;
     for (const auto& page : book.pages) {
         for (const auto& object : page.objects) {
             if (const auto* sudoku = std::get_if<Sudoku>(&object.data)) {
-                present.insert(sudoku->puzzle.givens);
+                present.insert(puzzle_key(sudoku->puzzle));
             }
         }
     }
     return present;
 }
 
-std::optional<Puzzle> next_puzzle(Grids& present, Format format, Difficulty difficulty,
+std::optional<Puzzle> next_puzzle(PuzzleKeys& present, PuzzleType type, Format format, Difficulty difficulty,
                                   std::uint64_t& seed, std::stop_token stop) {
     constexpr int attempts = 32;
     for (int trial = 0; trial < attempts && !stop.stop_requested(); ++trial) {
-        auto puzzle = generate(format, difficulty, seed++, stop);
-        if (puzzle && !stop.stop_requested() && present.insert(puzzle->givens).second) {
+        auto puzzle = generate(type, format, difficulty, seed++, stop);
+        if (puzzle && !stop.stop_requested() && present.insert(puzzle_key(*puzzle)).second) {
             return puzzle;
         }
     }
@@ -294,7 +315,7 @@ bool valid_book(const Book& book, bool verify_uniqueness) {
         }
         resource_bytes += image->gray_alpha.size();
     }
-    Grids verified;
+    PuzzleKeys verified;
     for (const auto& page : book.pages) {
         if (!record_id(page.id) || !is_value(page.background, Background::Border) || !gray(page.background_strength)) {
             return false;
@@ -305,7 +326,7 @@ bool valid_book(const Book& book, bool verify_uniqueness) {
             const auto family = group(object.data);
             const auto* sudoku = std::get_if<Sudoku>(&object.data);
             if (!record_id(object.id) || ++count[family] > quota[family]
-                || !valid_object(book, object, verify_uniqueness && sudoku && verified.insert(sudoku->puzzle.givens).second)) {
+                || !valid_object(book, object, verify_uniqueness && sudoku && verified.insert(puzzle_key(sudoku->puzzle)).second)) {
                 return false;
             }
         }
@@ -540,9 +561,9 @@ void prune_images(Book& book) {
 }
 
 std::optional<Puzzle> generate_unique(const Book& book, Difficulty difficulty, std::uint64_t seed,
-                                       std::stop_token stop, Format format) {
-    auto grids = present_grids(book);
-    return next_puzzle(grids, format, difficulty, seed, stop);
+                                       std::stop_token stop, Format format, PuzzleType type) {
+    auto present = present_puzzles(book);
+    return next_puzzle(present, type, format, difficulty, seed, stop);
 }
 
 std::optional<Book> make_quick(const QuickOptions& options, std::stop_token stop, const Progress& progress) {
@@ -561,7 +582,9 @@ std::optional<Book> update_quick(const QuickOptions& options, const Book& previo
                                  std::stop_token stop, const Progress& progress) {
     constexpr std::array layouts{1, 2, 4, 6};
     if (options.pages == 0 || options.pages > limits::pages || std::ranges::find(layouts, options.per_page) == layouts.end()
-        || !valid_format(options.format) || !is_value(options.style, Style::Soft)
+        || !valid_format(options.format) || !is_value(options.type, PuzzleType::Killer)
+        || (options.type == PuzzleType::Killer && options.format != Format::Classic)
+        || !is_value(options.style, Style::Soft)
         || !is_value(options.orientation, Orientation::Landscape)
         || (options.difficulty && !is_value(*options.difficulty, Difficulty::Hard))) {
         return {};
@@ -569,14 +592,15 @@ std::optional<Book> update_quick(const QuickOptions& options, const Book& previo
     constexpr std::array mixed{Difficulty::Easy, Difficulty::Medium, Difficulty::Hard};
     Book result = make_book();
     result.orientation = options.orientation;
-    auto grids = present_grids(previous);
+    auto present = present_puzzles(previous);
     std::vector<const Sudoku*> preserved;
     if (reuse) {
         for (const auto& page : previous.pages) {
             for (const auto& object : page.objects) {
                 if (const auto* sudoku = std::get_if<Sudoku>(&object.data)) {
                     const auto difficulty = options.difficulty.value_or(mixed[preserved.size() % mixed.size()]);
-                    if (sudoku->puzzle.format != options.format || sudoku->puzzle.difficulty != difficulty) {
+                    if (sudoku->puzzle.type != options.type || sudoku->puzzle.format != options.format
+                        || sudoku->puzzle.difficulty != difficulty) {
                         return {};
                     }
                     preserved.push_back(sudoku);
@@ -604,11 +628,14 @@ std::optional<Book> update_quick(const QuickOptions& options, const Book& previo
                 puzzle = preserved[done]->puzzle;
                 seed = puzzle->seed + 1;
             } else {
-                puzzle = next_puzzle(grids, options.format, options.difficulty.value_or(mixed[done % mixed.size()]),
+                puzzle = next_puzzle(present, options.type, options.format, options.difficulty.value_or(mixed[done % mixed.size()]),
                                      seed, stop);
             }
-            const auto generation = generation_for(options.format);
-            if (!puzzle || !add_object(result, id, template_geometry(options.orientation, options.per_page, placement),
+            if (!puzzle) {
+                return {};
+            }
+            const auto generation = puzzle->generation;
+            if (!add_object(result, id, template_geometry(options.orientation, options.per_page, placement),
                                           Sudoku{std::move(*puzzle), generation, style_for(options.style), {}})) {
                 return {};
             }
@@ -644,13 +671,13 @@ std::optional<Book> regenerate(const Book& book, const RegenScope& scope, std::u
         return {};
     }
     // Оставляем в наборе и предыдущие задачи: повтор операции не возвращает старую раскладку.
-    auto grids = present_grids(book);
+    auto present = present_puzzles(book);
     if (progress) {
         progress(0, tasks.size());
     }
     for (std::size_t index = 0; index < tasks.size(); ++index) {
         auto& sudoku = *tasks[index];
-        auto puzzle = next_puzzle(grids, sudoku.puzzle.format, sudoku.puzzle.difficulty, seed, stop);
+        auto puzzle = next_puzzle(present, sudoku.puzzle.type, sudoku.puzzle.format, sudoku.puzzle.difficulty, seed, stop);
         if (!puzzle) {
             return {};
         }

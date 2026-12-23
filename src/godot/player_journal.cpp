@@ -219,7 +219,7 @@ void GrideliumApp::load_journal_overview(std::span<const campaign::Record> recor
         if (!known_attempts.insert(record.attempt_id).second) {
             continue;
         }
-        ++view.mission_attempts[record.mission_id];
+        ++view.mission_attempts[{record.mission_id, record.type}];
         combined.push_back({{}, record.difficulty, AssistPreset::Custom, record.assist, record.checks_used,
             record.reveals_used, record.elapsed_ms, record.completed_unix_ms, record.type});
         recent.push_back({record.completed_unix_ms, &record, nullptr});
@@ -243,16 +243,23 @@ void GrideliumApp::load_journal_overview(std::span<const campaign::Record> recor
         for (const auto& group : chapter.groups) {
             for (const auto& mission : group.missions) {
                 ++tally.missions;
+                const auto type = campaign::puzzle_type(mission.rules);
+                if (type == PuzzleType::Killer && view.progress.best(mission.id, {}, PuzzleType::Classic)) {
+                    ++tally.archived;
+                }
+                if (const auto found = view.mission_attempts.find({mission.id, type}); found != view.mission_attempts.end()) {
+                    tally.attempts += found->second;
+                }
+                if (const auto* best = view.progress.best(mission.id, {}, type);
+                    best && (!tally.best || campaign::better_record(*best, *tally.best))) {
+                    tally.best = best;
+                }
                 if (const auto* record = view.progress.best(mission.id)) {
                     ++tally.cleared;
                     tally.points += record->points;
-                    tally.attempts += view.mission_attempts.at(mission.id);
                     const auto medal = static_cast<std::size_t>(campaign::medal_for_points(record->points));
                     ++tally.medals[medal];
                     ++view.medals[medal];
-                    if (!tally.best || campaign::better_record(*record, *tally.best)) {
-                        tally.best = record;
-                    }
                 }
             }
         }
@@ -332,18 +339,26 @@ void GrideliumApp::refresh_journal() {
             const auto& chapter = campaign::chapters()[view.chapter];
             for (const auto& group : chapter.groups) {
                 for (const auto& mission : group.missions) {
-                    const auto* best = view.progress.best(mission.id);
+                    const auto type = campaign::puzzle_type(mission.rules);
+                    const auto* best = view.progress.best(mission.id, {}, type);
                     const auto name = mission_name(mission.number);
-                    if (best) {
-                        const auto caption = chapter.theme == campaign::Theme::Blueprint && best->type == PuzzleType::Classic ?
-                            name + String::utf8(" · ") + text("BUREAU_LEGACY") : name;
-                        view.rows.push_back({{caption, number(view.mission_attempts.at(mission.id)), campaign_preset_name(best->preset),
-                            duration(best->elapsed_ms), number(best->points)}, campaign::medal_for_points(best->points), caption,
+                    const auto add_result = [&](const campaign::Record& result, const String& caption) {
+                        const auto count = view.mission_attempts.at({mission.id, result.type});
+                        view.rows.push_back({{caption, number(count), campaign_preset_name(result.preset),
+                            duration(result.elapsed_ms), number(result.points)}, campaign::medal_for_points(result.points), caption,
                             chapter.theme});
+                    };
+                    if (best) {
+                        add_result(*best, name);
                     } else {
                         const auto access = content_access() == campaign::ContentAccess::AllContent || view.progress.unlocked(mission.id);
                         const auto status = text(access ? "MISSION_AVAILABLE" : "MISSION_LOCKED");
                         view.rows.push_back({{name + String::utf8(" · ") + status, {}, {}, {}, {}}, {}, {}});
+                    }
+                    if (type == PuzzleType::Killer) {
+                        if (const auto* archived = view.progress.best(mission.id, {}, PuzzleType::Classic)) {
+                            add_result(*archived, name + String::utf8(" · ") + text("BUREAU_LEGACY"));
+                        }
                     }
                 }
             }
@@ -649,6 +664,12 @@ void GrideliumApp::draw_player_journal() {
                     achievement += String::utf8(" · ");
                 }
                 achievement += text("JOURNAL_THEME_EARNED");
+            }
+            if (tally.archived) {
+                if (!achievement.is_empty()) {
+                    achievement += String::utf8(" · ");
+                }
+                achievement += text("BUREAU_ARCHIVED_COUNT").replace("{count}", number(tally.archived));
             }
             say(achievement, 640, 622, 790, 24, 20, quiet, classic_italic, HORIZONTAL_ALIGNMENT_LEFT);
         }

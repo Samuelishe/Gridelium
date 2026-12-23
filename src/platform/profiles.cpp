@@ -313,7 +313,7 @@ std::string write_registry(const Registry& registry) {
     return platform::pack_record("PROFILES", output.str());
 }
 
-std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
+std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string_view raw, const Session* verified) {
     int schema = 0;
     const auto payload = platform::unpack_record("PLAYER", raw, &schema, 3);
     if (!payload) {
@@ -331,9 +331,6 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
         return failure(corrupted);
     }
     player.preferences.format = static_cast<Format>(format);
-    if (!valid_player(player.preferences)) {
-        return failure(corrupted);
-    }
     std::unordered_set<std::string> ids;
     if (active) {
         std::string id;
@@ -341,7 +338,7 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
         if (!(input >> id >> std::quoted(encoded)) || !valid_id(id)) {
             return failure(corrupted);
         }
-        auto session = platform::decode_snapshot(encoded);
+        auto session = platform::decode_snapshot(encoded, verified);
         if (!session) {
             return std::unexpected(session.error());
         }
@@ -349,11 +346,17 @@ std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
             (schema < 3 && session->state().puzzle.type == PuzzleType::Killer)) {
             return failure(corrupted);
         }
+        // В старой записи мог сохраниться прежний тип рядом с новым большим форматом.
+        const auto& puzzle = session->state().puzzle;
+        if (player.preferences.type == PuzzleType::Killer && player.preferences.format != Format::Classic
+            && puzzle.type == PuzzleType::Classic && puzzle.format == player.preferences.format) {
+            player.preferences.type = puzzle.type;
+        }
         ids.insert(id);
         player.attempt.emplace(ActiveAttempt{std::move(id), std::move(*session)});
     }
     std::size_t count = 0;
-    if (!number(input, count) || count > payload->size() / 32) {
+    if (!valid_player(player.preferences) || !number(input, count) || count > payload->size() / 32) {
         return failure(corrupted);
     }
     for (std::size_t index = 0; index < count; ++index) {
@@ -402,12 +405,16 @@ std::filesystem::path player_file(const std::filesystem::path& root, std::string
     return root / "profiles" / id / "player.gsv";
 }
 
+std::expected<PlayerRecord, std::error_code> read_player(std::string_view raw) {
+    return read_player_with_puzzle(raw, nullptr);
+}
+
 std::expected<PlayerRecord, std::error_code> find_player(const std::filesystem::path& root, const Registry& registry,
-                                                        std::string_view id) {
+                                                        std::string_view id, const Session* verified = nullptr) {
     if (!known_profile(registry, id)) {
         return failure(missing);
     }
-    return latest(player_file(root, id), read_player);
+    return latest(player_file(root, id), [verified](std::string_view raw) { return read_player_with_puzzle(raw, verified); });
 }
 
 void clear_deleted(const std::filesystem::path& root, const Registry& registry) {
@@ -485,6 +492,7 @@ bool recover_legacy_profiles(const std::filesystem::path& root, Registry& regist
 
 void assign_last_game(PlayerPreferences& preferences, const SessionSnapshot& snapshot) {
     preferences.format = snapshot.puzzle.format;
+    preferences.type = snapshot.puzzle.type;
     preferences.difficulty = snapshot.puzzle.difficulty;
     preferences.preset = snapshot.preset;
     preferences.assist = snapshot.assist;
@@ -842,12 +850,12 @@ std::expected<std::string, std::error_code> Profiles::start_attempt(const Sessio
     return *id;
 }
 
-std::expected<void, std::error_code> Profiles::save_attempt(std::string_view id, const SessionSnapshot& snapshot) {
-    auto restored = Session::restore(snapshot);
-    if (!restored || snapshot.history.size() > platform::max_session_history) {
+std::expected<void, std::error_code> Profiles::save_attempt(std::string_view id, const SessionSnapshot& snapshot,
+                                                           const Session* verified) {
+    if (snapshot.history.size() > platform::max_session_history) {
         return failure(std::errc::invalid_argument);
     }
-    const auto previous = find_player(root(), state_->registry, active_id());
+    const auto previous = find_player(root(), state_->registry, active_id(), verified);
     if (!previous) {
         return std::unexpected(previous.error());
     }
@@ -855,6 +863,10 @@ std::expected<void, std::error_code> Profiles::save_attempt(std::string_view id,
         || previous->attempt->session.state().puzzle != snapshot.puzzle
         || previous->attempt->session.state().assist != snapshot.assist
         || previous->attempt->session.state().preset != snapshot.preset) {
+        return failure(std::errc::invalid_argument);
+    }
+    auto restored = Session::restore(snapshot, &previous->attempt->session);
+    if (!restored) {
         return failure(std::errc::invalid_argument);
     }
     auto updated = *previous;
