@@ -3,6 +3,7 @@
 #include "platform/book_output.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -129,3 +130,42 @@ TEST_CASE("R5 large-format multi-page PDF and grayscale decoration thumbnails") 
     }
 #endif
 }
+
+#ifdef _WIN32
+TEST_CASE("print glyph outlines are centered in their physical boxes") {
+    const Scratch scratch;
+    book::InkPage page{{210, 297}, {}};
+    page.drawings.emplace_back(book::InkText{"1", {14, 8}, 48, 16, 0, 0,
+        book::Typeface::Serif, book::Alignment::Center, 30, true});
+    page.drawings.emplace_back(book::InkText{"16", {76, 57}, 52, 16, 0, 0,
+        book::Typeface::Sans, book::Alignment::Center, 34, true});
+    const auto image = book::rasterize(page, 840);
+    REQUIRE(image);
+    const auto check_center = [&](int left, int top, int width, int height) {
+        int min_x = left + width, max_x = left, min_y = top + height, max_y = top;
+        for (int y = top; y < top + height; ++y) {
+            for (int x = left; x < left + width; ++x) {
+                const auto pixel = (y * image->width + x) * 4;
+                if (image->rgba[pixel] < 100) {
+                    min_x = std::min(min_x, x);
+                    max_x = std::max(max_x, x);
+                    min_y = std::min(min_y, y);
+                    max_y = std::max(max_y, y);
+                }
+            }
+        }
+        REQUIRE(max_x > min_x);
+        REQUIRE(max_y > min_y);
+        CHECK(std::abs((min_x + max_x + 1) / 2.0 - (left + width / 2.0)) <= 2.0);
+        CHECK(std::abs((min_y + max_y + 1) / 2.0 - (top + height / 2.0)) <= 2.0);
+    };
+    check_center(56, 32, 192, 120);
+    check_center(304, 228, 208, 136);
+    const auto target = scratch.path / "centered.pdf";
+    REQUIRE(book::export_pdf({{page}}, target));
+    const auto pdf = read(target);
+    CHECK(pdf.find("/ActualText <FEFF0031>") != std::string::npos);
+    CHECK(pdf.find("/ActualText <FEFF00310036>") != std::string::npos);
+    CHECK(pdf.find("/Subtype /Image") == std::string::npos);
+}
+#endif

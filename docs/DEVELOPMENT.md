@@ -40,6 +40,25 @@ Bootstrap продолжает загрузки из `.local/downloads/*.partial
 
 Обычный запуск использует [корень приложения](PLAYER_DATA.md#профили-и-хранение). Изоляцию данных для нативной проверки задаёт [сценарий проверки](TEST_EXECUTION.md#доказательства-r2).
 
+## Нативный осмотр по экрану
+
+```powershell
+.\scripts\gridelium-inspect.ps1 -Action List
+.\scripts\gridelium-inspect.ps1 -Action Capture -Theme neon -Screen map -Mission 10 -Fixture populated -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Inspect -Screen board -Mission 7 -Camera orbit -Language en -Resolution 964x541
+.\scripts\gridelium-inspect.ps1 -Action Test -Case navigation -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Test -Case camera-zoom-clamp -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Test -Case board-drag-swap -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Test -Case printing-glyph-centering
+.\scripts\test-native.ps1 -List
+```
+
+`Capture` сохраняет PNG клиентской области. `Inspect` добавляет снимок видимых элементов UI Automation и состояние приложения. `-Click`, `-Key` и `-Hover` позволяют предъявить конкретное состояние реальным вводом. Для меню языка указывай видимые локализованные имена кнопок. `-Screen` принимает один экран или список. Без `-UsePackage` используется локальный Godot и собранное расширение. `-UsePackage` проверяет экспорт.
+
+Инструмент создаёт новый изолированный DEV-каталог для каждого процесса и сохраняет журналы, фикстуры и снимки в `.local/inspect/` или `-OutputDirectory`. После сигнала готовности инструмент сверяет открытый экран по ответу на F10. Для трёхмерного поля он ждёт отрисовку игрового viewport, для быстрой печати актуальный предпросмотр. При сбое остаются журнал движка, диагностический файл в DEV-каталоге и, если окно доступно, снимок. Инструмент завершает запущенный процесс и применяет тайм-ауты ожидания.
+
+Рабочий стол Windows должен вмещать запрошенную клиентскую область. На рабочем столе 1920×1080 осмотр этого размера использует исключительный полноэкранный режим и проверяет размер клиентской области. Прямые переходы проверяют состояние экрана. Проверка `navigation` проверяет реальным вводом переход от меню через выбор главы и миссии к подготовке. Проверка `printing-glyph-centering` запускает один сценарий из цели `gridelium_platform_tests`. Для выборочной пересборки используй `cmake --build --preset windows --target gridelium_platform_tests` после штатной конфигурации.
+
 ## DEV-режим
 
 Для ручного просмотра контента запусти экспортированную игру из корня проекта в PowerShell 7:

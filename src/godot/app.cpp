@@ -402,7 +402,7 @@ void GrideliumApp::_ready() {
     auto* os = OS::get_singleton();
     const auto arguments = os->get_cmdline_user_args();
     dev_mode = arguments.has("--dev");
-    const bool isolate_requested = dev_mode && arguments.has("--isolated-data");
+    const bool isolate_requested = arguments.has("--isolated-data");
     if (dev_mode) {
         get_window()->set_title("Gridelium [DEV]");
         if (root && !isolate_requested) {
@@ -422,6 +422,9 @@ void GrideliumApp::_ready() {
             root = std::unexpected(std::make_error_code(std::errc::invalid_argument));
         }
     }
+    std::error_code inspect_error;
+    const bool inspect_fresh = root && isolate_requested &&
+        !std::filesystem::exists(*root / "profiles.gsv", inspect_error) && !inspect_error;
     if (!root) {
         load_error = "DATA_ERROR";
     } else if (auto opened = Profiles::open(*root)) {
@@ -454,7 +457,20 @@ void GrideliumApp::_ready() {
     }
     audio = memnew(AudioStreamPlayer);
     add_child(audio);
-    if (!isolate_requested || !arguments.has("--preview-bureau-victory") || load_error || !preview_bureau_victory()) {
+    bool inspected = false;
+    if (inspect_fresh && !load_error && dev_mode) {
+        if (arguments.has("--inspect-exclusive")) {
+            get_window()->set_mode(Window::MODE_EXCLUSIVE_FULLSCREEN);
+        }
+        // Нативное окно может получить фокус позже _ready().
+        if (arguments.has("--inspect-screen=board") || arguments.has("--inspect-screen=pause")) {
+            pending_inspection = arguments;
+        } else {
+            inspected = open_inspection(arguments);
+        }
+    }
+    if (!inspected && (!dev_mode || !isolate_requested || !arguments.has("--preview-bureau-victory") ||
+        load_error || !preview_bureau_victory())) {
         show(player_store && !player_store->active_id().empty() && !load_error ? Screen::Menu : Screen::Profiles);
     }
     if (settings.display != DisplayMode::Windowed || settings.width != 1280 || settings.height != 720) {
@@ -490,6 +506,10 @@ void GrideliumApp::_notification(int what) {
 }
 
 void GrideliumApp::_process(double delta) {
+    if (!pending_inspection.is_empty() && get_window()->has_focus()) {
+        auto arguments = std::exchange(pending_inspection, {});
+        open_inspection(arguments);
+    }
     if (pause_ui_pending) {
         present_pause();
     }
@@ -607,7 +627,8 @@ void GrideliumApp::layout_changed() {
     const float scale = std::clamp(window.y / 720.0f, 0.92f, 1.22f);
     const float width = paper ? std::clamp(window.x * 0.33f, 336.0f, 500.0f)
         : std::min(form_width * scale, window.x - 100.0f);
-    const float left = paper ? 25.0f :
+    const bool neon_side = uses_neon_ui() && !paper && screen != Screen::Settings && width < window.x * 0.72f;
+    const float left = paper ? 25.0f : neon_side ? std::max(34.0f, window.x * 0.12f) :
         std::max(24.0f, (window.x - width) * 0.5f);
     const float header = paper ? 84.0f : 110.0f;
     const float available_height = std::max(100.0f, window.y - header - 25.0f);
@@ -812,7 +833,9 @@ void GrideliumApp::show(Screen next) {
         }
         if (tutorial_playing || !playing_mission_id.empty()) {
             auto* leave = button(column, "LEAVE_ATTEMPT", Command::CampaignMap);
-            leave->set_h_size_flags(Control::SIZE_SHRINK_BEGIN);
+            if (!uses_neon_ui()) {
+                leave->set_h_size_flags(Control::SIZE_SHRINK_BEGIN);
+            }
         }
         break;
     case Screen::Victory: {
@@ -934,7 +957,7 @@ String GrideliumApp::puzzle_type_name(PuzzleType type) const {
 }
 
 void GrideliumApp::settings_form() {
-    column = new_column(760, true);
+    column = new_column(uses_neon_ui() ? 855 : 760, true);
     auto* tabs = memnew(HBoxContainer);
     tabs->add_theme_constant_override("separation", 6);
     column->add_child(tabs);

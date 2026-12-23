@@ -225,7 +225,7 @@ void GrideliumApp::_draw() {
     if (workshop_screen()) return;
     if (screen == Screen::Pause || screen == Screen::Victory) {
         if (uses_neon_ui() && form_frame) {
-            draw_neon_panel(form_frame->get_rect().grow(15), Color{"170e2b"}, Color{"a14ddb"});
+            draw_neon_form(nullptr);
         }
         return;
     }
@@ -253,7 +253,8 @@ void GrideliumApp::_draw() {
     }
     const float title_y = form_frame ? std::max(15.0f, form_frame->get_position().y - 70.0f) : 15.0f;
     if (uses_neon_ui() && form_frame) {
-        draw_neon_panel(form_frame->get_rect().grow(12), Color{"130d23"}, Color{"743aa4"});
+        draw_neon_form(heading);
+        return;
     }
     draw_centered(text(heading), Rect2(130, title_y, std::max(1.0f, get_size().x - 260), 58), 37, cream);
 }
@@ -1073,6 +1074,9 @@ int GrideliumApp::value_at(int cell, Vector2 cursor) const {
 }
 
 void GrideliumApp::_input(const Ref<InputEvent>& event) {
+    if (inspect_input(event)) {
+        return;
+    }
     if (confirmation) {
         handle_confirmation_input(event);
         return;

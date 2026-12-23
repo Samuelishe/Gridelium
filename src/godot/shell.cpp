@@ -161,32 +161,35 @@ void GrideliumApp::layout_menu() {
         const auto face = ui_theme->get_default_font();
         menu_title->hide();
         greeting->add_theme_font_override("font", face);
-        greeting->add_theme_font_size_override("font_size", p.font(29));
-        greeting->add_theme_color_override("font_color", Color{"e1c6ef"});
+        greeting->add_theme_font_size_override("font_size", p.font(27));
+        greeting->add_theme_color_override("font_color", Color{"c9b9d7"});
         player_link->add_theme_font_override("font", face);
-        player_link->add_theme_font_size_override("font_size", p.font(29));
+        player_link->add_theme_font_size_override("font_size", p.font(27));
         for (const auto* color : {"font_color", "font_hover_color", "font_focus_color", "font_pressed_color"}) {
-            player_link->add_theme_color_override(color, Color{"77f3ff"});
+            player_link->add_theme_color_override(color, Color{"a5dfeb"});
         }
-        const float greeting_width = face->get_string_size(greeting->get_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, p.font(29)).x;
-        const auto base = p.rect(972, 185, 560, 55);
-        const auto left = base.position.x;
-        place_classic_paper_control(greeting, Rect2(left, base.position.y, greeting_width + 8 * p.scale, base.size.y));
-        place_classic_paper_control(player_link, Rect2(left + greeting_width + 8 * p.scale, base.position.y,
-            base.size.x - greeting_width - 8 * p.scale, base.size.y));
+        const float greet = face->get_string_size(greeting->get_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, p.font(27)).x;
+        const auto base = p.rect(102, 211, 455, 48);
+        place_classic_paper_control(greeting, Rect2(base.position, Vector2(greet + 7 * p.scale, base.size.y)));
+        place_classic_paper_control(player_link, Rect2(base.position + Vector2(greet + 7 * p.scale, 0),
+            Vector2(base.size.x - greet - 7 * p.scale, base.size.y)));
         player_link->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
         for (std::size_t index = 0; index < menu_items.size(); ++index) {
             auto* item = menu_items[index];
-            item->add_theme_font_size_override("font_size", p.font(34));
+            item->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+            item->add_theme_font_size_override("font_size", p.font(33));
             item->set_custom_minimum_size({0, 0});
-            place_classic_paper_control(item, p.rect(104, 155 + 111 * index, 615, 94));
+            place_classic_paper_control(item, p.rect(109, 303 + 82 * index, 449, index == 0 ? 76 : 66));
         }
         for (auto* item : {menu_rankings, menu_statistics}) {
-            item->add_theme_font_size_override("font_size", p.font(26));
+            const auto text_width = face->get_string_size(item->get_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, p.font(23)).x;
+            const float available = 216 * p.scale - 33;
+            const int font_size = static_cast<int>(p.font(23) * std::min(1.0f, available / std::max(1.0f, text_width)));
+            item->add_theme_font_size_override("font_size", font_size);
             item->set_custom_minimum_size({0, 0});
         }
-        place_classic_paper_control(menu_rankings, p.rect(104, 760, 295, 66));
-        place_classic_paper_control(menu_statistics, p.rect(421, 760, 298, 66));
+        place_classic_paper_control(menu_rankings, p.rect(109, 752, 216, 64));
+        place_classic_paper_control(menu_statistics, p.rect(342, 752, 216, 64));
         queue_redraw();
         return;
     }
@@ -255,20 +258,17 @@ void GrideliumApp::layout_menu() {
 void GrideliumApp::draw_menu() {
     if (uses_neon_ui()) {
         const auto p = classic_paper_layout();
-        const auto chip = p.rect(261, 48, 300, 62);
-        draw_neon_panel(chip, Color{"201034"}, Color{"ac50ec"});
-        classic_fitted_text(chapter_name(campaign::Theme::Neon).to_upper(), chip.grow(-7), p.font(38),
-            Color{"fff4ff"}, ui_theme->get_default_font());
-        Ref<SystemFont> logo;
-        logo.instantiate();
-        logo->set_font_names(PackedStringArray({"Bahnschrift", "Segoe UI", "Arial"}));
-        logo->set_font_weight(800);
-        logo->set_font_italic(true);
-        const auto title = p.rect(797, 60, 802, 121);
-        classic_fitted_text(text("GAME_TITLE"), Rect2(title.position + Vector2(0, 3) * p.scale, title.size),
-            p.font(99), Color{"a14ceb"}, logo);
-        classic_fitted_text(text("GAME_TITLE"), title, p.font(99), Color{"fff1ff"}, logo);
-        draw_neon_hero(p.rect(762, 246, 880, 596));
+        draw_neon_illustration(p.rect(567, 107, 1119, 746));
+        if (neon_wordmark.is_null()) {
+            neon_wordmark = art("neon/wordmark.svg");
+        }
+        if (neon_wordmark.is_valid()) {
+            draw_texture_rect(neon_wordmark, p.rect(96, 66, 507, 91), false);
+        }
+        classic_fitted_text(chapter_name(campaign::Theme::Neon).to_upper(), p.rect(102, 165, 450, 38), p.font(29),
+            Color{"c3a0dd"}, ui_theme->get_default_font(), HORIZONTAL_ALIGNMENT_LEFT);
+        const auto baseline = p.rect(102, 274, 456, 0);
+        draw_line(baseline.position, baseline.get_end(), Color{"674d80"}, std::max(1.0f, p.scale), true);
         return;
     }
     if (uses_bureau_ui()) {

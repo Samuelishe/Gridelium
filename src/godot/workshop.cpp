@@ -130,6 +130,13 @@ void GrideliumApp::draw_workshop_chrome() {
             ui_theme->get_default_font(), HORIZONTAL_ALIGNMENT_LEFT);
         if (form_frame) {
             draw_workshop_panel(form_frame->get_rect().grow(8), false);
+            if (screen == Screen::WorkshopHome || screen == Screen::BookLibrary) {
+                const auto form = form_frame->get_rect();
+                const float left = form.get_end().x + 20;
+                if (width - left > 180) {
+                    draw_neon_comparator(Rect2(left, 80, width - left - 12, get_size().y - 102), 0.95f);
+                }
+            }
         }
         if (print_preview_controls) {
             draw_workshop_panel(print_preview_controls->get_rect().grow(6), true);

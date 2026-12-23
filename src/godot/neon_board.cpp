@@ -327,7 +327,7 @@ void GrideliumApp::update_neon_view() {
         view.mission = number;
         view.scenery = memnew(Node3D);
         view.pieces->add_child(view.scenery);
-        view.pulses = build_neon_environment(*view.scenery, number, view.centers.back().x + 0.46f, false);
+        view.pulses = build_neon_environment(*view.scenery, number, view.centers.back().x + 0.46f);
     }
     const auto& controls = player_preferences_data.controls;
     view.show(game_layout().board_view, controls.spatial_quality);

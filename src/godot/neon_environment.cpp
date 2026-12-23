@@ -54,9 +54,14 @@ struct Sculpture {
     void triangle(Vector3 a, Vector3 b, Vector3 c, Color color) {
         const bool transparent = color.a < 0.99f;
         auto& mesh = transparent ? glass : solid;
-        const auto tint = miniature ? color.lightened(0.13f) : color;
+        const auto normal = (b - a).cross(c - a).normalized();
+        const float reflection = std::abs(normal.dot(Vector3(0.35f, 0.82f, 0.44f)));
+        const auto tint = color.lightened(miniature ? 0.075f + 0.23f * reflection * reflection
+                                                  : 0.038f + 0.046f * reflection);
         for (const auto point : {a, b, c}) {
-            mesh->set_color(tint);
+            auto finish = tint;
+            finish.a = miniature ? std::min(1.0f, 0.17f + 1.25f * color.a) : color.a;
+            mesh->set_color(finish);
             mesh->add_vertex(point * stage);
             ++vertices[transparent];
         }
@@ -147,9 +152,12 @@ struct Sculpture {
                 return center + axis * (t - 0.5f) + Vector3(0, amplitude * std::sin(t * tau * 1.6f), 0);
             };
             const auto a = point(i), b = point(i + 1);
-            const Vector3 edge(0, 0.095f, 0);
-            face(a, b, b + edge, a + edge, Color(tint.r, tint.g, tint.b, tint.a * 0.38f));
-            beam(a + edge, b + edge, 0.0065f, tint);
+            const auto edge = miniature ? Vector3(0.025f, 0.16f, 0.092f) : Vector3(0, 0.105f, 0.037f);
+            face(a, b, b + edge, a + edge, Color(tint.r, tint.g, tint.b, tint.a * (miniature ? 0.85f : 0.43f)));
+            beam(a + edge, b + edge, miniature ? 0.029f : 0.013f, tint);
+            if (miniature) {
+                beam(a, b, 0.017f, tint.darkened(0.15f));
+            }
         }
     }
 
@@ -184,10 +192,10 @@ struct Sculpture {
 };
 } // namespace
 
-Node3D* build_neon_environment(Node3D& parent, int mission, float extent, bool miniature) {
-    Sculpture art(extent, miniature);
+Node3D* build_neon_environment(Node3D& parent, int mission, float extent) {
+    Sculpture art(extent, false);
     const auto anchor = [&](float angle, float radius = 1.57f, float height = -0.80f) {
-        return miniature ? radial(angle, radius * 0.74f, height + 0.35f) : radial(angle, radius, height);
+        return radial(angle, radius, height);
     };
     const auto ring = [&](float radius, float height, float width, Color tint) {
         art.arc({0, height, 0}, radius, width, 0, tau, tint);
@@ -249,10 +257,14 @@ Node3D* build_neon_environment(Node3D& parent, int mission, float extent, bool m
         break;
     case 7: // Импульс
         for (int i = 0; i < 3; ++i) {
-            ring(1.46f + i * 0.23f, -0.77f - 0.15f * i, 0.018f + i * 0.012f, violet.darkened(i * 0.08f));
+            ring(1.26f + i * 0.18f, -0.53f - 0.10f * i, 0.021f + i * 0.006f, violet.lightened(0.10f - i * 0.03f));
         }
-        for (float angle : {0.16f, 1.64f, 3.19f, 4.76f}) {
-            art.panel(anchor(angle, 1.68f), angle + 1.57f, 0.34f, 0.56f, plum);
+        for (float angle : {0.07f, 1.78f, 3.35f, 4.92f}) {
+            auto glass = plum.lightened(0.12f);
+            glass.a = 0.66f;
+            const auto station = angle < 2 ? anchor(angle, 1.40f, -0.44f) : anchor(angle, 1.52f, -0.71f);
+            art.panel(station, angle + 1.57f, 0.43f, angle < 2 ? 0.39f : 0.63f, glass);
+            art.wave(station, angle + 1.57f, 0.43f, 0.10f, ice);
         }
         break;
     case 8: // Замкнутый контур
@@ -271,11 +283,14 @@ Node3D* build_neon_environment(Node3D& parent, int mission, float extent, bool m
         break;
     case 10: // Кристаллический сад
         for (int i = 0; i < 4; ++i) {
-            const auto base = anchor(0.23f + i * tau / 4, 1.69f, -0.90f);
-            art.arc(base, 0.36f, 0.36f, 0, tau, dark, 0.065f);
-            art.crystal(base, 0.115f, 0.64f, 5, violet);
-            art.crystal(base + Vector3(-0.19f, 0, 0.13f), 0.065f, 0.33f, 5, plum, -0.06f);
-            art.crystal(base + Vector3(0.15f, 0, -0.13f), 0.078f, 0.41f, 5, ice, 0.05f);
+            const float angle = 0.04f + i * tau / 4;
+            const bool foreground = i < 2;
+            const auto base = foreground ? anchor(angle, 1.40f, -0.47f) : anchor(angle, 1.58f, -0.76f);
+            const float height = foreground ? 0.71f : 1.0f;
+            art.arc(base, 0.29f, 0.29f, 0, tau, dark, 0.065f);
+            art.crystal(base, 0.125f, 0.65f * height, 5, violet.lightened(0.09f));
+            art.crystal(base + Vector3(-0.19f, 0, 0.13f), 0.065f, 0.33f * height, 5, plum, -0.06f);
+            art.crystal(base + Vector3(0.15f, 0, -0.13f), 0.078f, 0.41f * height, 5, ice, 0.05f);
         }
         break;
     case 11: // Рефракция
@@ -360,24 +375,30 @@ Node3D* build_neon_environment(Node3D& parent, int mission, float extent, bool m
         break;
     case 21: // Ядро
         for (int ring_index = 0; ring_index < 3; ++ring_index) {
-            const float height = -0.62f - ring_index * 0.31f;
+            const float height = -0.51f - ring_index * 0.16f;
             for (int i = 0; i < 12; ++i) {
-                art.arc({0, height, 0}, 1.79f - ring_index * 0.22f, 0.155f, (i + 0.20f * ring_index) * tau / 12,
-                    0.48f, dark.lightened(i % 3 == 0 ? 0.07f : 0.015f), 0.12f);
+                art.arc({0, height, 0}, 1.55f - ring_index * 0.19f, 0.087f, (i + 0.20f * ring_index) * tau / 12,
+                    0.48f, dark.lightened(i % 3 == 0 ? 0.055f : 0.015f), 0.077f);
             }
         }
-        art.sphere({0.22f, -1.20f, 0.19f}, 0.54f, Color(0.30f, 0.12f, 0.45f, 0.32f));
-        art.sphere({0.22f, -1.20f, 0.19f}, 0.25f, violet);
-        art.crystal({0.22f, -1.59f, 0.19f}, 0.18f, 0.69f, 5, amber);
-        ring(0.77f, -1.18f, 0.030f, amber.darkened(0.32f));
+        art.sphere({0.36f, -0.83f, 0.32f}, 0.43f, Color(0.30f, 0.12f, 0.45f, 0.32f));
+        art.sphere({0.36f, -0.83f, 0.32f}, 0.22f, violet);
+        art.crystal({0.36f, -1.13f, 0.32f}, 0.16f, 0.52f, 5, amber);
+        ring(0.67f, -0.94f, 0.026f, amber.darkened(0.32f));
         break;
     default:
         art.arc({0, -0.81f, 0}, 1.60f, 0.022f, 0.4f, 2.25f, violet);
         art.arc({0, -0.95f, 0}, 1.80f, 0.017f, 3.1f, 1.96f, violet);
         break;
     }
+    if (mission > 0) {
+        const auto trim = Color(0.43f, 0.28f, 0.59f, 0.30f);
+        const float angle = mission * 0.48f;
+        art.arc({0, -1.32f, 0}, 1.82f, 0.055f, angle, 1.44f, trim, 0.045f);
+        art.arc({0, -1.34f, 0}, 1.82f, 0.033f, angle + tau / 2, 1.24f, trim, 0.025f);
+    }
     art.finish(parent);
-    if (miniature || (mission != 7 && mission != 13 && mission != 15 && mission != 17 && mission != 21)) {
+    if (mission != 7 && mission != 13 && mission != 15 && mission != 17 && mission != 21) {
         return nullptr;
     }
     auto* pulses = memnew(Node3D);
@@ -389,6 +410,146 @@ Node3D* build_neon_environment(Node3D& parent, int mission, float extent, bool m
     }
     lights.finish(*pulses);
     return pulses;
+}
+
+void build_neon_preview(Node3D& parent, int mission) {
+    Sculpture art(1, true);
+    const Vector3 base(0, -0.46f, 0);
+    const auto orbit = [&](float radius, float y, float width, Color tint, int segments = 1) {
+        for (int i = 0; i < segments; ++i) {
+            art.arc({0, y, 0}, radius, width, i * tau / segments, tau / segments * (segments == 1 ? 1.0f : 0.88f),
+                tint, width * 0.58f);
+        }
+    };
+    const auto prism = [&](Vector3 point, float r, float h, int sides, Color tint) {
+        art.crystal(point, r, h, sides, tint);
+    };
+    switch (mission) {
+    case 1:
+        prism({-0.75f,-0.41f,0}, 0.26f, 0.68f, 5, violet);
+        prism({0.72f,-0.41f,0}, 0.22f, 0.70f, 4, ice);
+        for (int i = 0; i < 12; ++i) {
+            const auto bolt = [&](int n) { return Vector3(-0.69f + n * 0.118f, 0.18f + std::sin(n * 1.5f) * 0.13f, 0.02f); };
+            art.beam(bolt(i), bolt(i+1), 0.028f, i % 2 ? ice.lightened(0.27f) : plum.lightened(0.32f));
+        }
+        break;
+    case 2:
+        for (int side : {-1, 1}) {
+            const Vector3 center(0.63f * side, 0.12f, 0);
+            art.sphere(center, 0.42f, side < 0 ? ice : plum);
+            art.arc(center, 0.59f, 0.07f, side * 0.3f, 4.9f, violet, 0.036f);
+        }
+        break;
+    case 3:
+        for (int i = 0; i < 3; ++i) {
+            art.panel({0.0f, -0.40f, (i - 1) * 0.37f}, 0.1f * i, 1.53f - 0.17f * i, 1.02f - 0.12f * i, violet);
+        }
+        break;
+    case 4:
+    case 8:
+        for (int i = 0; i < 3; ++i) {
+            const float r = 1.19f - 0.22f * i;
+            art.arc({0, -0.19f + 0.20f * i, 0}, r, 0.085f, i * 0.6f, mission == 4 ? 4.1f : tau,
+                i % 2 ? ice : violet, 0.035f);
+        }
+        break;
+    case 5:
+    case 19:
+        for (int i = 0; i < (mission == 5 ? 3 : 6); ++i) {
+            const float angle = (i + 0.15f) * tau / (mission == 5 ? 3 : 6);
+            const auto joint = radial(angle, 0.62f, 0.02f);
+            const auto end = radial(angle + 0.23f, 1.15f, 0.42f - (i % 3) * 0.22f);
+            art.beam(base, joint, 0.077f, violet);
+            art.beam(joint, end, 0.070f, i % 2 ? ice : plum);
+            art.sphere(end, 0.13f, i % 2 ? ice : plum);
+        }
+        art.sphere(base, 0.19f, violet.lightened(0.25f));
+        break;
+    case 6:
+        for (int i = 0; i < 4; ++i) {
+            const float x = -0.83f + i * 0.54f;
+            art.beam({x, -0.27f + i * 0.13f, -0.91f}, {x + 0.12f, -0.25f + i * 0.13f, 0.91f}, 0.079f,
+                i % 2 ? ice : violet);
+        }
+        break;
+    case 7:
+    case 14:
+        for (int i = 0; i < 4; ++i) {
+            art.wave({0, (i-1) * 0.15f - 0.15f, (i-1) * 0.28f}, mission == 14 ? (i % 2) * 1.5f : 0.2f,
+                2.42f, 0.19f, i % 2 ? ice : plum);
+        }
+        break;
+    case 9:
+        prism({0,-0.44f,0}, 0.96f, 1.46f, 3, violet);
+        prism({0.85f,-0.41f,0.34f}, 0.23f, 0.51f, 3, ice);
+        break;
+    case 10:
+    case 12:
+        for (int i = 0; i < 5; ++i) {
+            const auto point = radial(i * 2.22f, i == 0 ? 0 : 0.64f + i * 0.085f, -0.43f);
+            prism(point, 0.20f + (i == 0 ? 0.20f : 0.043f * (i % 3)), 1.41f - i * 0.18f,
+                mission == 10 ? 5 : 3 + i, i % 3 ? violet : mission == 10 ? violet.lightened(0.12f) : ice);
+        }
+        break;
+    case 11:
+        for (int i = 0; i < 3; ++i) {
+            const auto center = Vector3((i - 1) * 0.65f, -0.10f + i * 0.10f, (i - 1) * 0.17f);
+            for (int j = 0; j < 28; ++j) {
+                const auto rim = [&](int k) {
+                    const float t = k * tau / 28;
+                    return center + radial(0.2f + 0.53f * i, 0.52f * std::cos(t), 0.45f * std::sin(t));
+                };
+                art.triangle(center + Vector3(0, 0, 0.24f), rim(j), rim(j+1), ice);
+                art.beam(rim(j), rim(j+1), 0.022f, violet);
+            }
+        }
+        break;
+    case 13:
+        for (int i = 0; i < 3; ++i) {
+            const auto point = radial(tau * i / 3, 0.65f, -0.03f + i * 0.10f);
+            art.sphere(point, 0.27f, i % 2 ? ice : violet);
+            art.arc(point, 0.46f, 0.048f, 0, tau, ice);
+        }
+        break;
+    case 15:
+        for (int i = 0; i < 4; ++i) {
+            orbit(1.27f - 0.23f * i, -0.32f + 0.25f * i, 0.087f, i % 2 ? ice : violet, i + 1);
+        }
+        break;
+    case 16:
+        prism(Vector3(-0.59f,-0.40f,0.06f), 0.59f, 1.16f, 4, ice);
+        prism(Vector3(0.63f,0.81f,-0.06f), 0.59f, -1.15f, 4, plum);
+        break;
+    case 17:
+        for (int i = 0; i < 3; ++i) {
+            orbit(1.08f - i * 0.16f, -0.35f + 0.29f * i, 0.15f, i % 2 ? amber : violet, 6);
+        }
+        art.sphere({0,0.34f,0}, 0.24f, amber);
+        break;
+    case 18:
+        for (int i = 0; i < 3; ++i) {
+            prism({(i - 1) * 0.69f, -0.40f, 0.07f * i}, 0.34f, 0.78f + (i == 1 ? 0.55f : 0.19f),
+                4, violet.darkened(0.24f + 0.13f * i));
+        }
+        break;
+    case 20:
+        for (int i = 0; i < 5; ++i) {
+            const auto point = radial(i * 0.98f, 0.70f, -0.35f + 0.24f * i);
+            art.arc(point, 0.39f, 0.39f, 0, tau, i % 2 ? ice : violet, 0.075f);
+            prism(point, 0.11f, 0.27f, 4, plum);
+        }
+        break;
+    case 21:
+        orbit(1.30f, -0.37f, 0.22f, violet, 10);
+        orbit(0.98f, 0.03f, 0.13f, ice, 7);
+        orbit(0.65f, 0.34f, 0.083f, plum, 5);
+        art.sphere({0, 0.13f, 0}, 0.48f, violet);
+        prism({0,-0.31f,0}, 0.34f, 1.04f, 5, amber.lightened(0.12f));
+        break;
+    default:
+        break;
+    }
+    art.finish(parent);
 }
 
 } // namespace gridelium::presentation

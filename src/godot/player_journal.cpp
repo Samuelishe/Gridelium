@@ -524,7 +524,8 @@ void GrideliumApp::render_journal_rows() {
                 }
             }
         }
-        const std::array<float, 5> ratios = overview ? std::array{3.5f, 1.15f, 0.95f, 1.12f, 0.0f} :
+        const std::array<float, 5> ratios = overview ? (neon ? std::array{2.95f, 1.86f, 0.84f, 1.07f, 0.0f} :
+            std::array{3.5f, 1.15f, 0.95f, 1.12f, 0.0f}) :
             free ? std::array{1.0f, 1.12f, 1.25f, 1.0f, 1.34f} : std::array{2.35f, 1.0f, 1.2f, 0.85f, 0.9f};
         for (std::size_t index = 0; index < (overview ? 4 : 5); ++index) {
             auto* cell = memnew(Label);
@@ -537,7 +538,8 @@ void GrideliumApp::render_journal_rows() {
             cell->set_stretch_ratio(ratios[index]);
             cell->add_theme_font_override("font", neon ? ui_theme->get_default_font() : uses_bureau_ui() ? bureau_font(heading) :
                 heading ? classic_bold : classic_regular_numerals);
-            cell->add_theme_font_size_override("font_size", layout.font(heading ? 21 : overview && index == 0 ? 27 : 23));
+            const int font_size = heading ? 21 : overview && index == 0 ? 27 : neon && overview && index == 1 ? 21 : 23;
+            cell->add_theme_font_size_override("font_size", layout.font(font_size));
             cell->add_theme_color_override("font_color", neon ? Color{"f5e6ff"} : heading ? moss : ink);
             row->add_child(cell);
         }

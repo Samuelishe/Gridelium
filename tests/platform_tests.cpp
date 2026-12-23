@@ -352,7 +352,7 @@ TEST_CASE("R2 preserves the active player on a failed switch and rejects newer r
     const auto first = profiles.create("First").value();
     const auto second = profiles.create("Second").value();
     const auto target = scratch.path / "profiles" / second.id / "player.gsv";
-    overwrite(target, "GRIDELIUM PLAYER 4 future header\nFuture payload");
+    overwrite(target, platform::pack_record("PLAYER", "Future payload", 6));
     REQUIRE_FALSE(profiles.activate(second.id).has_value());
     CHECK(profiles.activate(second.id).error() == std::errc::protocol_not_supported);
     CHECK(profiles.active_id() == first.id);
@@ -778,7 +778,7 @@ TEST_CASE("R3 campaign format survives a damaged copy and preserves a newly earn
     CHECK(restored.preferences.shell_theme == blueprint.theme);
     CHECK(restored.active_attempts.empty());
     CHECK(profiles.history().value().empty());
-    overwrite(manifest, platform::pack_record("CAMPAIGN", "3\n1\n"));
+    overwrite(manifest, platform::pack_record("CAMPAIGN", "4\n1\n"));
     const auto future = profiles.campaign_state();
     REQUIRE_FALSE(future.has_value());
     CHECK(future.error() == std::errc::protocol_not_supported);

@@ -392,7 +392,8 @@ void GrideliumApp::draw_classic_record_book() {
             const float offset = column_edge(mission, i);
             const float width = column_edge(mission, i + 1) - offset;
             classic_fitted_text(text(mission ? mission_fields[i] : summary[i]),
-                p.rect(156 + offset * 1346 + 8, y + 4, width * 1346 - 16, 51), p.font(28), Color{"efd9fc"}, font);
+                p.rect(156 + offset * 1346 + 9, y + 4, width * 1346 - 18, 51), p.font(28), Color{"efd9fc"}, font,
+                i == 1 ? HORIZONTAL_ALIGNMENT_LEFT : HORIZONTAL_ALIGNMENT_CENTER);
         }
         return;
     }

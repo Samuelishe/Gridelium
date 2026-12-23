@@ -2,9 +2,14 @@
 param(
     [ValidateSet('Profiles', 'Focus', 'Presentation', 'DisplayModes', 'CustomHelp', 'Migration', 'Campaign', 'Workshop', 'WorkshopR5', 'LargeBoards', 'Interface', 'All')]
     [string] $Scenario = 'All',
-    [switch] $UsePackage
+    [switch] $UsePackage,
+    [switch] $List
 )
 
+if ($List) {
+    (Get-Command $PSCommandPath).Parameters['Scenario'].Attributes.ValidValues
+    return
+}
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'native-ui.ps1')
 . (Join-Path $PSScriptRoot 'workshop-native.ps1')
