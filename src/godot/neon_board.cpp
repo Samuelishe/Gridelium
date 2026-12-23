@@ -1,10 +1,10 @@
 #include "app.hpp"
+#include "neon_environment.hpp"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/input.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
-#include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
 #include <godot_cpp/classes/sub_viewport.hpp>
 #include <godot_cpp/classes/surface_tool.hpp>
@@ -21,8 +21,7 @@ using namespace godot;
 namespace gridelium::presentation {
 namespace {
 
-constexpr float half_tile = 0.46f;
-constexpr float tile_top = 0.12f;
+constexpr float tile_top = BoardSpace::tile_top;
 constexpr float pitch = 1.025f;
 constexpr float block_gap = 0.24f;
 constexpr float tube_height = 0.25f;
@@ -56,30 +55,27 @@ void quad(SurfaceTool& mesh, Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color c
 }
 
 Ref<ArrayMesh> tile_mesh() {
-    const std::array<Vector2, 8> corners{{{-1, -0.82f}, {-0.82f, -1}, {0.82f, -1}, {1, -0.82f},
-        {1, 0.82f}, {0.82f, 1}, {-0.82f, 1}, {-1, 0.82f}}};
     Ref<SurfaceTool> mesh;
     mesh.instantiate();
     mesh->begin(Mesh::PRIMITIVE_TRIANGLES);
-    const auto point = [&](int index, float width, float height) {
-        const auto p = corners[index % corners.size()] * width;
-        return Vector3(p.x, height, p.y);
-    };
-    for (int i = 0; i < 8; ++i) {
-        const auto next = i + 1;
-        face(**mesh, Vector3(0, tile_top, 0), point(i, 0.416f, tile_top), point(next, 0.416f, tile_top),
-             Color(0.19f, 0.16f, 0.32f, 0.95f));
-        quad(**mesh, point(i, 0.416f, tile_top), point(next, 0.416f, tile_top),
-             point(next, 0.45f, 0.104f), point(i, 0.45f, 0.104f),
-             Color(0.96f, 0.68f, 1.0f, 0.86f));
-        quad(**mesh, point(i, 0.45f, 0.104f), point(next, 0.45f, 0.104f),
-             point(next, half_tile, 0.068f), point(i, half_tile, 0.068f), Color(0.32f, 0.23f, 0.55f, 0.82f));
-        const Color glass = i >= 4 ? Color(0.41f, 0.23f, 0.68f, 0.84f) : Color(0.17f, 0.11f, 0.35f, 0.78f);
-        quad(**mesh, point(i, half_tile, 0.068f), point(next, half_tile, 0.068f),
-             point(next, half_tile, -0.12f), point(i, half_tile, -0.12f), glass);
-        quad(**mesh, point(i, half_tile, -0.12f), point(next, half_tile, -0.12f),
-             point(next, 0.43f, -0.16f), point(i, 0.43f, -0.16f), Color(0.80f, 0.41f, 0.94f, 0.64f));
+    const std::array finishes{Color(0.23f, 0.19f, 0.34f, 1.0f), Color(0.57f, 0.44f, 0.77f, 1.0f),
+        Color(0.31f, 0.23f, 0.52f, 1.0f), Color(0.29f, 0.20f, 0.51f, 0.91f),
+        Color(0.38f, 0.24f, 0.59f, 0.94f)};
+    for (int i = 0; i < BoardSpace::rim_points; ++i) {
+        const auto a = BoardSpace::rim(i, 0);
+        const auto b = BoardSpace::rim(i + 1, 0);
+        for (const auto point : {Vector3(0, tile_top, 0), a, b}) {
+            const float reflection = 0.10f * std::max(0.0f, -point.x - point.z);
+            mesh->set_color(finishes[0].lightened(reflection));
+            mesh->add_vertex(point);
+        }
+        for (int layer = 1; layer < static_cast<int>(finishes.size()); ++layer) {
+            const auto tint = finishes[layer].darkened(0.13f * (1 + std::sin(i * 2 * pi / BoardSpace::rim_points)));
+            quad(**mesh, BoardSpace::rim(i, layer - 1), BoardSpace::rim(i + 1, layer - 1),
+                BoardSpace::rim(i + 1, layer), BoardSpace::rim(i, layer), tint);
+        }
     }
+    mesh->index();
     return mesh->commit();
 }
 
@@ -96,8 +92,8 @@ std::vector<Vector3> rounded_path(const Thermometer& path, const std::vector<Vec
         }
         const auto start = corner + a * 0.24f;
         const auto end = corner + b * 0.24f;
-        for (int step = 0; step <= 5; ++step) {
-            const float t = step / 5.0f;
+        for (int step = 0; step <= 8; ++step) {
+            const float t = step / 8.0f;
             result.push_back(start.lerp(corner, t).lerp(corner.lerp(end, t), t));
         }
     }
@@ -109,7 +105,7 @@ Ref<ArrayMesh> tube_mesh(const std::vector<Vector3>& path, float radius, bool gl
     Ref<SurfaceTool> mesh;
     mesh.instantiate();
     mesh->begin(Mesh::PRIMITIVE_TRIANGLES);
-    constexpr int sides = 10;
+    constexpr int sides = 24;
     const auto point = [&](std::size_t ring, int side) {
         const auto next = std::min(ring + 1, path.size() - 1);
         const auto previous = ring > 0 ? ring - 1 : ring;
@@ -118,13 +114,55 @@ Ref<ArrayMesh> tube_mesh(const std::vector<Vector3>& path, float radius, bool gl
         const float theta = 2 * pi * side / sides;
         return path[ring] + radius * (across * std::cos(theta) + Vector3(0, std::sin(theta), 0));
     };
+    const auto vertex = [&](std::size_t ring, int side) {
+        const float angle = 2 * pi * (side % sides) / sides;
+        const float reflection = std::max(0.0f, std::sin(angle) * 0.63f + std::cos(angle) * 0.77f);
+        const float shade = 0.45f + 0.40f * reflection + 0.15f * std::pow(reflection, 7.0f);
+        mesh->set_color(Color(shade, shade, shade, glow ? 0.56f : 0.40f + 0.37f * reflection));
+        mesh->add_vertex(point(ring, side % sides));
+    };
     for (std::size_t i = 1; i < path.size(); ++i) {
         for (int k = 0; k < sides; ++k) {
-            const float shine = 0.50f + 0.48f * std::abs(std::cos(2 * pi * (k + 0.5f) / sides));
-            const Color glass(shine, shine, shine, glow ? 0.74f : 0.39f + 0.36f * shine);
-            quad(**mesh, point(i - 1, k), point(i, k), point(i, k + 1), point(i - 1, k + 1), glass);
+            vertex(i - 1, k);
+            vertex(i, k);
+            vertex(i, k + 1);
+            vertex(i - 1, k);
+            vertex(i, k + 1);
+            vertex(i - 1, k + 1);
         }
     }
+    mesh->index();
+    return mesh->commit();
+}
+
+Ref<ArrayMesh> globe_mesh() {
+    Ref<SurfaceTool> mesh;
+    mesh.instantiate();
+    mesh->begin(Mesh::PRIMITIVE_TRIANGLES);
+    constexpr int meridians = 32;
+    constexpr int parallels = 16;
+    const Vector3 reflection = Vector3(-0.42f, 0.81f, -0.38f).normalized();
+    const auto vertex = [&](int i, int j) {
+        const float polar = pi * i / parallels;
+        const float azimuth = 2 * pi * (j % meridians) / meridians;
+        const Vector3 normal(std::sin(polar) * std::cos(azimuth), std::cos(polar),
+            std::sin(polar) * std::sin(azimuth));
+        const float light = std::max(0.0f, normal.dot(reflection));
+        const float shade = 0.45f + 0.34f * light + 0.21f * std::pow(light, 10.0f);
+        mesh->set_color(Color(shade, shade, shade, 0.62f + 0.34f * light));
+        mesh->add_vertex(normal);
+    };
+    for (int i = 0; i < parallels; ++i) {
+        for (int j = 0; j < meridians; ++j) {
+            vertex(i, j);
+            vertex(i + 1, j);
+            vertex(i + 1, j + 1);
+            vertex(i, j);
+            vertex(i + 1, j + 1);
+            vertex(i, j + 1);
+        }
+    }
+    mesh->index();
     return mesh->commit();
 }
 
@@ -133,32 +171,9 @@ MeshInstance3D* piece(Node3D& stage, const Ref<Mesh>& mesh, const Ref<Material>&
     node->set_mesh(mesh);
     node->set_material_override(material);
     node->set_position(point);
+    node->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
     stage.add_child(node);
     return node;
-}
-
-std::optional<float> hit_tile(Vector3 origin, Vector3 direction) {
-    const auto clip = [](float position, float velocity, float low, float high, float& enter, float& exit) {
-        if (std::abs(velocity) < 1e-5f) {
-            return position >= low && position <= high;
-        }
-        const float a = (low - position) / velocity;
-        const float b = (high - position) / velocity;
-        enter = std::max(enter, std::min(a, b));
-        exit = std::min(exit, std::max(a, b));
-        return exit >= enter;
-    };
-    float enter = 0;
-    float exit = std::numeric_limits<float>::max();
-    constexpr float diagonal = half_tile * 1.82f;
-    if (clip(origin.y, direction.y, -0.16f, tile_top, enter, exit) &&
-        clip(origin.x, direction.x, -half_tile, half_tile, enter, exit) &&
-        clip(origin.z, direction.z, -half_tile, half_tile, enter, exit) &&
-        clip(origin.x + origin.z, direction.x + direction.z, -diagonal, diagonal, enter, exit) &&
-        clip(origin.x - origin.z, direction.x - direction.z, -diagonal, diagonal, enter, exit)) {
-        return enter;
-    }
-    return std::nullopt;
 }
 
 String digit_text(int value) { return String::num_int64(value); }
@@ -170,36 +185,16 @@ bool GrideliumApp::uses_neon_board() const {
 }
 
 void GrideliumApp::hide_neon_view() {
-    if (neon_board.output) {
-        neon_board.output->hide();
-        neon_board.viewport->set_update_mode(SubViewport::UPDATE_DISABLED);
-    }
-    neon_board.panning = false;
+    neon_board.hide();
 }
 
 void GrideliumApp::update_neon_view() {
     auto& view = neon_board;
-    if (!uses_neon_board()) {
+    if (!uses_neon_board() || screen != Screen::Game) {
         hide_neon_view();
         return;
     }
-    if (!view.viewport) {
-        view.viewport = memnew(SubViewport);
-        view.viewport->set_transparent_background(true);
-        view.viewport->set_handle_input_locally(false);
-        board_clip->add_child(view.viewport);
-        view.pieces = memnew(Node3D);
-        view.viewport->add_child(view.pieces);
-        view.camera = memnew(Camera3D);
-        view.viewport->add_child(view.camera);
-        view.camera->make_current();
-        view.output = memnew(TextureRect);
-        view.output->set_texture(view.viewport->get_texture());
-        view.output->set_expand_mode(TextureRect::EXPAND_IGNORE_SIZE);
-        view.output->set_mouse_filter(MOUSE_FILTER_IGNORE);
-        board_clip->add_child(view.output);
-        board_clip->move_child(view.output, 0);
-    }
+    view.attach(*board_clip);
     const auto& puzzle = session->state().puzzle;
     if (!view.puzzle || *view.puzzle != puzzle) {
         while (view.pieces->get_child_count() > 0) {
@@ -208,9 +203,8 @@ void GrideliumApp::update_neon_view() {
             child->queue_free();
         }
         view.puzzle = puzzle;
-        view.focus = view.goal = {};
-        view.frontal = player_preferences_data.controls.frontal;
-        view.angle = view.frontal ? 1.0f : 0.0f;
+        view.mission = -1;
+        view.scenery = view.pulses = nullptr;
         const int size = side(puzzle.format);
         const int count = cells(puzzle.format);
         const auto axis = [size](int index, int group) {
@@ -228,24 +222,27 @@ void GrideliumApp::update_neon_view() {
         const std::array<Color, 7> finishes{Color{"a16cff"}, Color{"cc72ff"}, Color{"7ae5ff"}, Color{"ff839f"},
             Color{"95c9ff"}, Color{"92ffe1"}, Color{"ebb1ff"}};
         for (std::size_t i = 0; i < finishes.size(); ++i) {
-            view.surfaces[i] = surface(finishes[i], true, true);
+            const auto tile_surface = surface(finishes[i], true, true);
+            tile_surface->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS);
+            view.surfaces[i] = tile_surface;
         }
         for (int cell = 0; cell < count; ++cell) {
             view.centers[cell] = {axis(cell % size, block_columns(puzzle.format)), 0,
                                  axis(cell / size, block_rows(puzzle.format))};
             view.tiles.push_back(piece(*view.pieces, tile, view.surfaces[0], view.centers[cell]));
         }
-        const auto cap_mesh = [](float radius) {
-            Ref<SphereMesh> mesh;
-            mesh.instantiate();
-            mesh->set_radius(radius);
-            mesh->set_height(radius * 2);
-            mesh->set_radial_segments(16);
-            mesh->set_rings(8);
-            return mesh;
-        };
-        const auto bulb_mesh = cap_mesh(0.225f);
-        const auto tip_mesh = cap_mesh(0.117f);
+        view.reset(player_preferences_data.controls.frontal, view.centers.back().x + 0.46f,
+            puzzle.format == Format::Classic);
+        const auto cap_mesh = globe_mesh();
+        std::array<Ref<StandardMaterial3D>, tube_colors.size()> cap_glass;
+        std::array<Ref<StandardMaterial3D>, tube_colors.size()> cap_core;
+        for (std::size_t i = 0; i < tube_colors.size(); ++i) {
+            cap_glass[i] = surface(tube_colors[i], true, true);
+            cap_glass[i]->set_cull_mode(BaseMaterial3D::CULL_BACK);
+            cap_glass[i]->set_render_priority(2);
+            cap_core[i] = surface(tube_colors[i].lightened(0.25f), false, true);
+            cap_core[i]->set_cull_mode(BaseMaterial3D::CULL_BACK);
+        }
         for (std::size_t i = 0; i < puzzle.thermometers.size(); ++i) {
             const auto& path = puzzle.thermometers[i];
             for (const int cell : path) {
@@ -254,27 +251,26 @@ void GrideliumApp::update_neon_view() {
             const auto points = rounded_path(path, view.centers);
             Color tint = tube_colors[i % tube_colors.size()];
             auto glass = surface(tint, true, true);
+            glass->set_cull_mode(BaseMaterial3D::CULL_FRONT);
             glass->set_render_priority(1);
             auto* tube = piece(*view.pieces, tube_mesh(points, 0.096f, false), glass);
             tint.a = 0.19f;
             auto halo = surface(tint, true, true);
-            auto* light = piece(*view.pieces, tube_mesh(points, 0.151f, true), halo);
+            halo->set_cull_mode(BaseMaterial3D::CULL_FRONT);
+            auto* light = piece(*view.pieces, tube_mesh(points, 0.137f, true), halo);
+            auto core = surface(tint.darkened(0.32f), false, true);
+            core->set_cull_mode(BaseMaterial3D::CULL_FRONT);
+            piece(*view.pieces, tube_mesh(points, 0.057f, false), core);
             view.thermometers.emplace_back(tube, light);
             view.tube_lights.push_back(halo);
             for (const bool bulb : {true, false}) {
-                const auto& cap = bulb ? bulb_mesh : tip_mesh;
-                tint.a = bulb ? 0.77f : 0.64f;
-                auto gem_surface = surface(tint, true);
-                gem_surface->set_render_priority(2);
-                auto* gem = piece(*view.pieces, cap, gem_surface, bulb ? points.front() : points.back());
-                gem->set_scale(Vector3(1, 0.65f, 1));
-                tint = tint.lightened(0.45f);
-                auto core_surface = surface(tint, true);
-                core_surface->set_render_priority(3);
-                auto* core = piece(*view.pieces, cap, core_surface,
-                                   (bulb ? points.front() : points.back()) + Vector3(0, 0.065f, 0));
-                core->set_scale(Vector3(0.62f, 0.46f, 0.62f));
-                tint = tube_colors[i % tube_colors.size()];
+                const auto index = i % tube_colors.size();
+                const auto center = bulb ? points.front() : points.back();
+                const float radius = bulb ? 0.217f : 0.106f;
+                auto* gem = piece(*view.pieces, cap_mesh, cap_glass[index], center);
+                gem->set_scale(Vector3(1, 0.73f, 1) * radius);
+                auto* core = piece(*view.pieces, cap_mesh, cap_core[index], center + Vector3(0, 0.022f, 0));
+                core->set_scale(Vector3(0.55f, 0.53f, 0.55f) * radius);
             }
         }
         for (std::size_t i = 0; i < puzzle.cages.size(); ++i) {
@@ -321,38 +317,32 @@ void GrideliumApp::update_neon_view() {
             piece(*view.pieces, outlines->commit(), surface(Color(1, 1, 1), false, true));
         }
     }
-    const Vector2 extent = game_layout().board_view.size;
-    view.viewport->set_size(Vector2i(extent.ceil()));
-    view.output->set_size(extent);
-    view.output->show();
-    view.viewport->set_update_mode(SubViewport::UPDATE_ALWAYS);
-    tick_neon(0);
-}
-
-void GrideliumApp::pan_neon(Vector2 motion) {
-    auto& view = neon_board;
-    if (!view.camera) {
-        return;
+    const auto* mission = campaign::find_mission(playing_mission_id);
+    const int number = mission && playing_mission_id.starts_with("neon-") ? mission->number : 0;
+    if (view.mission != number) {
+        if (view.scenery) {
+            view.pieces->remove_child(view.scenery);
+            view.scenery->queue_free();
+        }
+        view.mission = number;
+        view.scenery = memnew(Node3D);
+        view.pieces->add_child(view.scenery);
+        view.pulses = build_neon_environment(*view.scenery, number, view.centers.back().x + 0.46f, false);
     }
-    const auto basis = view.camera->get_basis();
-    auto right = basis.get_column(0);
-    auto down = basis.get_column(2);
-    right.y = down.y = 0;
-    view.goal += right.normalized() * motion.x + down.normalized() * motion.y;
-    const float limit = view.centers.back().x + 0.4f;
-    view.goal.x = std::clamp(view.goal.x, -limit, limit);
-    view.goal.z = std::clamp(view.goal.z, -limit, limit);
+    const auto& controls = player_preferences_data.controls;
+    view.show(game_layout().board_view, controls.spatial_quality);
+    tick_neon(0);
 }
 
 void GrideliumApp::tick_neon(double delta) {
     auto& view = neon_board;
-    if (!uses_neon_board() || !view.viewport || !view.output->is_visible() || !session || session->paused()) {
+    if (!uses_neon_board() || !view.visible() || !session || session->paused()) {
         return;
     }
     const auto& controls = player_preferences_data.controls;
     const float dt = std::min(static_cast<float>(delta), 0.05f);
     const auto area = game_layout().board_view;
-    if (dt > 0 && !confirmation && !file_dialog && !decimal_input && !view.panning) {
+    if (dt > 0 && !confirmation && !file_dialog && !decimal_input && view.gesture == BoardSpace::Gesture::None) {
         auto& input = *Input::get_singleton();
         const auto held = [&](Binding binding) {
             const auto key = controls.keys[static_cast<std::size_t>(binding)] & key_code_mask;
@@ -362,7 +352,7 @@ void GrideliumApp::tick_neon(double delta) {
         if (!input.is_key_pressed(KEY_CTRL) && !input.is_key_pressed(KEY_ALT) && !input.is_key_pressed(KEY_SHIFT)) {
             direction = {held(Binding::Right) - held(Binding::Left), held(Binding::Down) - held(Binding::Up)};
         }
-        if (controls.edge_pan && area.has_point(pointer) && target_at(pointer).kind == TargetKind::None) {
+        if (controls.edge_pan && view.contains(pointer) && target_at(pointer).kind == TargetKind::None) {
             const auto local = pointer - area.position;
             constexpr float band = 22;
             const auto edge = [](float position, float extent) {
@@ -372,22 +362,24 @@ void GrideliumApp::tick_neon(double delta) {
             direction += Vector2(edge(local.x, area.size.x), edge(local.y, area.size.y));
         }
         if (direction.length_squared() > 0) {
-            pan_neon(direction.limit_length(1) * dt * (1.7f + controls.camera_speed * 1.45f));
+            view.pan(direction.limit_length(1) * dt * std::min(area.size.x, area.size.y)
+                * (0.19f + controls.camera_speed * 0.085f), false);
         }
     }
     const float blend = delta > 0 ? 1 - std::exp(-dt * 10) : 1;
-    view.focus = view.focus.lerp(view.goal, blend);
-    view.angle = std::lerp(view.angle, view.frontal ? 1.0f : 0.0f, blend);
-    const float yaw = std::lerp(0.67f, 0.0f, view.angle);
-    const float tilt = std::lerp(0.85f, 1.27f, view.angle);
-    const Vector3 offset(std::sin(yaw) * std::cos(tilt), std::sin(tilt), std::cos(yaw) * std::cos(tilt));
-    const float aspect = area.size.x / std::max(1.0f, area.size.y);
-    const float spread = std::cos(yaw) + std::sin(yaw);
-    const float fit = std::max(10.4f * spread * std::sin(tilt) + 0.42f, 10.4f * spread / aspect + 0.42f);
-    const float span = board_format() == Format::Classic ? fit : std::min(fit, area.size.y / 39.0f);
-    view.camera->set_orthogonal(std::max(4.0f, span), 0.05f, 80);
-    view.camera->set_position(view.focus + offset * 27);
-    view.camera->look_at(view.focus);
+    view.update(dt, view.centers);
+    if (view.pulses) {
+        const bool dynamic = !controls.reduced_effects && controls.glow > 0;
+        view.pulses->set_visible(dynamic);
+        if (dynamic && dt > 0) {
+            const float seconds = static_cast<float>(session->elapsed_ms(now_ms()) % 120000) / 1000.0f;
+            if (view.mission == 7 || view.mission == 15 || view.mission == 17) {
+                view.pulses->set_rotation({0, seconds * (2 * pi / 120), 0});
+            } else {
+                view.pulses->set_scale(Vector3(1, 1, 1) * (1 + 0.035f * std::sin(seconds * (2 * pi / 6))));
+            }
+        }
+    }
     const int hover = neon_cell_at(pointer);
     const int active = selection_active ? selected : -1;
     const auto now = now_ms();
@@ -396,7 +388,9 @@ void GrideliumApp::tick_neon(double delta) {
     hover_value = eraser_active ? 0 : under_pointer.kind == TargetKind::Digit ?
         under_pointer.digit : value_at(hover, pointer);
     const int matching = data.assist.highlight ? (hover_value ? hover_value : keyboard_value) : 0;
-    const int cage = active >= 0 ? view.cage[active] : -1;
+    const bool rejected = now < effect_until_ms && effect == Feedback::Blocked && refusal;
+    const bool cage_conflict = rejected && (refusal->kind == RefusalKind::CageRepeat || refusal->kind == RefusalKind::CageSum);
+    const int cage = cage_conflict ? refusal->constraint : active >= 0 ? view.cage[active] : -1;
     const int tube = active >= 0 ? view.tubes[active] : -1;
     const auto drag = press && press->gesture == Gesture::Drag ? press->target.kind : TargetKind::None;
     for (std::size_t i = 0; i < view.tiles.size(); ++i) {
@@ -407,7 +401,7 @@ void GrideliumApp::tick_neon(double delta) {
         const bool touched = id == hover;
         const bool chosen = id == active;
         const bool allowed = touched && (drag == TargetKind::None || accepts_drop(drag, hover));
-        const int state = conflict ? 3 : chosen ? 2 : allowed ? 1 : cage >= 0 && view.cage[id] == cage ? 6 :
+        const int state = conflict || (cage_conflict && view.cage[id] == cage) ? 3 : chosen ? 2 : allowed ? 1 : cage >= 0 && view.cage[id] == cage ? 6 :
             matching && data.cells[id].value == matching ? 4 : data.cells[id].confirmed ? 5 : 0;
         if (view.tiles[i]->get_material_override() != view.surfaces[state]) {
             view.tiles[i]->set_material_override(view.surfaces[state]);
@@ -424,34 +418,23 @@ void GrideliumApp::tick_neon(double delta) {
         light->set_visible(!controls.reduced_effects && controls.glow > 0);
         Ref<StandardMaterial3D> halo = view.tube_lights[i];
         Color tint = tube_colors[i % tube_colors.size()];
+        const bool tube_conflict = rejected && refusal->kind >= RefusalKind::ThermoOrder
+            && refusal->kind <= RefusalKind::ThermoSpace && static_cast<int>(i) == refusal->constraint;
         const bool selected_tube = static_cast<int>(i) == tube;
         Ref<StandardMaterial3D> glass = view.thermometers[i].first->get_material_override();
-        glass->set_albedo(selected_tube ? tint.lightened(0.33f) : tint);
+        const auto next = tube_conflict ? Color{"ff859b"} : selected_tube ? tint.lightened(0.33f) : tint;
+        if (glass->get_albedo() != next) {
+            glass->set_albedo(next);
+        }
         tint.a = controls.glow * (selected_tube ? 0.092f : 0.045f);
-        halo->set_albedo(tint);
-        light->set_scale(Vector3(1, selected_tube ? 1.10f : 1.0f, 1));
+        if (halo->get_albedo() != tint) {
+            halo->set_albedo(tint);
+        }
     }
 }
 
 int GrideliumApp::neon_cell_at(Vector2 cursor) const {
-    const auto& view = neon_board;
-    const auto area = game_layout().board_view;
-    if (!view.camera || !area.has_point(cursor)) {
-        return -1;
-    }
-    const auto local = cursor - area.position;
-    const auto origin = view.camera->project_ray_origin(local);
-    const auto ray = view.camera->project_ray_normal(local);
-    // Объём выбора повторяет скошенный контур. Его высота постоянна при анимации.
-    int closest = -1;
-    float distance = std::numeric_limits<float>::max();
-    for (std::size_t i = 0; i < view.centers.size(); ++i) {
-        if (const auto hit = hit_tile(origin - view.centers[i], ray); hit && *hit < distance) {
-            closest = static_cast<int>(i);
-            distance = *hit;
-        }
-    }
-    return closest;
+    return neon_board.pick(cursor, neon_board.centers, neon_board.lift);
 }
 
 Rect2 GrideliumApp::neon_glyph_at(int cell, int digit) const {
@@ -472,10 +455,15 @@ Rect2 GrideliumApp::neon_glyph_at(int cell, int digit) const {
     } else if (cage) {
         point.z += 0.11f;
     }
-    const float scale = view.viewport->get_size().y / view.camera->get_size();
-    const Vector2 extent = (digit > 0 ? Vector2(side(format) > 9 ? 0.24f : 0.20f, 0.20f) :
-        digit < 0 ? Vector2(0.31f, 0.23f) : Vector2(0.67f, cage ? 0.48f : 0.58f)) * scale;
-    return Rect2(view.camera->unproject_position(point) - extent * 0.5f, extent);
+    if (digit > 0) {
+        const auto center = view.project(point);
+        const float x_step = center.distance_to(view.project(point + Vector3(0.81f / columns, 0, 0)));
+        const float z_step = center.distance_to(view.project(point + Vector3(0, 0, (cage ? 0.57f : 0.81f) / rows)));
+        const float step = std::min(x_step, z_step);
+        const Vector2 extent(step * 0.95f, step * 0.91f);
+        return {center - extent / 2, extent};
+    }
+    return view.overlay(point, digit < 0 ? Vector2(0.31f, 0.23f) : Vector2(0.67f, cage ? 0.48f : 0.58f));
 }
 
 int GrideliumApp::neon_note_at(int cell, Vector2 cursor) const {
@@ -516,7 +504,7 @@ void GrideliumApp::draw_neon_digits() {
         if (selection_active && selected == i) {
             const auto center = view.centers[i] + Vector3(0, tile_top + view.lift[i] + 0.004f, 0);
             const auto point = [&](float x, float z) {
-                return view.camera->unproject_position(center + Vector3(x, 0, z));
+                return view.project(center + Vector3(x, 0, z));
             };
             for (const float side : {-1.0f, 1.0f}) {
                 for (const float end : {-1.0f, 1.0f}) {
@@ -525,6 +513,12 @@ void GrideliumApp::draw_neon_digits() {
                         Color{"bdefff"}, 1.6f, true);
                 }
             }
+        }
+        if (now_ms() < effect_until_ms && (effect == Feedback::Blocked || effect == Feedback::Occupied) &&
+            (i == effect_cell || std::ranges::find(blockers, i) != blockers.end())) {
+            const auto mark = box.get_center() + Vector2(0, box.size.y * 0.47f);
+            const float radius = std::clamp(box.size.y * 0.19f, 2.0f, 9.0f);
+            canvas.draw_line(mark - Vector2(radius, 0), mark + Vector2(radius, 0), Color{"ffbaca"}, 2, true);
         }
         const auto draw_digit = [&](int value, const Rect2& bounds, int size, Color tint) {
             centered_on(canvas, digit_text(value), Rect2(bounds.position + Vector2(1, 1), bounds.size), size, Color{"0c071b"});
@@ -537,8 +531,15 @@ void GrideliumApp::draw_neon_digits() {
         if (cell.value) {
             const auto tint = data.puzzle.givens[i] ? Color{"ffffff"} : cell.confirmed ? Color{"a7ffd9"} : Color{"72edff"};
             draw_digit(cell.value, box, std::max(11, static_cast<int>(box.size.y * (cell.value >= 10 ? 0.93f : 1.05f))), tint);
+            const auto marker = box.get_center() + Vector2(box.size.x * 0.41f, -box.size.y * 0.30f);
+            const float tick = std::clamp(box.size.y * 0.15f, 2.0f, 7.0f);
             if (cell.confirmed) {
-                canvas.draw_circle(box.position + Vector2(box.size.x, 0), 2, Color{"cbffec"}, true, -1, true);
+                canvas.draw_polyline(PackedVector2Array({marker + Vector2(-tick, 0), marker + Vector2(0, tick * 0.55f),
+                    marker + Vector2(tick, -tick * 0.65f)}), Color{"cbffec"}, 1.6f, true);
+            } else if (data.puzzle.givens[i]) {
+                canvas.draw_colored_polygon(PackedVector2Array({marker + Vector2(0, -tick * 0.50f),
+                    marker + Vector2(tick * 0.44f, 0), marker + Vector2(0, tick * 0.50f),
+                    marker + Vector2(-tick * 0.44f, 0)}), Color{"e5d5ed"});
             }
         } else {
             for (int digit = 1; digit <= side(data.puzzle.format); ++digit) {
@@ -553,7 +554,7 @@ void GrideliumApp::draw_neon_digits() {
                         Color{"237380"}, true, -1, true);
                 }
                 const float scale = digit >= 10 || type == PuzzleType::Killer ? 0.91f : 1.03f;
-                draw_digit(digit, slot, std::max(8, static_cast<int>(slot.size.y * scale)), Color{"e2d7fb"});
+                draw_digit(digit, slot, std::max(6, static_cast<int>(slot.size.y * scale)), Color{"e2d7fb"});
             }
         }
     }

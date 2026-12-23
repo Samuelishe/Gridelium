@@ -33,7 +33,7 @@ inline constexpr std::uint32_t key_control = 1u << 28;
 inline constexpr std::uint32_t key_code_mask = (1u << 23) - 1;
 inline constexpr std::array<std::uint32_t, binding_count> default_bindings{
     key_control | 'Z', key_control | 'Y', 4194312, 'P', 'C', 'R',
-    key_control | 'S', key_control | 'D', 'W', 'A', 'S', 'D', 4194317, 'V'
+    key_control | 'S', key_control | 'D', 'W', 'A', 'S', 'D', 'V', 4194337
 };
 
 struct Controls {
@@ -42,7 +42,10 @@ struct Controls {
     bool frontal = false;
     bool reduced_effects = false;
     int camera_speed = 3;
-    int glow = 3;
+    int glow = 2;
+    int orbit_speed = 3;
+    int zoom_speed = 3;
+    int spatial_quality = 1;
 
     bool operator==(const Controls&) const = default;
 };

@@ -280,7 +280,11 @@ void GrideliumApp::draw_bureau_board() {
         state.assist.checks < 0 ? -1 : std::max(0, state.assist.checks - state.checks_used));
     tool(TargetKind::Reveal, BureauArt::Caliper, "CLASSIC_REVEAL",
         state.assist.reveals < 0 ? -1 : std::max(0, state.assist.reveals - state.reveals_used));
-    if (message_key || incorrect_until_ms > now_ms()) {
+    if (!refusal_text().is_empty()) {
+        const auto notice = p.rect(135, 661, 278, 86);
+        fill_panel(notice, Color{"15293e"}, brass, 3);
+        draw_refusal(notice.grow(-4), p.font(24), paper);
+    } else if (message_key || incorrect_until_ms > now_ms()) {
         const auto notice = p.rect(238, 677, 175, 76);
         fill_panel(notice, Color{"15293e"}, brass, 3);
         say(text(message_key ? message_key : "INCORRECT"), notice.grow(-4), 20, paper);

@@ -316,7 +316,11 @@ void GrideliumApp::draw_classic_board() {
     draw_classic_target(layout, TargetKind::Redo);
 
     const auto now = now_ms();
-    if (message_key || incorrect_until_ms > now) {
+    if (!refusal_text().is_empty()) {
+        const auto notice = layout.box(1254, 779, 286, 78);
+        fill_panel(notice, Color{"352116"}, Color{"a07148"});
+        draw_refusal(notice.grow(-4 * s), font_size(23, s), ivory);
+    } else if (message_key || incorrect_until_ms > now) {
         const auto notice = Rect2(divider.position + Vector2(-40, 93) * s, Vector2(330, 73) * s);
         fill_panel(notice, Color{"352116"}, Color{"a07148"});
         centered_on(*this, text(message_key ? message_key : "INCORRECT"), notice, font_size(16, s), ivory, classic_font);

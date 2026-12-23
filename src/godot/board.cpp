@@ -516,8 +516,7 @@ void GrideliumApp::draw_target(const Target& target, const String& title, float 
         const Color face = pressed ? Color{"1d3352"} : active || hovered ? Color{"14263e"} :
             enabled ? Color{"1e1034"} : Color{"151120"};
         draw_neon_panel(target.bounds, face, edge, 9 * scale);
-        classic_fitted_text(title, target.bounds.grow(-5 * scale), scaled_font(target.kind == TargetKind::Digit ? 34 : 18, scale),
-            enabled ? Color{"fff7ff"} : Color{"a597b0"}, ThemeDB::get_singleton()->get_fallback_font());
+        draw_neon_tool(target.kind, target.bounds, title, scale, enabled);
         return;
     }
     const auto fill = active ? Color{"7f5233"} : pressed ? Color{"301c13"} :
@@ -568,6 +567,8 @@ void GrideliumApp::draw_grid() {
             for (int cell : data.puzzle.cages[cage].cells) cage_membership[cell] = static_cast<int>(cage);
         }
     }
+    const int refused_cage = pulse > 0 && effect == Feedback::Blocked && refusal &&
+        (refusal->kind == RefusalKind::CageRepeat || refusal->kind == RefusalKind::CageSum) ? refusal->constraint : -1;
     const int selected_cage = data.puzzle.type == PuzzleType::Killer && show_selection ? cage_membership[selected] : -1;
     std::array<int, max_side * max_side> thermo_membership;
     thermo_membership.fill(-1);
@@ -648,7 +649,10 @@ void GrideliumApp::draw_grid() {
             const auto position = std::ranges::find(path, id);
             const auto center = square.get_center();
             const bool active = show_selection && thermo_membership[selected] == path_index;
-            const Color tube = classic ? Color(0.29f, 0.36f, 0.44f, active ? 0.36f : 0.22f) :
+            const bool rejected = pulse > 0 && effect == Feedback::Blocked && refusal &&
+                refusal->kind >= RefusalKind::ThermoOrder && refusal->kind <= RefusalKind::ThermoSpace &&
+                refusal->constraint == path_index;
+            const Color tube = rejected ? Color(0.92f, 0.30f, 0.39f, pulse * 0.64f) : classic ? Color(0.29f, 0.36f, 0.44f, active ? 0.36f : 0.22f) :
                 Color(0.32f, 0.78f, 0.87f, active ? 0.52f : 0.30f);
             const auto link = [&](int peer) {
                 const Vector2 direction(peer % size - id % size, peer / size - id / size);
@@ -762,7 +766,8 @@ void GrideliumApp::draw_grid() {
             const Vector2 cell(id % size, id / size);
             const auto xy = origin + cell * step;
             const bool highlighted = cage_membership[id] == selected_cage;
-            const auto color = highlighted ? (bureau ? Color{"4ce5f2"} : Color{"0b6a79"}) :
+            const auto color = cage_membership[id] == refused_cage ? Color{"e37378"} :
+                highlighted ? (bureau ? Color{"4ce5f2"} : Color{"0b6a79"}) :
                 bureau ? Color{"f5d88d"} : Color{"826131"};
             const auto same = [&](Vector2 offset) {
                 const Vector2 other = cell + offset;
@@ -781,7 +786,7 @@ void GrideliumApp::draw_grid() {
                 const float from = corner(-along);
                 const float length = step - from - corner(along);
                 const Vector2 begin = xy + start * step - outside * inset + along * from;
-                const float width = std::max(highlighted ? 1.65f : 1.25f, step * 0.025f);
+                const float width = std::max(highlighted || cage_membership[id] == refused_cage ? 1.65f : 1.25f, step * 0.025f);
                 const int dashes = std::max(3, static_cast<int>(std::lround(length / (step * 0.24f))));
                 const float pattern = length / (dashes - 0.47f);
                 for (int dash = 0; dash < dashes; ++dash) {
@@ -818,6 +823,42 @@ void GrideliumApp::draw_grid() {
     }
 }
 
+String GrideliumApp::refusal_text() const {
+    if (!refusal || now_ms() >= refusal_until_ms) {
+        return {};
+    }
+    constexpr std::array keys{"REFUSAL_ROW", "REFUSAL_COLUMN", "REFUSAL_BLOCK", "REFUSAL_THERMO_ORDER",
+        "REFUSAL_THERMO_LOW", "REFUSAL_THERMO_HIGH", "REFUSAL_THERMO_SPACE", "REFUSAL_CAGE_REPEAT",
+        "REFUSAL_CAGE_SUM", "REFUSAL_FIXED", "BOARD_OCCUPIED"};
+    return text(keys[static_cast<std::size_t>(refusal->kind)]).replace("{digit}", digit_string(refusal->digit));
+}
+
+void GrideliumApp::draw_refusal(Rect2 bounds, int font_size, Color tint) {
+    const auto message = refusal_text();
+    if (message.is_empty()) {
+        return;
+    }
+    const auto font = ui_theme->get_default_font();
+    const auto words = message.split(" ", false);
+    std::vector<String> lines;
+    String line;
+    for (int i = 0; i < words.size(); ++i) {
+        const String candidate = line.is_empty() ? words[i] : line + String(" ") + words[i];
+        if (!line.is_empty() && font->get_string_size(candidate, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x > bounds.size.x - 12) {
+            lines.push_back(line);
+            line = words[i];
+        } else {
+            line = candidate;
+        }
+    }
+    lines.push_back(line);
+    const float height = bounds.size.y / lines.size();
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        classic_fitted_text(lines[i], Rect2(bounds.position + Vector2(4, i * height),
+            Vector2(bounds.size.x - 8, height)), font_size, tint, font);
+    }
+}
+
 void GrideliumApp::draw_board() {
     if (!session || session->paused()) {
         return;
@@ -834,7 +875,8 @@ void GrideliumApp::draw_board() {
     const auto top = neon ? Vector2(80, 40) * scale : layout.board_view.position - Vector2(0, 25 * scale);
     if (neon) {
         const auto heading = playing_preset ? chapter_name(board_theme) + String::utf8("  ·  ") +
-            mission_name(campaign::find_mission(playing_mission_id)->number) + String::utf8("  ·  ") + campaign_preset_name(*playing_preset) :
+            (playing_mission_id.starts_with("neon-") ? neon_mission_name(campaign::find_mission(playing_mission_id)->number) :
+                mission_name(campaign::find_mission(playing_mission_id)->number)) + String::utf8("  ·  ") + campaign_preset_name(*playing_preset) :
             chapter_name(board_theme) + String::utf8("  ·  ") + format_name(data.puzzle.format) + String::utf8("  ·  ") +
                 difficulty_name(data.puzzle.difficulty) + String::utf8("  ·  ") + assistance_name(data.preset);
         classic_fitted_text(heading, Rect2(82 * scale, 12 * scale, get_size().x - 330 * scale, 39 * scale),
@@ -875,7 +917,7 @@ void GrideliumApp::draw_board() {
     for (int digit = 1; digit <= side(data.puzzle.format); ++digit) {
         draw_target({TargetKind::Digit, digit, target_rect(TargetKind::Digit, digit)}, digit_string(digit), scale);
     }
-    const auto chosen = String::utf8("✓  ");
+    const auto chosen = neon ? String{} : String::utf8("✓  ");
     draw_mode(TargetKind::Number, (!pencil && !eraser_active ? chosen : String{}) + text("DIGIT"), !pencil && !eraser_active);
     draw_mode(TargetKind::Pencil, (pencil ? chosen : String{}) + text("PENCIL"), pencil);
     draw_mode(TargetKind::Check, text("CHECK") + "  " + remaining_text(checks));
@@ -920,18 +962,25 @@ void GrideliumApp::draw_board() {
         classic_fitted_text(text("INCORRECT"), notice, scaled_font(18, scale), transient,
             ThemeDB::get_singleton()->get_fallback_font());
     }
-    if (message_key) {
+    if (!refusal_text().is_empty()) {
+        const auto notice = Rect2(layout.rail.position + Vector2(0, (neon ? 359 : 410) * scale),
+            Vector2(layout.rail.size.x, (neon ? 65 : 81) * scale));
+        if (neon) {
+            draw_neon_panel(notice, Color{"28172f"}, Color{"86609b"}, 7 * scale);
+        } else {
+            fill_panel(notice, Color{"352116"}, Color{"a07148"});
+        }
+        draw_refusal(notice.grow(-3 * scale), scaled_font(19, scale), Color{"ffe0e4"});
+    } else if (message_key) {
         const Rect2 notice(layout.rail.position + Vector2(0, (neon ? 337 : 465) * scale), Vector2(layout.rail.size.x, 38 * scale));
         classic_fitted_text(text(message_key), notice, scaled_font(15, scale), copper,
             ThemeDB::get_singleton()->get_fallback_font());
     } else if (neon && effect_until_ms > now) {
         const char* feedback = nullptr;
         switch (effect) {
-        case Feedback::Blocked: feedback = "BOARD_VISIBLE_CONFLICT"; break;
         case Feedback::CheckCorrect:
         case Feedback::Revealed: feedback = "BOARD_CONFIRMED"; break;
         case Feedback::CheckWrong: feedback = "BOARD_WRONG_VALUE"; break;
-        case Feedback::Occupied: feedback = "BOARD_OCCUPIED"; break;
         default: break;
         }
         if (feedback) {
@@ -1071,8 +1120,9 @@ void GrideliumApp::_input(const Ref<InputEvent>& event) {
 
 void GrideliumApp::handle_motion(const Ref<InputEventMouseMotion>& event) {
     pointer = event->get_position();
-    if (uses_neon_board() && neon_board.panning) {
-        pan_neon(event->get_relative() * -0.025f);
+    if (uses_neon_board() && neon_board.gesture != BoardSpace::Gesture::None) {
+        neon_board.move(pointer, 0.0016f + player_preferences_data.controls.orbit_speed * 0.00115f,
+            neon_board.centers);
         get_viewport()->set_input_as_handled();
         return;
     }
@@ -1135,10 +1185,39 @@ void GrideliumApp::clear_board_press() {
 void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
     pointer = event->get_position();
     const auto mouse_button = event->get_button_index();
-    if (uses_neon_board() && mouse_button == MOUSE_BUTTON_MIDDLE) {
-        neon_board.panning = event->is_pressed() && game_layout().board_view.has_point(pointer);
-        get_viewport()->set_input_as_handled();
-        return;
+    if (uses_neon_board()) {
+        const bool inside = neon_board.contains(pointer);
+        const auto gesture = neon_board.gesture;
+        const bool middle = mouse_button == MOUSE_BUTTON_MIDDLE;
+        const bool left = mouse_button == MOUSE_BUTTON_LEFT;
+        const bool wheel = mouse_button == MOUSE_BUTTON_WHEEL_UP || mouse_button == MOUSE_BUTTON_WHEEL_DOWN;
+        if (wheel && inside) {
+            if (event->is_pressed()) {
+                const float direction = mouse_button == MOUSE_BUTTON_WHEEL_UP ? 1.0f : -1.0f;
+                const float units = event->get_factor() > 0 ? event->get_factor() : 1.0f;
+                neon_board.zoom_at(pointer, direction * units *
+                    (0.06f + player_preferences_data.controls.zoom_speed * 0.035f), neon_board.centers);
+            }
+            get_viewport()->set_input_as_handled();
+            return;
+        }
+        if (gesture != BoardSpace::Gesture::None) {
+            if (!event->is_pressed() && (gesture == BoardSpace::Gesture::Pan ? middle : left)) {
+                neon_board.cancel_gesture();
+            }
+            get_viewport()->set_input_as_handled();
+            return;
+        }
+        if (middle && inside && event->is_pressed() && !press) {
+            neon_board.begin(BoardSpace::Gesture::Pan, pointer);
+            get_viewport()->set_input_as_handled();
+            return;
+        }
+        if (left && inside && event->is_pressed() && !press && cell_at(pointer) < 0) {
+            neon_board.begin(BoardSpace::Gesture::OrbitPending, pointer);
+            get_viewport()->set_input_as_handled();
+            return;
+        }
     }
     if (!uses_neon_board() && board_format() != Format::Classic) {
         const bool on_grid = game_layout().board_view.has_point(pointer);
@@ -1213,7 +1292,9 @@ void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
                        !(target.kind == TargetKind::Digit && settings.drag_digits && !uses_classic_presentation() &&
                          !uses_bureau_board() && !uses_neon_board() && !right)) {
                 const int active_cell = selection_active && selected == recorded->cell ? selected : -1;
-                perform_target(recorded->target, active_cell, recorded->digit_action, true);
+                const auto entry = target.kind == TargetKind::Digit
+                    ? drag_entry(*recorded, event->is_ctrl_pressed()) : recorded->digit_action;
+                perform_target(recorded->target, active_cell, entry, true);
             }
         }
         queue_redraw();
@@ -1242,7 +1323,7 @@ void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
     }
     press = Press{{}, pointer, cell, ActionKind::Enter, action, right};
     const auto& state = session->state();
-    if (!action && !tutorial_playing && state.puzzle.givens[cell] == 0 && !state.cells[cell].confirmed) {
+    if (!action && !tutorial_playing) {
         if (const int value = state.cells[cell].value; value != 0) {
             press->cell_drag = {TargetKind::CellValue, value};
         } else if (digit) {
@@ -1322,12 +1403,18 @@ void GrideliumApp::handle_key(const Ref<InputEventKey>& event) {
         return;
     }
     if (uses_neon_board()) {
-        if (binding_pressed(Binding::Center, event)) {
-            neon_board.goal = {};
+        const auto& keys = player_preferences_data.controls.keys;
+        const bool home_alternative = key == KEY_HOME && !ctrl && !alt && !event->is_shift_pressed()
+            && !event->is_meta_pressed() && std::ranges::find(keys, static_cast<std::uint32_t>(KEY_HOME)) == keys.end();
+        const bool default_home = key == KEY_HOME && binding_pressed(Binding::View, event);
+        if (binding_pressed(Binding::Center, event) || home_alternative || default_home) {
+            neon_board.center();
             return;
         }
         if (binding_pressed(Binding::View, event)) {
-            neon_board.frontal = !neon_board.frontal;
+            neon_board.reset(player_preferences_data.controls.frontal, neon_board.centers.back().x + 0.46f,
+                board_format() == Format::Classic);
+            neon_board.update(0, neon_board.centers);
             return;
         }
     }
@@ -1488,12 +1575,15 @@ void GrideliumApp::dispatch(Action action, bool mouse_input) {
     if (outcome.feedback == Feedback::None && !outcome.changed) {
         return;
     }
+    if (outcome.refusal) {
+        refusal = outcome.refusal;
+        refusal_until_ms = now + 3200;
+    }
     if (outcome.feedback == Feedback::Occupied) {
-        if (uses_neon_board()) {
-            effect = outcome.feedback;
-            effect_cell = cell;
-            effect_until_ms = now + 660;
-        }
+        effect = outcome.feedback;
+        effect_cell = cell;
+        blockers = outcome.blockers;
+        effect_until_ms = now + 660;
         start_cell_feedback(action, before, outcome, now_ms());
         queue_redraw();
         return;
@@ -1509,6 +1599,7 @@ void GrideliumApp::dispatch(Action action, bool mouse_input) {
     effect = outcome.feedback;
     effect_cell = cell;
     blockers = outcome.blockers;
+    blockers.insert(blockers.end(), outcome.refused_cells.begin(), outcome.refused_cells.end());
     effect_until_ms = now + 660;
     if (outcome.incorrect_full || effect == Feedback::IncorrectFull) {
         incorrect_until_ms = now + 2700;

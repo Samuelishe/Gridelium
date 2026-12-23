@@ -620,7 +620,8 @@ void GrideliumApp::update_ranking_missions() {
     ranking_mission_option->clear();
     const auto& chapter = campaign::chapters()[static_cast<std::size_t>(ranking_chapter)];
     for (const auto* mission : missions_in(chapter)) {
-        ranking_mission_option->add_item(mission_name(mission->number));
+        ranking_mission_option->add_item(chapter.theme == campaign::Theme::Neon ?
+            neon_mission_name(mission->number) : mission_name(mission->number));
     }
     ranking_mission_option->select(ranking_mission);
 }

@@ -280,7 +280,8 @@ void GrideliumApp::load_journal_overview(std::span<const campaign::Record> recor
             const auto& record = *item.mission;
             const auto* mission = campaign::find_mission(record.mission_id);
             const auto* chapter = campaign::chapter_for(record.mission_id);
-            auto title = chapter_name(chapter->theme) + String::utf8(" · ") + mission_name(mission->number);
+            auto title = chapter_name(chapter->theme) + String::utf8(" · ") + (chapter->theme == campaign::Theme::Neon
+                ? neon_mission_name(mission->number) : mission_name(mission->number));
             if (record.type != campaign::puzzle_type(mission->rules)) {
                 title += String::utf8(" · ") + text("BUREAU_LEGACY");
             }
@@ -348,7 +349,7 @@ void GrideliumApp::refresh_journal() {
                 for (const auto& mission : group.missions) {
                     const auto type = campaign::puzzle_type(mission.rules);
                     const auto* best = view.progress.best(mission.id, {}, type);
-                    const auto name = mission_name(mission.number);
+                    const auto name = chapter.theme == campaign::Theme::Neon ? neon_mission_name(mission.number) : mission_name(mission.number);
                     const auto add_result = [&](const campaign::Record& result, const String& caption) {
                         const auto count = view.mission_attempts.at({mission.id, result.type});
                         view.rows.push_back({{caption, number(count), campaign_preset_name(result.preset),

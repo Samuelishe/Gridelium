@@ -33,6 +33,8 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
 #include <exception>
 #include <iterator>
 #include <random>
@@ -469,7 +471,12 @@ void GrideliumApp::_notification(int what) {
         else if (screen == Screen::Game) update_grid_view();
         else if (form_frame) layout_changed();
     }
-    if (what == NOTIFICATION_EXIT_TREE || (what == NOTIFICATION_WM_MOUSE_EXIT && press)) {
+    if (what == NOTIFICATION_WM_WINDOW_FOCUS_OUT) {
+        neon_board.cancel_gesture();
+        board_panning = false;
+    }
+    if (what == NOTIFICATION_EXIT_TREE || what == NOTIFICATION_WM_WINDOW_FOCUS_OUT ||
+        (what == NOTIFICATION_WM_MOUSE_EXIT && press)) {
         clear_board_press();
     }
     if (what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
@@ -753,10 +760,12 @@ void GrideliumApp::show(Screen next) {
     message_until_ms = 0;
     clear_board_press();
     clear_cell_feedback();
+    refusal.reset();
+    refusal_until_ms = 0;
     eraser_active = false;
     decimal_input.reset();
     board_panning = false;
-    neon_board.panning = false;
+    neon_board.cancel_gesture();
     binding_capture.reset();
     hover_value = 0;
     keyboard_value = 0;
@@ -1159,18 +1168,42 @@ void GrideliumApp::generate_puzzle(Difficulty difficulty, std::uint64_t seed, As
                                   std::optional<MissionRequest> mission,
                                   std::optional<std::uint64_t> previous_puzzle, Format format, PuzzleType type) {
     const bool is_mission = mission.has_value();
+    const auto* neon = mission && type == PuzzleType::Thermo && mission->id.starts_with("neon-")
+        ? campaign::find_mission(mission->id) : nullptr;
+    const int profile = neon ? neon->number : 0;
     std::promise<std::optional<Puzzle>> response;
     auto future = response.get_future();
     generation.emplace(Generation{
         std::move(mission), assist, preset_choice, std::move(future),
-        std::jthread([format, difficulty, seed, previous_puzzle, is_mission, type,
+        std::jthread([format, difficulty, seed, previous_puzzle, is_mission, type, profile,
                 result = std::move(response)](std::stop_token stop) mutable {
             try {
                 const int tries = is_mission ? 8 : 1;
                 for (int trial = 0; trial < tries && !stop.stop_requested(); ++trial) {
                     auto puzzle = generate(type, format, difficulty, seed + static_cast<std::uint64_t>(trial), stop);
                     if (puzzle && (!previous_puzzle || campaign_puzzle_signature(*puzzle) != *previous_puzzle)) {
-                        result.set_value(std::move(puzzle));
+                        if (profile && trial + 1 < tries && !stop.stop_requested()) {
+                            // Обычная задача готова. Дополнительный seed использует остаток лимита и до 180 мс.
+                            std::stop_source budget;
+                            const std::stop_callback canceled(stop, [&budget] { budget.request_stop(); });
+                            std::jthread timer([&budget](std::stop_token done) {
+                                std::condition_variable_any clock;
+                                std::mutex mutex;
+                                std::unique_lock lock(mutex);
+                                clock.wait_for(lock, done, std::chrono::milliseconds(180), [] { return false; });
+                                if (!done.stop_requested()) {
+                                    budget.request_stop();
+                                }
+                            });
+                            auto alternate = generate(type, format, difficulty,
+                                seed + static_cast<std::uint64_t>(trial + 1), budget.get_token());
+                            timer.request_stop();
+                            if (alternate && (!previous_puzzle || campaign_puzzle_signature(*alternate) != *previous_puzzle)
+                                && campaign::neon_topology_fit(profile, *alternate) > campaign::neon_topology_fit(profile, *puzzle)) {
+                                puzzle = std::move(alternate);
+                            }
+                        }
+                        result.set_value(stop.stop_requested() ? std::nullopt : std::move(puzzle));
                         return;
                     }
                 }
@@ -1476,6 +1509,7 @@ void GrideliumApp::pause() {
         return;
     }
     session->pause(now_ms());
+    neon_board.hide();
     pause_ui_pending = true;
     clear_board_press();
     clear_cell_feedback();
@@ -1786,6 +1820,9 @@ void GrideliumApp::save_preferences() {
     personal.controls.reduced_effects = reduced_effects_option->is_pressed();
     personal.controls.frontal = camera_view_option->get_selected() == 1;
     personal.controls.camera_speed = camera_speed_option->get_selected() + 1;
+    personal.controls.orbit_speed = orbit_speed_option->get_selected() + 1;
+    personal.controls.zoom_speed = zoom_speed_option->get_selected() + 1;
+    personal.controls.spatial_quality = spatial_quality_option->get_selected();
     personal.controls.glow = glow_option->get_selected();
     if (!player_store || !player_store->save_player_preferences(personal)) {
         notify_message("SAVE_ERROR");

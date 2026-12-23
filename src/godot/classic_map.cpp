@@ -143,7 +143,7 @@ void GrideliumApp::classic_map_form(const campaign::Chapter& chapter, const Camp
             }
             auto* tile = memnew(Button);
             clear_button_surface(*tile);
-            tile->set_accessibility_name(mission_name(mission.number));
+            tile->set_accessibility_name(uses_neon_ui() ? neon_mission_name(mission.number) : mission_name(mission.number));
             auto description = text(!available ? "MISSION_LOCKED" : active ? "MISSION_IN_PROGRESS" :
                                     record ? "CLASSIC_MISSION_COMPLETED" : "MISSION_AVAILABLE");
             if (record) {
@@ -182,6 +182,9 @@ void GrideliumApp::select_classic_mission(int index) {
     view.selected = static_cast<std::size_t>(index);
     const auto& tile = view.tiles[view.selected];
     selected_mission_id = tile.mission->id;
+    if (uses_neon_ui()) {
+        prepare_neon_map_preview(tile.mission->number);
+    }
     view.requirement->set_text(tile.requirement);
     view.requirement->set_visible(!tile.requirement.is_empty());
     view.launch->set_visible(tile.available);

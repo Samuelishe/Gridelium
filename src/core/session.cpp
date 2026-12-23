@@ -169,6 +169,11 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         return transfer(action, now_ms);
     }
     if (!editable(action.cell)) {
+        if (valid_cell(action.cell, state_.puzzle.format) && valid_digit(action.digit, state_.puzzle.format)
+            && (action.kind == ActionKind::Enter || action.kind == ActionKind::AddNote
+                || action.kind == ActionKind::ToggleNote)) {
+            return {Feedback::Blocked, false, {action.cell}, false, Refusal{RefusalKind::Fixed, action.digit}};
+        }
         return {};
     }
 
@@ -211,7 +216,7 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         }
         if (current.value != 0) {
             if (action.kind == ActionKind::Enter && current.value != action.digit) {
-                return {Feedback::Occupied, false, {}};
+                return {Feedback::Occupied, false, {action.cell}, false, Refusal{RefusalKind::Occupied, action.digit}};
             }
             return {};
         }
@@ -261,7 +266,8 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
     return commit(Edit{{action.cell, current, after}, {}}, now_ms);
 }
 
-void Session::collect_conflicts(int cell, const Edit& edit, std::vector<int>& blockers) const {
+void Session::collect_conflicts(int cell, const Edit& edit, ActionResult& result) const {
+    auto& blockers = result.blockers;
     const auto value_at = [&](int id) {
         if (id == edit.cell) {
             return edit.after.value;
@@ -278,13 +284,28 @@ void Session::collect_conflicts(int cell, const Edit& edit, std::vector<int>& bl
     };
 
     const int digit = value_at(cell);
-    for (const int peer : topology::for_format(state_.puzzle.format).peers(cell)) {
-        if (value_at(peer) == digit) {
-            add_blocker(peer);
+    const auto format = state_.puzzle.format;
+    const int width = side(format);
+    const auto explain = [&](RefusalKind reason, int constraint = -1) {
+        if (!result.refusal) {
+            result.refusal = Refusal{reason, digit, constraint};
         }
+        if (std::ranges::find(result.refused_cells, cell) == result.refused_cells.end()) {
+            result.refused_cells.push_back(cell);
+        }
+    };
+    for (const int peer : topology::for_format(format).peers(cell)) {
+        if (value_at(peer) != digit) {
+            continue;
+        }
+        explain(peer / width == cell / width ? RefusalKind::Row :
+            peer % width == cell % width ? RefusalKind::Column : RefusalKind::Block);
+        add_blocker(peer);
     }
-    for (const auto& path : state_.puzzle.thermometers) {
-        if (std::ranges::find(path, cell) == path.end()) {
+    for (std::size_t index = 0; index < state_.puzzle.thermometers.size(); ++index) {
+        const auto& path = state_.puzzle.thermometers[index];
+        const auto member = std::ranges::find(path, cell);
+        if (member == path.end()) {
             continue;
         }
         std::array<topology::Mask, max_side * max_side> domains;
@@ -293,6 +314,25 @@ void Session::collect_conflicts(int cell, const Edit& edit, std::vector<int>& bl
             domains[member] = value ? topology::bit(value) : topology::all_digits(state_.puzzle.format);
         }
         if (!thermo::propagate(path, domains)) {
+            const int position = static_cast<int>(member - path.begin());
+            const int maximum = width - static_cast<int>(path.size()) + position + 1;
+            auto reason = RefusalKind::ThermoSpace;
+            if (digit <= position) {
+                reason = RefusalKind::ThermoLow;
+            } else if (digit > maximum) {
+                reason = RefusalKind::ThermoHigh;
+            } else {
+                for (std::size_t i = 0; i < path.size(); ++i) {
+                    const int value = value_at(path[i]);
+                    const int index_in_path = static_cast<int>(i);
+                    if (value && ((index_in_path < position && value >= digit)
+                        || (index_in_path > position && value <= digit))) {
+                        reason = RefusalKind::ThermoOrder;
+                        break;
+                    }
+                }
+            }
+            explain(reason, static_cast<int>(index));
             for (const int member : path) {
                 if (value_at(member)) {
                     add_blocker(member);
@@ -313,24 +353,24 @@ void Session::collect_conflicts(int cell, const Edit& edit, std::vector<int>& bl
             }
         }
         if (repeats || !cage_has_combination(cage, used)) {
-            bool other_filled = false;
+            explain(repeats ? RefusalKind::CageRepeat : RefusalKind::CageSum, index);
             for (const int peer : cage.cells) {
                 if (peer != cell && value_at(peer) != 0) {
-                    other_filled = true;
                     add_blocker(peer);
                 }
-            }
-            if (!other_filled) {
-                add_blocker(cell);
             }
         }
     }
 }
 
 ActionResult Session::transfer(Action action, std::int64_t now_ms) {
-    if (action.source == action.cell || !editable(action.source) || !valid_cell(action.cell, state_.puzzle.format)
+    if (action.source == action.cell || !valid_cell(action.source, state_.puzzle.format)
+        || !valid_cell(action.cell, state_.puzzle.format)
         || !valid_digit(action.digit, state_.puzzle.format)) {
         return {};
+    }
+    if (!editable(action.source)) {
+        return {Feedback::Blocked, false, {action.source}, false, Refusal{RefusalKind::Fixed, action.digit}};
     }
     const Cell source = state_.cells[action.source];
     const Cell target = state_.cells[action.cell];
@@ -340,13 +380,13 @@ ActionResult Session::transfer(Action action, std::int64_t now_ms) {
         return {};
     }
     if (!editable(action.cell)) {
-        return {Feedback::Blocked, false, {action.cell}};
+        return {Feedback::Blocked, false, {action.cell}, false, Refusal{RefusalKind::Fixed, action.digit}};
     }
     if ((note || action.copy) && target.value != 0) {
         if (!note && target.value == source.value) {
             return {};
         }
-        return {Feedback::Occupied, false, {}};
+        return {Feedback::Occupied, false, {action.cell}, false, Refusal{RefusalKind::Occupied, action.digit}};
     }
 
     Cell next_source = source;
@@ -381,12 +421,12 @@ ActionResult Session::commit(Edit edit, std::int64_t now_ms) {
     if (state_.assist.block_conflicts) {
         ActionResult blocked{Feedback::Blocked, false, {}};
         if (first_changed && edit.after.value) {
-            collect_conflicts(edit.cell, edit, blocked.blockers);
+            collect_conflicts(edit.cell, edit, blocked);
         }
         if (second_changed && edit.second->after.value) {
-            collect_conflicts(edit.second->cell, edit, blocked.blockers);
+            collect_conflicts(edit.second->cell, edit, blocked);
         }
-        if (!blocked.blockers.empty()) {
+        if (blocked.refusal) {
             return blocked;
         }
     }

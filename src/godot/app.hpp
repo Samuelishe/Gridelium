@@ -1,5 +1,7 @@
 #pragma once
 
+#include "board_space.hpp"
+
 #include "../core/campaign.hpp"
 #include "../platform/books.hpp"
 #include "../platform/profiles.hpp"
@@ -105,11 +107,7 @@ private:
         godot::Rect2 rail;
         float rail_scale;
     };
-    struct NeonBoard {
-        godot::SubViewport* viewport = nullptr;
-        godot::TextureRect* output = nullptr;
-        godot::Node3D* pieces = nullptr;
-        godot::Camera3D* camera = nullptr;
+    struct NeonBoard : BoardSpace {
         std::vector<godot::MeshInstance3D*> tiles;
         std::vector<godot::Vector3> centers;
         std::vector<float> lift;
@@ -120,11 +118,9 @@ private:
         std::array<godot::Ref<godot::Material>, 7> surfaces;
         std::vector<godot::Ref<godot::Material>> tube_lights;
         std::optional<Puzzle> puzzle;
-        godot::Vector3 focus;
-        godot::Vector3 goal;
-        float angle = 0;
-        bool frontal = false;
-        bool panning = false;
+        int mission = -1;
+        godot::Node3D* scenery = nullptr;
+        godot::Node3D* pulses = nullptr;
     };
     struct ClassicLayout {
         godot::Vector2 origin;
@@ -273,6 +269,7 @@ private:
         godot::Button* setup = nullptr;
         godot::Button* ranking = nullptr;
         godot::Label* requirement = nullptr;
+        std::array<godot::SubViewport*, 22> previews{};
     };
     struct MissionRequest {
         std::string id;
@@ -488,6 +485,9 @@ private:
     godot::CheckButton* reduced_effects_option = nullptr;
     godot::OptionButton* camera_view_option = nullptr;
     godot::OptionButton* camera_speed_option = nullptr;
+    godot::OptionButton* orbit_speed_option = nullptr;
+    godot::OptionButton* zoom_speed_option = nullptr;
+    godot::OptionButton* spatial_quality_option = nullptr;
     godot::OptionButton* glow_option = nullptr;
     void create_theme();
     void style_neon_controls();
@@ -513,15 +513,19 @@ private:
     const godot::Ref<godot::Texture2D>& neon_medal(campaign::Medal medal);
     void layout_neon_map();
     void draw_neon_map();
+    void prepare_neon_map_preview(int mission);
+    godot::String neon_mission_name(int mission) const;
+    void draw_neon_tool(TargetKind kind, const godot::Rect2& bounds, const godot::String& title,
+        float scale, bool enabled);
     void layout_neon_preparation();
     void draw_neon_preparation();
     void layout_neon_victory();
     void draw_neon_victory();
     std::array<godot::Ref<godot::Texture2D>, 4> neon_medals;
+    std::array<godot::Ref<godot::Texture2D>, 7> neon_tools;
     int neon_cell_at(godot::Vector2 cursor) const;
     int neon_note_at(int cell, godot::Vector2 cursor) const;
     godot::Rect2 neon_glyph_at(int cell, int digit = 0) const;
-    void pan_neon(godot::Vector2 motion);
     void reveal_neon_cell();
     NeonBoard neon_board;
     [[nodiscard]] bool uses_classic_presentation() const;
@@ -823,6 +827,10 @@ private:
     Feedback effect = Feedback::None;
     std::vector<int> blockers;
     std::int64_t effect_until_ms = 0;
+    std::int64_t refusal_until_ms = 0;
+    std::optional<Refusal> refusal;
+    godot::String refusal_text() const;
+    void draw_refusal(godot::Rect2 bounds, int font_size, godot::Color tint);
     std::int64_t incorrect_until_ms = 0;
 };
 

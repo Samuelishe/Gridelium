@@ -198,12 +198,15 @@ bool valid_player(const PlayerPreferences& value) {
     return valid_assist(value.assist) && valid_difficulty(value.difficulty) && valid_preset(value.preset)
         && supports_format(value.type, value.format) && value.controls.camera_speed >= 1 && value.controls.camera_speed <= 5
         && value.controls.glow >= 0 && value.controls.glow <= 4
+        && value.controls.orbit_speed >= 1 && value.controls.orbit_speed <= 5
+        && value.controls.zoom_speed >= 1 && value.controls.zoom_speed <= 5
+        && value.controls.spatial_quality >= 0 && value.controls.spatial_quality <= 2
         && std::ranges::all_of(std::views::iota(std::size_t{0}, binding_count), [&](std::size_t index) {
             return valid_binding(value.controls, index, value.controls.keys[index]);
         });
 }
 
-bool read_controls(std::istream& input, Controls& controls) {
+bool read_controls(std::istream& input, Controls& controls, int schema) {
     if (!flag(input, controls.edge_pan) || !flag(input, controls.frontal) || !flag(input, controls.reduced_effects)
         || !number(input, controls.camera_speed) || !number(input, controls.glow)) {
         return false;
@@ -213,7 +216,18 @@ bool read_controls(std::istream& input, Controls& controls) {
             return false;
         }
     }
-    return true;
+    if (schema == 4) {
+        auto& center = controls.keys[static_cast<std::size_t>(Binding::Center)];
+        auto& view = controls.keys[static_cast<std::size_t>(Binding::View)];
+        if (view == 'V' && center == 4194317) {
+            const auto reset = default_bindings[static_cast<std::size_t>(Binding::View)];
+            center = 'V';
+            view = std::ranges::find(controls.keys, reset) == controls.keys.end() ? reset : 4194317;
+        }
+        return true;
+    }
+    return number(input, controls.orbit_speed) && number(input, controls.zoom_speed)
+        && number(input, controls.spatial_quality);
 }
 
 bool read_preferences(std::istream& input, PlayerPreferences& prefs) {
@@ -355,7 +369,7 @@ std::string write_registry(const Registry& registry) {
 
 std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string_view raw, const Session* verified) {
     int schema = 0;
-    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 4);
+    const auto payload = platform::unpack_record("PLAYER", raw, &schema, 5);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -367,7 +381,7 @@ std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string
     if (!number(input, player.revision) || player.revision == 0 || !read_preferences(input, player.preferences)
         || (schema >= 2 && !number(input, format))
         || (schema >= 3 && !enumeration(input, player.preferences.type, schema >= 4 ? PuzzleType::Thermo : PuzzleType::Killer))
-        || (schema >= 4 && !read_controls(input, player.preferences.controls))
+        || (schema >= 4 && !read_controls(input, player.preferences.controls, schema))
         || !flag(input, active)) {
         return failure(corrupted);
     }
@@ -415,7 +429,13 @@ std::expected<PlayerRecord, std::error_code> read_player_with_puzzle(std::string
 }
 
 std::string write_player(const PlayerRecord& player) {
-    const bool modern = player.preferences.controls != Controls{} || player.preferences.type == PuzzleType::Thermo
+    const auto& spatial = player.preferences.controls;
+    const Controls defaults;
+    const bool spatial_options = spatial.orbit_speed != defaults.orbit_speed || spatial.zoom_speed != defaults.zoom_speed
+        || spatial.spatial_quality != defaults.spatial_quality
+        || (spatial.keys[static_cast<std::size_t>(Binding::Center)] == 4194317
+            && spatial.keys[static_cast<std::size_t>(Binding::View)] == 'V');
+    const bool modern = spatial_options || player.preferences.controls != Controls{} || player.preferences.type == PuzzleType::Thermo
         || (player.attempt && player.attempt->session.state().puzzle.type == PuzzleType::Thermo)
         || std::ranges::any_of(player.results, [](const auto& item) { return item.type == PuzzleType::Thermo; });
     const bool typed = modern || player.preferences.type == PuzzleType::Killer
@@ -441,6 +461,9 @@ std::string write_player(const PlayerRecord& player) {
         for (const auto key : controls.keys) {
             output << ' ' << key;
         }
+        if (spatial_options) {
+            output << ' ' << controls.orbit_speed << ' ' << controls.zoom_speed << ' ' << controls.spatial_quality;
+        }
         output << '\n';
     }
     output << player.attempt.has_value() << '\n';
@@ -452,7 +475,7 @@ std::string write_player(const PlayerRecord& player) {
     for (const auto& item : player.results) {
         write_result(output, item);
     }
-    return platform::pack_record("PLAYER", output.str(), modern ? 4 : typed ? 3 : extended ? 2 : 1);
+    return platform::pack_record("PLAYER", output.str(), spatial_options ? 5 : modern ? 4 : typed ? 3 : extended ? 2 : 1);
 }
 
 std::filesystem::path player_file(const std::filesystem::path& root, std::string_view id) {

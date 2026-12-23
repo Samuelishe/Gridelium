@@ -1,5 +1,7 @@
 #include "campaign.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <utility>
 
@@ -59,6 +61,47 @@ const std::vector<Chapter>& chapters() {
         }),
     };
     return content;
+}
+
+int neon_topology_fit(int mission, const Puzzle& puzzle) {
+    struct Profile {
+        int short_paths, long_paths, turns, crossings, density, variety;
+    };
+    constexpr std::array<Profile, 21> profiles{{
+        {3,-1, 0, 0,-1, 0}, {2, 2, 0, 0, 0, 2}, {0, 0, 0, 4, 0, 0}, {0, 0, 4, 1, 0, 0},
+        {0, 0, 2, 0, 1, 3}, {0, 4,-2, 1, 0, 0}, {1, 1, 2, 0, 0, 1}, {0, 0, 4, 0, 0, 0},
+        {0, 2, 1, 0,-1, 0}, {2, 0, 0, 0,-1, 1}, {0, 0, 4, 1, 0, 0}, {1, 1, 0, 0, 0, 3},
+        {0, 0, 0, 0, 1,-3}, {0, 0, 2, 2, 0, 0}, {0, 2, 1, 0, 1, 0}, {1, 1, 0, 1, 0, 2},
+        {0, 1, 1, 0, 2, 0}, {0, 3,-1, 0,-1, 0}, {0, 1, 1, 3, 1, 0}, {1, 2, 0, 0, 0, 4},
+        {0, 1, 2, 2, 1, 1}
+    }};
+    if (mission < 1 || mission > static_cast<int>(profiles.size()) || puzzle.thermometers.empty()) {
+        return 0;
+    }
+    const auto profile = profiles[mission - 1];
+    const int width = side(puzzle.format);
+    const auto block = [&](int cell) {
+        return (cell / width / block_rows(puzzle.format)) * width + cell % width / block_columns(puzzle.format);
+    };
+    int score = 0;
+    int shortest = width;
+    int longest = 0;
+    for (const auto& path : puzzle.thermometers) {
+        const int length = static_cast<int>(path.size());
+        shortest = std::min(shortest, length);
+        longest = std::max(longest, length);
+        score += (length == 2 ? profile.short_paths : 0) + std::max(0, length - 3) * profile.long_paths;
+        score += length * profile.density;
+        for (int i = 1; i < length; ++i) {
+            if (block(path[i - 1]) != block(path[i])) {
+                score += profile.crossings;
+            }
+            if (i > 1 && path[i] - path[i - 1] != path[i - 1] - path[i - 2]) {
+                score += profile.turns;
+            }
+        }
+    }
+    return score + (longest - shortest) * profile.variety;
 }
 
 } // namespace gridelium::campaign

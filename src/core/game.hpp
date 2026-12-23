@@ -150,11 +150,22 @@ struct Action {
 
 enum class Feedback { None, Changed, Blocked, CheckCorrect, CheckWrong, Revealed, IncorrectFull, Won, Occupied };
 
+enum class RefusalKind { Row, Column, Block, ThermoOrder, ThermoLow, ThermoHigh, ThermoSpace,
+    CageRepeat, CageSum, Fixed, Occupied };
+
+struct Refusal {
+    RefusalKind kind;
+    int digit;
+    int constraint = -1;
+};
+
 struct ActionResult {
     Feedback feedback = Feedback::None;
     bool changed = false;
     std::vector<int> blockers;
     bool incorrect_full = false;
+    std::optional<Refusal> refusal{};
+    std::vector<int> refused_cells{};
 };
 
 class Session {
@@ -176,7 +187,7 @@ public:
 
 private:
     [[nodiscard]] bool editable(int cell) const;
-    void collect_conflicts(int cell, const Edit& edit, std::vector<int>& blockers) const;
+    void collect_conflicts(int cell, const Edit& edit, ActionResult& result) const;
     ActionResult transfer(Action action, std::int64_t now_ms);
     ActionResult commit(Edit edit, std::int64_t now_ms);
     void freeze_linked_history(int cell);

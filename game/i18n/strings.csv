@@ -192,12 +192,12 @@ CONTROL_LEFT,Move left,Влево
 CONTROL_DOWN,Move down,Вниз
 CONTROL_RIGHT,Move right,Вправо
 CONTROL_CENTER,Center board,Центрировать поле
-CONTROL_VIEW,Switch view,Сменить ракурс
+CONTROL_VIEW,Reset 3D view,Восстановить 3D-ракурс
 CONTROL_COPY,Copy during a drag,Копирование при переносе
 CONTROL_PAN,Pan with middle mouse button,Панорамирование средней кнопкой
-CONTROL_EDGE,Scroll at board edge,Прокрутка у края поля
+CONTROL_EDGE,Pan at viewport edge,Панорамирование у края поля
 CONTROL_REDUCED,Reduced effects,Уменьшенные эффекты
-CONTROL_SPEED,Camera speed,Скорость камеры
+CONTROL_SPEED,Pan speed,Скорость перемещения
 CONTROL_GLOW,Glow intensity,Интенсивность свечения
 CONTROL_DEFAULT_VIEW,Initial view,Начальный ракурс
 CONTROL_ISOMETRIC,Isometric,Изометрический
@@ -485,3 +485,48 @@ PREVIEW_PAN_HINT,Drag the sheet · Scroll to zoom,Перетащите лист 
 EDITOR_PAN_HINT,Middle drag or Space + drag,СКМ или пробел + ЛКМ
 LEAVE_ATTEMPT,Leave attempt,Отложить попытку
 BK_SAVE_SHORT,Save,Сохранить
+CONTROL_ORBIT_SPEED,Orbit sensitivity,Чувствительность вращения
+CONTROL_ZOOM_SPEED,Zoom speed,Скорость приближения
+CONTROL_SPATIAL_QUALITY,3D antialiasing,Сглаживание 3D
+CONTROL_AA_OFF,Off,Выкл.
+CONTROL_AA_2,MSAA 2×,MSAA 2×
+CONTROL_AA_4,MSAA 4×,MSAA 4×
+REFUSAL_ROW,{digit} is already in this row,Число {digit} уже есть в строке
+REFUSAL_COLUMN,{digit} is already in this column,Число {digit} уже есть в столбце
+REFUSAL_BLOCK,{digit} is already in this box,Число {digit} уже есть в блоке
+REFUSAL_THERMO_ORDER,Digits must rise from the bulb,Числа должны возрастать от колбы
+REFUSAL_THERMO_LOW,{digit} is too low for this position,Число {digit} мало для этой позиции
+REFUSAL_THERMO_HIGH,{digit} is too high for this position,Число {digit} велико для этой позиции
+REFUSAL_THERMO_SPACE,Too little room for an increasing sequence,Для возрастающей цепочки не хватает места
+REFUSAL_CAGE_REPEAT,This digit already occurs in the cage,Это число уже есть в суммовой области
+REFUSAL_CAGE_SUM,These digits cannot reach the cage sum,Эта комбинация несовместима с суммой области
+REFUSAL_FIXED,Given and confirmed values are fixed,Исходные и подтверждённые числа закреплены
+NEON_MISSION_01,Spark,Искра
+NEON_MISSION_02,Polarity,Полярность
+NEON_MISSION_03,Gateway,Шлюз
+NEON_MISSION_04,Contour,Контур
+NEON_MISSION_05,Junction,Развилка
+NEON_MISSION_06,Transit,Транзит
+NEON_MISSION_07,Pulse,Импульс
+NEON_MISSION_08,Closed Loop,Замкнутый контур
+NEON_MISSION_09,Prism,Призма
+NEON_MISSION_10,Crystal Garden,Кристаллический сад
+NEON_MISSION_11,Refraction,Рефракция
+NEON_MISSION_12,Spectrum,Спектр
+NEON_MISSION_13,Synchronization,Синхронизация
+NEON_MISSION_14,Interference,Интерференция
+NEON_MISSION_15,Resonator,Резонатор
+NEON_MISSION_16,Inversion,Инверсия
+NEON_MISSION_17,Overload,Перегрузка
+NEON_MISSION_18,Monolith,Монолит
+NEON_MISSION_19,Convergence,Конвергенция
+NEON_MISSION_20,Cascade,Каскад
+NEON_MISSION_21,Core,Ядро
+NEON_GROUP_ACCESS,Groups unlock with two wins in the previous group.,Для открытия группы нужны две победы в предыдущей.
+CONTROL_ORBIT_GESTURE,Orbit by dragging empty space,Вращение ЛКМ по пустому пространству
+CONTROL_ZOOM_GESTURE,Zoom with the mouse wheel,Масштабирование колёсиком мыши
+NEON_PERIPHERY,Periphery,Периферия
+NEON_TRUNKS,Trunk Lines,Магистрали
+NEON_CRYSTALS,Crystals,Кристаллы
+NEON_RESONANCE,Resonance,Резонанс
+NEON_CORE_GROUP,Core,Ядро

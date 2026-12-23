@@ -90,6 +90,7 @@ struct Record {
 };
 
 const std::vector<Chapter>& chapters();
+[[nodiscard]] int neon_topology_fit(int mission, const Puzzle& puzzle);
 const Chapter* find_chapter(std::string_view id);
 const Chapter* chapter_for(std::string_view mission_id);
 const Mission* find_mission(std::string_view id);
