@@ -4,6 +4,7 @@
 #include "topology.hpp"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <utility>
 
@@ -31,7 +32,7 @@ bool ordinary_cell(Cell cell, Format format) {
 }
 
 bool history_matches(const SessionSnapshot& snapshot) {
-    if (snapshot.cursor > snapshot.history.size()) {
+    if (snapshot.fixed_history > snapshot.cursor || snapshot.cursor > snapshot.history.size()) {
         return false;
     }
     const Format format = snapshot.puzzle.format;
@@ -52,12 +53,22 @@ bool history_matches(const SessionSnapshot& snapshot) {
             return false;
         }
         const Edit& edit = snapshot.history[index];
-        if (!valid_cell(edit.cell, format) || snapshot.puzzle.givens[edit.cell] != 0 ||
-            !ordinary_cell(edit.before, format) || !ordinary_cell(edit.after, format) || edit.before == edit.after ||
-            edit.before != reconstructed[edit.cell]) {
+        const auto replay = [&](const CellEdit& change) {
+            if (!valid_cell(change.cell, format) || snapshot.puzzle.givens[change.cell] != 0 ||
+                !ordinary_cell(change.before, format) || !ordinary_cell(change.after, format) ||
+                change.before == change.after || change.before != reconstructed[change.cell]) {
+                return false;
+            }
+            reconstructed[change.cell] = change.after;
+            return true;
+        };
+        if (!replay(edit) || (edit.second && (edit.cell == edit.second->cell || !replay(*edit.second)))) {
             return false;
         }
-        reconstructed[edit.cell] = edit.after;
+        if (edit.second && index >= snapshot.fixed_history &&
+            (snapshot.cells[edit.cell].confirmed || snapshot.cells[edit.second->cell].confirmed)) {
+            return false;
+        }
     }
     return snapshot.cursor != snapshot.history.size() || matches_cursor();
 }
@@ -153,6 +164,9 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
     if (action.kind == ActionKind::Undo || action.kind == ActionKind::Redo) {
         return move_history(action.kind == ActionKind::Redo, now_ms);
     }
+    if (action.kind == ActionKind::TransferValue || action.kind == ActionKind::TransferNote) {
+        return transfer(action, now_ms);
+    }
     if (!editable(action.cell)) {
         return {};
     }
@@ -168,6 +182,7 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
             return {Feedback::CheckWrong, true, {}};
         }
         current = {solution, 0, true};
+        freeze_linked_history(action.cell);
         return {Feedback::CheckCorrect, true, {}};
     }
     if (action.kind == ActionKind::Reveal) {
@@ -177,6 +192,7 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         const bool grid_changed = current.value != solution;
         ++state_.reveals_used;
         current = {solution, 0, true};
+        freeze_linked_history(action.cell);
         ActionResult result{Feedback::Revealed, true, {}};
         if (grid_changed) {
             check_completion(result, now_ms);
@@ -200,41 +216,6 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         }
         if (action.kind == ActionKind::Promote && (current.notes & topology::bit(action.digit)) == 0) {
             return {};
-        }
-        ActionResult blocked{Feedback::Blocked, false, {}};
-        if (state_.assist.block_conflicts) {
-            for (const int peer : topology::for_format(format).peers(action.cell)) {
-                if (state_.cells[peer].value == action.digit) {
-                    blocked.blockers.push_back(peer);
-                }
-            }
-            if (const int index = cage_index(state_.puzzle, action.cell); index >= 0) {
-                const auto& cage = state_.puzzle.cages[index];
-                auto used = topology::bit(action.digit);
-                std::vector<int> filled;
-                bool repeats = false;
-                for (int peer : cage.cells) {
-                    if (peer != action.cell && state_.cells[peer].value) {
-                        const auto bit = topology::bit(state_.cells[peer].value);
-                        repeats |= (used & bit) != 0;
-                        used |= bit;
-                        filled.push_back(peer);
-                    }
-                }
-                if (repeats || !cage_has_combination(cage, used)) {
-                    if (filled.empty()) {
-                        filled.push_back(action.cell);
-                    }
-                    for (int peer : filled) {
-                        if (std::ranges::find(blocked.blockers, peer) == blocked.blockers.end()) {
-                            blocked.blockers.push_back(peer);
-                        }
-                    }
-                }
-            }
-        }
-        if (!blocked.blockers.empty()) {
-            return blocked;
         }
         // Продвижение и обычный ввод одинаково скрывают набор заметок.
         after.value = static_cast<std::uint8_t>(action.digit);
@@ -276,29 +257,203 @@ ActionResult Session::apply(Action action, std::int64_t now_ms) {
         return {};
     }
 
-    const bool grid_changed = after.value != current.value;
+    return commit(Edit{{action.cell, current, after}, {}}, now_ms);
+}
+
+void Session::collect_conflicts(int cell, const Edit& edit, std::vector<int>& blockers) const {
+    const auto value_at = [&](int id) {
+        if (id == edit.cell) {
+            return edit.after.value;
+        }
+        if (edit.second && id == edit.second->cell) {
+            return edit.second->after.value;
+        }
+        return state_.cells[id].value;
+    };
+    const auto add_blocker = [&](int id) {
+        if (std::ranges::find(blockers, id) == blockers.end()) {
+            blockers.push_back(id);
+        }
+    };
+
+    const int digit = value_at(cell);
+    for (const int peer : topology::for_format(state_.puzzle.format).peers(cell)) {
+        if (value_at(peer) == digit) {
+            add_blocker(peer);
+        }
+    }
+    if (const int index = cage_index(state_.puzzle, cell); index >= 0) {
+        const auto& cage = state_.puzzle.cages[index];
+        std::uint32_t used = 0;
+        bool repeats = false;
+        for (const int peer : cage.cells) {
+            if (const int value = value_at(peer); value != 0) {
+                const auto bit = topology::bit(value);
+                repeats |= (used & bit) != 0;
+                used |= bit;
+            }
+        }
+        if (repeats || !cage_has_combination(cage, used)) {
+            bool other_filled = false;
+            for (const int peer : cage.cells) {
+                if (peer != cell && value_at(peer) != 0) {
+                    other_filled = true;
+                    add_blocker(peer);
+                }
+            }
+            if (!other_filled) {
+                add_blocker(cell);
+            }
+        }
+    }
+}
+
+ActionResult Session::transfer(Action action, std::int64_t now_ms) {
+    if (action.source == action.cell || !editable(action.source) || !valid_cell(action.cell, state_.puzzle.format)
+        || !valid_digit(action.digit, state_.puzzle.format)) {
+        return {};
+    }
+    const Cell source = state_.cells[action.source];
+    const Cell target = state_.cells[action.cell];
+    const bool note = action.kind == ActionKind::TransferNote;
+    const auto mask = topology::bit(action.digit);
+    if (note ? source.value != 0 || (source.notes & mask) == 0 : source.value != action.digit) {
+        return {};
+    }
+    if (!editable(action.cell)) {
+        return {Feedback::Blocked, false, {action.cell}};
+    }
+    if ((note || action.copy) && target.value != 0) {
+        if (!note && target.value == source.value) {
+            return {};
+        }
+        return {Feedback::Occupied, false, {}};
+    }
+
+    Cell next_source = source;
+    Cell next_target = target;
+    if (note) {
+        next_target.notes |= mask;
+        if (!action.copy) {
+            next_source.notes &= ~mask;
+        }
+    } else {
+        next_target.value = source.value;
+        if (!action.copy) {
+            next_source.value = target.value;
+        }
+    }
+
+    const CellEdit source_change{action.source, source, next_source};
+    if (next_target == target) {
+        return next_source == source ? ActionResult{} : commit(Edit{source_change, {}}, now_ms);
+    }
+    Edit edit{{action.cell, target, next_target}, {}};
+    if (next_source != source) {
+        edit.second = source_change;
+    }
+    return commit(std::move(edit), now_ms);
+}
+
+ActionResult Session::commit(Edit edit, std::int64_t now_ms) {
+    const auto value_changed = [](const CellEdit& change) { return change.before.value != change.after.value; };
+    const bool first_changed = value_changed(edit);
+    const bool second_changed = edit.second && value_changed(*edit.second);
+    if (state_.assist.block_conflicts) {
+        ActionResult blocked{Feedback::Blocked, false, {}};
+        if (first_changed && edit.after.value) {
+            collect_conflicts(edit.cell, edit, blocked.blockers);
+        }
+        if (second_changed && edit.second->after.value) {
+            collect_conflicts(edit.second->cell, edit, blocked.blockers);
+        }
+        if (!blocked.blockers.empty()) {
+            return blocked;
+        }
+    }
+
     state_.history.resize(state_.cursor);
-    state_.history.push_back({action.cell, current, after});
+    state_.history.push_back(edit);
     ++state_.cursor;
-    current = after;
+    state_.cells[edit.cell] = edit.after;
+    if (edit.second) {
+        state_.cells[edit.second->cell] = edit.second->after;
+    }
 
     ActionResult result{Feedback::Changed, true, {}};
-    if (grid_changed) {
+    if (first_changed || second_changed) {
         check_completion(result, now_ms);
     }
     return result;
 }
 
+void Session::freeze_linked_history(int cell) {
+    auto& history = state_.history;
+    if (std::ranges::none_of(history, [cell](const Edit& edit) {
+            return edit.second && (edit.cell == cell || edit.second->cell == cell);
+        })) {
+        return;
+    }
+
+    // Вместе с защищённой операцией закрепляются её предшественники по обеим клеткам.
+    // Они образуют префикс, через который Undo не проходит. Независимые правки сохраняют порядок.
+    std::array<bool, max_side * max_side> fixed_cells{};
+    fixed_cells[cell] = true;
+    std::vector<bool> fixed(state_.cursor);
+    for (auto index = state_.cursor; index > state_.fixed_history; --index) {
+        const auto& edit = history[index - 1];
+        if (fixed_cells[edit.cell] || (edit.second && fixed_cells[edit.second->cell])) {
+            fixed[index - 1] = true;
+            fixed_cells[edit.cell] = true;
+            if (edit.second) {
+                fixed_cells[edit.second->cell] = true;
+            }
+        }
+    }
+    std::vector<Edit> updated;
+    updated.reserve(history.size());
+    for (std::size_t index = 0; index < state_.cursor; ++index) {
+        if (index < state_.fixed_history || fixed[index]) {
+            updated.push_back(history[index]);
+        }
+    }
+    const auto prior_fixed = state_.fixed_history;
+    state_.fixed_history = updated.size();
+    for (std::size_t index = prior_fixed; index < state_.cursor; ++index) {
+        if (!fixed[index]) {
+            updated.push_back(history[index]);
+        }
+    }
+
+    // Повтор сохраняется, только если обе исходные клетки ещё доступны и совпадают.
+    auto values = state_.cells;
+    const auto can_repeat = [&](const CellEdit& edit) { return editable(edit.cell) && values[edit.cell] == edit.before; };
+    for (auto index = state_.cursor; index < history.size(); ++index) {
+        const auto& edit = history[index];
+        if (can_repeat(edit) && (!edit.second || can_repeat(*edit.second))) {
+            updated.push_back(edit);
+            values[edit.cell] = edit.after;
+            if (edit.second) {
+                values[edit.second->cell] = edit.second->after;
+            }
+        }
+    }
+    history = std::move(updated);
+}
+
 std::optional<std::size_t> Session::history_target(bool redo) const {
+    const auto accessible = [&](const Edit& edit) {
+        return editable(edit.cell) && (!edit.second || editable(edit.second->cell));
+    };
     if (redo) {
         for (std::size_t index = state_.cursor; index < state_.history.size(); ++index) {
-            if (editable(state_.history[index].cell)) {
+            if (accessible(state_.history[index])) {
                 return index;
             }
         }
     } else {
-        for (std::size_t index = state_.cursor; index > 0; --index) {
-            if (editable(state_.history[index - 1].cell)) {
+        for (std::size_t index = state_.cursor; index > state_.fixed_history; --index) {
+            if (accessible(state_.history[index - 1])) {
                 return index - 1;
             }
         }
@@ -312,10 +467,17 @@ ActionResult Session::move_history(bool redo, std::int64_t now_ms) {
         return {};
     }
     const Edit& edit = state_.history[*target];
-    Cell& current = state_.cells[edit.cell];
-    const Cell replacement = redo ? edit.after : edit.before;
-    const bool grid_changed = replacement.value != current.value;
-    current = replacement;
+    const auto apply_change = [&](const CellEdit& change) {
+        auto& current = state_.cells[change.cell];
+        const Cell replacement = redo ? change.after : change.before;
+        const bool changed = replacement.value != current.value;
+        current = replacement;
+        return changed;
+    };
+    bool grid_changed = apply_change(edit);
+    if (edit.second) {
+        grid_changed |= apply_change(*edit.second);
+    }
     state_.cursor = redo ? *target + 1 : *target;
     ActionResult result{Feedback::Changed, true, {}};
     if (grid_changed) {

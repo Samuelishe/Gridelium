@@ -91,10 +91,16 @@ struct Cell {
     bool operator==(const Cell&) const = default;
 };
 
-struct Edit {
+struct CellEdit {
     int cell = 0;
     Cell before{};
     Cell after{};
+
+    bool operator==(const CellEdit&) const = default;
+};
+
+struct Edit : CellEdit {
+    std::optional<CellEdit> second;
 
     bool operator==(const Edit&) const = default;
 };
@@ -106,6 +112,7 @@ struct SessionSnapshot {
     std::vector<Cell> cells = std::vector<Cell>(cell_count);
     std::vector<Edit> history;
     std::size_t cursor = 0;
+    std::size_t fixed_history = 0;
     int checks_used = 0;
     int reveals_used = 0;
     std::int64_t elapsed_ms = 0;
@@ -113,12 +120,14 @@ struct SessionSnapshot {
     bool operator==(const SessionSnapshot&) const = default;
 };
 
-enum class ActionKind { Enter, AddNote, RemoveNote, ClearNotes, Erase, Promote, Check, Reveal, Undo, Redo, ToggleNote, EraseAt };
+enum class ActionKind { Enter, AddNote, RemoveNote, ClearNotes, Erase, Promote, Check, Reveal, Undo, Redo, ToggleNote, EraseAt, TransferValue, TransferNote };
 
 struct Action {
     ActionKind kind;
     int cell = -1;
     int digit = 0;
+    int source = -1;
+    bool copy = false;
 };
 
 enum class Feedback { None, Changed, Blocked, CheckCorrect, CheckWrong, Revealed, IncorrectFull, Won, Occupied };
@@ -149,6 +158,10 @@ public:
 
 private:
     [[nodiscard]] bool editable(int cell) const;
+    void collect_conflicts(int cell, const Edit& edit, std::vector<int>& blockers) const;
+    ActionResult transfer(Action action, std::int64_t now_ms);
+    ActionResult commit(Edit edit, std::int64_t now_ms);
+    void freeze_linked_history(int cell);
     [[nodiscard]] std::optional<std::size_t> history_target(bool redo) const;
     ActionResult move_history(bool redo, std::int64_t now_ms);
     void check_completion(ActionResult& result, std::int64_t now_ms);

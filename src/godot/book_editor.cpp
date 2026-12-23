@@ -455,6 +455,7 @@ void BookEditor::labelled_choice(VBoxContainer* parent, const char* key, Choice 
         control->add_item(app.text(item));
     }
     control->select(selected_index);
+    control->set_disabled(choice == Choice::SudokuDifficulty && job.has_value());
     control->connect("item_selected", callable_mp(this, &BookEditor::choose).bind(static_cast<int>(choice)));
 }
 
@@ -549,6 +550,8 @@ void BookEditor::populate_properties() {
 
     if (const auto* value = std::get_if<book::Sudoku>(&selected->data)) {
         app.label(properties, app.puzzle_type_name(value->puzzle.type), 16);
+        labelled_choice(properties, "DIFFICULTY", Choice::SudokuDifficulty, {"EASY", "MEDIUM", "HARD"},
+                        static_cast<int>(value->puzzle.difficulty));
         labelled_choice(properties, "BK_STYLE", Choice::Style,
                         {"BK_STYLE_KEEP", "BK_STYLE_MAGAZINE", "BK_STYLE_MINIMAL", "BK_STYLE_BLUEPRINT", "BK_STYLE_SOFT"}, 0);
         auto* caption = app.field(properties, "BK_CAPTION", from_utf8(value->caption), 170);
@@ -768,6 +771,15 @@ void BookEditor::choose(int index, int kind) {
         break;
     case Choice::NewDifficulty:
         new_difficulty = static_cast<Difficulty>(index);
+        return;
+    case Choice::SudokuDifficulty:
+        if (const auto* sudoku = selected ? std::get_if<book::Sudoku>(&selected->data) : nullptr) {
+            const auto difficulty = static_cast<Difficulty>(index);
+            if (difficulty != sudoku->puzzle.difficulty) {
+                regenerate({active_page, selection, difficulty});
+                refresh_panels = true;
+            }
+        }
         return;
     case Choice::NewType:
         new_type = static_cast<PuzzleType>(index);
@@ -1270,7 +1282,7 @@ bool BookEditor::input(const Ref<InputEvent>& event) {
         case KEY_Z: command(static_cast<int>(key->is_shift_pressed() ? Action::Redo : Action::Undo)); return true;
         case KEY_Y: command(static_cast<int>(Action::Redo)); return true;
         case KEY_D: command(static_cast<int>(Action::Duplicate)); return true;
-        default: return false;
+        default: break;
         }
     }
     if (!job && !drag && object()) {
@@ -1278,7 +1290,7 @@ bool BookEditor::input(const Ref<InputEvent>& event) {
             command(static_cast<int>(Action::Erase));
             return true;
         }
-        const double step = key->is_shift_pressed() ? 10 : 1;
+        const double step = key->is_ctrl_pressed() ? 0.1 : key->is_shift_pressed() ? 5.0 : 0.5;
         auto next = object()->geometry;
         switch (code) {
         case KEY_LEFT: next.x_mm -= step; break;
@@ -1380,6 +1392,7 @@ void BookEditor::process() {
             auto prepared = job->result.get();
             const bool canceled = job->worker.get_stop_token().stop_requested();
             job.reset();
+            refresh_panels = true;
             if (prepared && !canceled) {
                 if (const auto* after = page_by_id(*prepared, active_page);
                     after && after->objects.size() > page()->objects.size()) {

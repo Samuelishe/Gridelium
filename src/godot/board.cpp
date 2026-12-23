@@ -433,6 +433,9 @@ bool GrideliumApp::accepts_drop(TargetKind kind, int cell) const {
     case TargetKind::Check: return destination.value != 0;
     case TargetKind::Reveal: return true;
     case TargetKind::Digit: return destination.value == 0;
+    case TargetKind::CellValue:
+        return press && cell != press->cell && (!Input::get_singleton()->is_key_pressed(KEY_CTRL) || destination.value == 0);
+    case TargetKind::CellNote: return press && cell != press->cell && destination.value == 0;
     case TargetKind::Erase: return destination.value != 0 || note_at(cell, pointer) != 0;
     default: return false;
     }
@@ -443,8 +446,11 @@ ActionKind GrideliumApp::drag_entry(const Press& gesture, bool ctrl) const {
 }
 
 bool GrideliumApp::dragging_note() const {
-    return press && press->gesture == Gesture::Drag && press->target.kind == TargetKind::Digit &&
-        drag_entry(*press, Input::get_singleton()->is_key_pressed(KEY_CTRL)) != ActionKind::Enter;
+    if (!press || press->gesture != Gesture::Drag) {
+        return false;
+    }
+    return press->target.kind == TargetKind::CellNote || (press->target.kind == TargetKind::Digit &&
+        drag_entry(*press, Input::get_singleton()->is_key_pressed(KEY_CTRL)) != ActionKind::Enter);
 }
 
 void GrideliumApp::draw_target(const Target& target, const String& title, float scale, bool active) {
@@ -797,15 +803,18 @@ void GrideliumApp::draw_board() {
         const auto& drag = press->target;
         String title;
         switch (drag.kind) {
-        case TargetKind::Digit: title = digit_string(drag.digit); break;
+        case TargetKind::Digit:
+        case TargetKind::CellValue:
+        case TargetKind::CellNote: title = digit_string(drag.digit); break;
         case TargetKind::Check: title = text("CHECK"); break;
         case TargetKind::Reveal: title = text("REVEAL"); break;
         case TargetKind::Erase: title = text("ERASE"); break;
         default: break;
         }
         const bool note = dragging_note();
-        const auto size = (note ? Vector2(30, 27) : Vector2(130, 38)) * scale;
-        const auto position = layout.board_view.has_point(pointer)
+        const bool cell_drag = drag.kind == TargetKind::CellValue || drag.kind == TargetKind::CellNote;
+        const auto size = (note ? Vector2(30, 27) : cell_drag ? Vector2(42, 38) : Vector2(130, 38)) * scale;
+        const auto position = !cell_drag && layout.board_view.has_point(pointer)
             ? layout.rail.position + Vector2(0, 460 * scale) : pointer + Vector2(15, 12) * scale;
         const Rect2 chip(Vector2(std::clamp(position.x, 0.0f, std::max(0.0f, get_size().x - size.x)),
             std::clamp(position.y, 0.0f, std::max(0.0f, get_size().y - size.y))), size);
@@ -937,6 +946,11 @@ void GrideliumApp::update_board_press() {
         return;
     }
     if (press->gesture == Gesture::Click && pointer.distance_squared_to(press->start) >= 36.0f) {
+        if (press->cell_drag.kind != TargetKind::None) {
+            press->target = press->cell_drag;
+            press->gesture = Gesture::Drag;
+            return;
+        }
         const bool draggable = kind == TargetKind::Check || kind == TargetKind::Reveal || kind == TargetKind::Erase ||
             (kind == TargetKind::Digit && (settings.drag_digits || uses_classic_presentation() || uses_bureau_board()));
         press->gesture = draggable ? Gesture::Drag : Gesture::Canceled;
@@ -1003,6 +1017,9 @@ void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
         if (recorded && recorded->gesture == Gesture::Drag && cell >= 0) {
             if (recorded->target.kind == TargetKind::Erase) {
                 dispatch(ActionKind::EraseAt, cell, note_at(cell, pointer), true);
+            } else if (recorded->target.kind == TargetKind::CellValue || recorded->target.kind == TargetKind::CellNote) {
+                const auto kind = recorded->target.kind == TargetKind::CellValue ? ActionKind::TransferValue : ActionKind::TransferNote;
+                dispatch(Action{kind, cell, recorded->target.digit, recorded->cell, event->is_ctrl_pressed()}, true);
             } else {
                 perform_target(recorded->target, cell, drag_entry(*recorded, event->is_ctrl_pressed()), true);
             }
@@ -1052,6 +1069,14 @@ void GrideliumApp::handle_mouse(const Ref<InputEventMouseButton>& event) {
         action = Action{ActionKind::Promote, cell, digit};
     }
     press = Press{{}, pointer, cell, ActionKind::Enter, action, right};
+    const auto& state = session->state();
+    if (!action && !tutorial_playing && state.puzzle.givens[cell] == 0 && !state.cells[cell].confirmed) {
+        if (const int value = state.cells[cell].value; value != 0) {
+            press->cell_drag = {TargetKind::CellValue, value};
+        } else if (digit) {
+            press->cell_drag = {TargetKind::CellNote, digit};
+        }
+    }
     get_viewport()->set_input_as_handled();
 }
 
@@ -1261,10 +1286,16 @@ void GrideliumApp::perform_target(Target target, int cell, ActionKind digit_acti
 }
 
 void GrideliumApp::dispatch(ActionKind kind, int cell, int digit, bool mouse_input) {
+    dispatch(Action{kind, cell, digit}, mouse_input);
+}
+
+void GrideliumApp::dispatch(Action action, bool mouse_input) {
+    const auto kind = action.kind;
+    const int cell = action.cell;
     if (screen != Screen::Game || !session) {
         return;
     }
-    if (tutorial_playing && !tutorial_accepts_action(kind, cell, digit)) {
+    if (tutorial_playing && !tutorial_accepts_action(kind, cell, action.digit)) {
         return;
     }
     if (kind == ActionKind::Undo || kind == ActionKind::Redo) {
@@ -1272,7 +1303,6 @@ void GrideliumApp::dispatch(ActionKind kind, int cell, int digit, bool mouse_inp
     }
     const auto now = now_ms();
     const auto before = cell >= 0 && cell < cells(board_format()) ? session->state().cells[cell] : Cell{};
-    const Action action{kind, cell, digit};
     const auto outcome = session->apply(action, now);
     if (outcome.feedback == Feedback::None && !outcome.changed) {
         return;
@@ -1284,7 +1314,7 @@ void GrideliumApp::dispatch(ActionKind kind, int cell, int digit, bool mouse_inp
     }
     if (mouse_input && outcome.changed) {
         selected = cell;
-        selection_active = !is_digit_entry(kind) && kind != ActionKind::EraseAt;
+        selection_active = !is_digit_entry(kind) && kind != ActionKind::TransferValue && kind != ActionKind::EraseAt;
         keyboard_value = 0;
     }
     if (press && press->target.kind != TargetKind::None && !target_enabled(press->target.kind)) {
@@ -1364,6 +1394,7 @@ void GrideliumApp::start_cell_feedback(Action action, Cell before, const ActionR
     switch (action.kind) {
     case ActionKind::Enter:
     case ActionKind::Promote:
+    case ActionKind::TransferValue:
         visual = CellFeedback{CellEffect::Place, now, 180};
         break;
     case ActionKind::Reveal:

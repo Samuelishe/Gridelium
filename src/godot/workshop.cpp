@@ -132,7 +132,6 @@ void GrideliumApp::draw_workshop_chrome() {
     const auto metal = bureau ? Color{"8197a6"} : Color{"bc8b48"};
     draw_rect(header, bureau ? Color{"102432"} : Color{"311b12"});
     draw_rect(header, metal, false, 2);
-    draw_line({116, 19}, {116, 57}, metal, 1);
     if (screen == Screen::BookEdit) {
         book_editor.draw_chrome();
         return;

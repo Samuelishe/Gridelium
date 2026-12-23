@@ -127,9 +127,18 @@ std::unique_ptr<GraphicsPath> shape_text(const InkText& text) {
             if (line.GetPointCount() > 0) {
                 RectF bounds;
                 if (line.GetBounds(&bounds) != Ok) return {};
-                const auto gap = static_cast<REAL>(text.width_mm) - bounds.Width * scale;
+                const auto width = static_cast<REAL>(text.width_mm);
+                const auto height = static_cast<REAL>(text.height_mm);
+                REAL glyph_scale = scale;
+                REAL vertical = y;
+                if (text.center_vertically && bounds.Width > 0 && bounds.Height > 0 && width > 0 && height > 0) {
+                    glyph_scale = std::min({scale, width / bounds.Width, height / bounds.Height});
+                    vertical = (height - bounds.Height * glyph_scale) / 2;
+                }
+                const auto gap = width - bounds.Width * glyph_scale;
                 const REAL aligned = text.alignment == Alignment::Right ? gap : text.alignment == Alignment::Center ? gap / 2 : 0;
-                Matrix placement(scale, 0, 0, scale, aligned - bounds.X * scale, y - bounds.Y * scale);
+                Matrix placement(glyph_scale, 0, 0, glyph_scale,
+                                 aligned - bounds.X * glyph_scale, vertical - bounds.Y * glyph_scale);
                 if (line.Transform(&placement) != Ok || result->AddPath(&line, FALSE) != Ok) return {};
             }
         }

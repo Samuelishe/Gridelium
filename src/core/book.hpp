@@ -167,6 +167,7 @@ struct RegenScope {
     // При отсутствии ID выбирается весь сборник. ID объекта требует ID страницы.
     std::optional<Id> page;
     std::optional<Id> object;
+    std::optional<Difficulty> difficulty = std::nullopt;
 };
 
 struct InkContour {
@@ -191,6 +192,7 @@ struct InkText {
     Typeface typeface = Typeface::Sans;
     Alignment alignment = Alignment::Left;
     double height_mm = 0;
+    bool center_vertically = false;
 };
 
 struct InkImage {

@@ -303,7 +303,7 @@ bool solved(const SessionSnapshot& snapshot) {
 
 std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view record, const Session* verified) {
     int version = 0;
-    const auto payload = decode("PLAY", record, &version, 3);
+    const auto payload = decode("PLAY", record, &version, 4);
     if (!payload) {
         return std::unexpected(payload.error());
     }
@@ -343,14 +343,17 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
             return failure(corrupted);
         }
         snapshot.puzzle.format = static_cast<Format>(format);
-        if (version == 3) {
+        if (version >= 3) {
             int type = 0;
             std::size_t cage_count = 0;
-            if (!read_number(input, type) || type != static_cast<int>(PuzzleType::Killer) ||
-                snapshot.puzzle.format != Format::Classic || !read_number(input, cage_count) || cage_count > cell_count) {
+            if (!read_number(input, type) || !read_number(input, cage_count) || cage_count > cell_count) {
                 return failure(corrupted);
             }
-            snapshot.puzzle.type = PuzzleType::Killer;
+            if (type == static_cast<int>(PuzzleType::Killer) && snapshot.puzzle.format == Format::Classic) {
+                snapshot.puzzle.type = PuzzleType::Killer;
+            } else if (version == 3 || type != static_cast<int>(PuzzleType::Classic) || cage_count != 0) {
+                return failure(corrupted);
+            }
             for (std::size_t i = 0; i < cage_count; ++i) {
                 Cage cage;
                 std::size_t count = 0;
@@ -366,7 +369,8 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
                 snapshot.puzzle.cages.push_back(std::move(cage));
             }
         }
-        const int expected = version == 3 ? killer_generator_version : generation_for(snapshot.puzzle.format);
+        const int expected = snapshot.puzzle.type == PuzzleType::Killer
+            ? killer_generator_version : generation_for(snapshot.puzzle.format);
         if (snapshot.puzzle.generation != expected) {
             return failure(std::errc::protocol_not_supported);
         }
@@ -393,14 +397,22 @@ std::expected<PlayData, std::error_code> parse_play_with_puzzle(std::string_view
     }
     std::size_t entries = 0;
     if (!read_number(input, entries) || entries > platform::max_session_history
-        || !read_number(input, snapshot.cursor) || snapshot.cursor > entries) {
+        || !read_number(input, snapshot.cursor) || snapshot.cursor > entries
+        || (version == 4 && (!read_number(input, snapshot.fixed_history) || snapshot.fixed_history > snapshot.cursor))) {
         return failure(corrupted);
     }
+    const auto read_edit = [&](CellEdit& change) {
+        return read_number(input, change.cell) && change.cell >= 0 && change.cell < size
+            && read_cell(input, change.before, side_length) && read_cell(input, change.after, side_length);
+    };
     snapshot.history.reserve(entries);
     for (std::size_t i = 0; i < entries; ++i) {
         Edit edit{};
-        if (!read_number(input, edit.cell) || edit.cell < 0 || edit.cell >= size
-            || !read_cell(input, edit.before, side_length) || !read_cell(input, edit.after, side_length)) {
+        bool has_second = false;
+        if (!read_edit(edit) || (version == 4 && !read_bool(input, has_second))) {
+            return failure(corrupted);
+        }
+        if (has_second && !read_edit(edit.second.emplace())) {
             return failure(corrupted);
         }
         snapshot.history.push_back(edit);
@@ -421,7 +433,9 @@ std::expected<PlayData, std::error_code> parse_play(std::string_view record) {
 
 std::string write_play(const std::optional<ResultSummary>& result, const SessionSnapshot* snapshot) {
     const bool killer = snapshot && snapshot->puzzle.type == PuzzleType::Killer;
-    const bool extended = killer || (snapshot && snapshot->puzzle.format != Format::Classic);
+    const bool grouped = snapshot && (snapshot->fixed_history != 0 ||
+        std::ranges::any_of(snapshot->history, [](const Edit& edit) { return edit.second.has_value(); }));
+    const bool extended = grouped || killer || (snapshot && snapshot->puzzle.format != Format::Classic);
     std::ostringstream output;
     output.imbue(std::locale::classic());
     output << result.has_value() << '\n';
@@ -435,7 +449,7 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
         if (extended) {
             output << side(snapshot->puzzle.format) << ' ' << snapshot->puzzle.generation << '\n';
         }
-        if (killer) {
+        if (killer || grouped) {
             output << static_cast<int>(snapshot->puzzle.type) << ' ' << snapshot->puzzle.cages.size() << '\n';
             for (const auto& cage : snapshot->puzzle.cages) {
                 output << cage.sum << ' ' << cage.cells.size();
@@ -448,15 +462,28 @@ std::string write_play(const std::optional<ResultSummary>& result, const Session
         for (const auto& cell : snapshot->cells) {
             write_cell(output, cell);
         }
-        output << '\n' << snapshot->history.size() << ' ' << snapshot->cursor << '\n';
+        output << '\n' << snapshot->history.size() << ' ' << snapshot->cursor;
+        if (grouped) {
+            output << ' ' << snapshot->fixed_history;
+        }
+        output << '\n';
+        const auto write_edit = [&](const CellEdit& change) {
+            output << change.cell << ' ';
+            write_cell(output, change.before);
+            write_cell(output, change.after);
+        };
         for (const auto& edit : snapshot->history) {
-            output << edit.cell << ' ';
-            write_cell(output, edit.before);
-            write_cell(output, edit.after);
+            write_edit(edit);
+            if (grouped) {
+                output << edit.second.has_value() << ' ';
+                if (edit.second) {
+                    write_edit(*edit.second);
+                }
+            }
             output << '\n';
         }
     }
-    return encode("PLAY", output.str(), killer ? 3 : extended ? 2 : 1);
+    return encode("PLAY", output.str(), grouped ? 4 : killer ? 3 : extended ? 2 : 1);
 }
 
 template<class T>

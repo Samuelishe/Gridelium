@@ -75,7 +75,7 @@ private:
         QuickPrint, WorkshopBack, BookLibrary, BookNew, BookOpen, BookRename, BookRenameSave,
         BookDuplicate, BookDelete, BookQuickEdit, BookQuickCancel
     };
-    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause, Fit, Back };
+    enum class TargetKind { None, Digit, Check, Reveal, Erase, Number, Pencil, Undo, Redo, Pause, Fit, Back, CellValue, CellNote };
     struct Target {
         TargetKind kind = TargetKind::None;
         int digit = 0;
@@ -90,6 +90,7 @@ private:
         std::optional<Action> cell_action;
         bool right = false;
         Gesture gesture = Gesture::Click;
+        Target cell_drag{};
     };
     struct GameLayout {
         godot::Rect2 board;
@@ -529,6 +530,7 @@ private:
     void handle_key(const godot::Ref<godot::InputEventKey>& event);
     void perform_target(Target target, int cell, ActionKind digit_action = ActionKind::Enter, bool mouse_input = false);
     void dispatch(ActionKind action, int cell = -1, int digit = 0, bool mouse_input = false);
+    void dispatch(Action action, bool mouse_input);
     void play_sound(int sound);
     static std::int64_t now_ms();
 

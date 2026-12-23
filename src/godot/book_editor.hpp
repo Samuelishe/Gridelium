@@ -64,7 +64,7 @@ private:
         X, Y, Width, Height, Angle, Margin, BackgroundStrength, Caption, Line, Block, Border, DigitScale,
         LineGray, FillGray, AlternateGray, TextSize, TextGray, Opacity, DecorGray, DecorStroke, Fill, Number
     };
-    enum class Choice { Orientation, Background, Style, Typeface, Alignment, DecorKind, NewDifficulty, NewType, NewFormat };
+    enum class Choice { Orientation, Background, Style, Typeface, Alignment, DecorKind, NewDifficulty, NewType, NewFormat, SudokuDifficulty };
     enum class DragMode { Move, Resize, Rotate, Pan };
     struct Drag {
         DragMode mode;

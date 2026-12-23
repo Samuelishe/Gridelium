@@ -50,12 +50,12 @@ void add_path(InkPage& page, const Geometry& geometry, std::vector<InkContour> c
 }
 
 void add_text(InkPage& page, const Geometry& geometry, Point origin, double width_mm, double height_mm,
-              const Text& text) {
+              const Text& text, bool center_vertically = false) {
     if (text.text.empty()) {
         return;
     }
     page.drawings.emplace_back(InkText{text.text, to_page(geometry, origin), width_mm, text.size_mm,
-                                       text.gray, geometry.angle_deg, text.typeface, text.alignment, height_mm});
+                                       text.gray, geometry.angle_deg, text.typeface, text.alignment, height_mm, center_vertically});
 }
 
 void page_background(InkPage& page, Background background, double strength) {
@@ -202,9 +202,11 @@ void draw_sudoku(InkPage& page, const Geometry& geometry, const SudokuStyle& sty
             const auto y = static_cast<double>(cell / dimension) * step;
             const double max_scale = killer ? 0.45 : cells[cell] < 10 ? 1.10 : 0.65;
             const double text_size = step * std::min(style.digit_scale, max_scale);
-            const double center_y = killer ? 0.63 : 0.50;
-            add_text(page, geometry, {x, y + step * center_y - text_size / 2}, step, text_size * 1.12,
-                     Text{std::to_string(cells[cell]), text_size, 0, style.typeface, Alignment::Center});
+            const Point origin = killer ? Point{x + step * 0.14, y + step * 0.43} : Point{x, y};
+            const auto width = killer ? step * 0.72 : step;
+            const auto height = killer ? step * 0.42 : step;
+            add_text(page, geometry, origin, width, height,
+                     Text{std::to_string(cells[cell]), text_size, 0, style.typeface, Alignment::Center}, true);
         }
     }
     if (style.number) {

@@ -650,7 +650,8 @@ std::optional<Book> update_quick(const QuickOptions& options, const Book& previo
 
 std::optional<Book> regenerate(const Book& book, const RegenScope& scope, std::uint64_t seed,
                                std::stop_token stop, const Progress& progress) {
-    if ((scope.object && !scope.page) || stop.stop_requested()) {
+    if ((scope.object && !scope.page) || (scope.difficulty && (!scope.object || !is_value(*scope.difficulty, Difficulty::Hard)))
+        || stop.stop_requested()) {
         return {};
     }
     Book updated = book;
@@ -677,7 +678,8 @@ std::optional<Book> regenerate(const Book& book, const RegenScope& scope, std::u
     }
     for (std::size_t index = 0; index < tasks.size(); ++index) {
         auto& sudoku = *tasks[index];
-        auto puzzle = next_puzzle(present, sudoku.puzzle.type, sudoku.puzzle.format, sudoku.puzzle.difficulty, seed, stop);
+        const auto difficulty = scope.difficulty.value_or(sudoku.puzzle.difficulty);
+        auto puzzle = next_puzzle(present, sudoku.puzzle.type, sudoku.puzzle.format, difficulty, seed, stop);
         if (!puzzle) {
             return {};
         }
