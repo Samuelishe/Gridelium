@@ -191,7 +191,7 @@ void GrideliumApp::draw_classic_target(const ClassicLayout& layout, TargetKind k
         texture(ClassicArt::Keycap, bounds, active && !pressed ? Color{"ffcf88"} : shade);
         auto number_box = bounds;
         if (pressed) number_box.position.y += 2 * s;
-        centered_on(*this, number(digit), number_box, font_size(48, s), dark_ink, classic_numerals);
+        number_glyphs.draw(*this, campaign::Theme::Classic, digit, number_box, dark_ink, NumberGlyphs::Role::Key);
         return;
     }
 
@@ -339,7 +339,12 @@ void GrideliumApp::draw_classic_drag() {
         const auto extent = drag.digit ? (note ? Vector2(31, 27) : Vector2(44, 39)) : Vector2(108, 38);
         const Rect2 badge(pointer + Vector2(13, 10), extent);
         classic_drag_layer->draw_style_box(ui_theme->get_stylebox("normal", "NeonPrimary"), badge.grow(4));
-        centered_on(*classic_drag_layer, title, badge, note ? 14 : 18, Color{"f8efff"});
+        if (drag.digit) {
+            number_glyphs.draw(*classic_drag_layer, campaign::Theme::Neon, drag.digit, badge,
+                Color{"f8efff"}, note ? NumberGlyphs::Role::Small : NumberGlyphs::Role::Key);
+        } else {
+            centered_on(*classic_drag_layer, title, badge, 18, Color{"f8efff"});
+        }
         return;
     }
     const float step = game_layout().board.size.x / side(Format::Classic);
@@ -381,8 +386,8 @@ void GrideliumApp::draw_classic_drag() {
         classic_drag_layer->draw_texture_rect(art, ghost, false, Color(1, 1, 1, 0.94f));
     }
     if (drag.digit) {
-        centered_on(*classic_drag_layer, number(drag.digit), ghost, font_size(note ? 0.24f : 0.54f, step),
-                    dark_ink, bureau ? bureau_font(true) : classic_numerals);
+        number_glyphs.draw(*classic_drag_layer, board_theme, drag.digit, ghost, dark_ink,
+            note ? NumberGlyphs::Role::Small : NumberGlyphs::Role::Key);
     }
 }
 

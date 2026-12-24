@@ -1,11 +1,11 @@
 {
     "enabled_classes": [
         "ArrayMesh", "AudioStreamPlayer", "AudioStreamWAV", "Button", "Camera3D", "CenterContainer", "CheckButton", "ColorRect",
-        "Control", "DisplayServer", "FileDialog",
+        "Control", "DirectionalLight3D", "DisplayServer", "FileDialog",
         "Font", "HBoxContainer", "Image", "ImageTexture", "Input", "InputEvent", "InputEventKey", "LinkButton",
         "InputEventMouseButton", "InputEventMouseMotion", "Label", "LineEdit",
-        "MeshInstance3D", "Node3D", "OptionButton", "OS", "PanelContainer", "ProjectSettings", "ResourceLoader", "SceneTree", "ScrollContainer",
-        "SphereMesh", "StandardMaterial3D", "SubViewport", "SurfaceTool", "TextureRect", "ViewportTexture",
+        "MeshInstance3D", "Node3D", "OmniLight3D", "OptionButton", "OS", "PanelContainer", "ProjectSettings", "ResourceLoader", "SceneTree", "ScrollContainer",
+        "Shader", "ShaderMaterial", "SphereMesh", "StandardMaterial3D", "SubViewport", "SurfaceTool", "TextureRect", "ViewportTexture",
         "StyleBoxFlat", "StyleBoxTexture", "SystemFont", "TextEdit", "TextServer", "Texture2D", "Theme", "ThemeDB", "Translation", "TranslationServer",
         "VBoxContainer", "Viewport", "Window"
     ]

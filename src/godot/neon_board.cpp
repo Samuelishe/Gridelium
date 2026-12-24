@@ -27,7 +27,8 @@ constexpr float block_gap = 0.24f;
 constexpr float tube_height = 0.25f;
 constexpr float pi = std::numbers::pi_v<float>;
 
-const std::array tube_colors{Color::hex(0xd849f3ff), Color::hex(0x46d9ffff), Color::hex(0xac73ffff), Color::hex(0xf970cdff)};
+const std::array tube_colors{Color::hex(0xf57df6ff), Color::hex(0x69e1ffff),
+    Color::hex(0xb69affff), Color::hex(0xfeb38bff), Color::hex(0x9ce9c7ff)};
 
 Ref<StandardMaterial3D> surface(Color color, bool transparent = false, bool vertex_colors = false) {
     Ref<StandardMaterial3D> material;
@@ -58,14 +59,13 @@ Ref<ArrayMesh> tile_mesh() {
     Ref<SurfaceTool> mesh;
     mesh.instantiate();
     mesh->begin(Mesh::PRIMITIVE_TRIANGLES);
-    const std::array finishes{Color(0.23f, 0.19f, 0.34f, 1.0f), Color(0.57f, 0.44f, 0.77f, 1.0f),
-        Color(0.31f, 0.23f, 0.52f, 1.0f), Color(0.29f, 0.20f, 0.51f, 0.91f),
-        Color(0.38f, 0.24f, 0.59f, 0.94f)};
+    const std::array finishes{Color{"221630"}, Color{"ef9cff"}, Color{"8e4f99"},
+        Color{"3d294d"}, Color{"322442"}};
     for (int i = 0; i < BoardSpace::rim_points; ++i) {
         const auto a = BoardSpace::rim(i, 0);
         const auto b = BoardSpace::rim(i + 1, 0);
         for (const auto point : {Vector3(0, tile_top, 0), a, b}) {
-            const float reflection = 0.10f * std::max(0.0f, -point.x - point.z);
+            const float reflection = 0.08f * std::max(0.0f, -point.x - point.z);
             mesh->set_color(finishes[0].lightened(reflection));
             mesh->add_vertex(point);
         }
@@ -92,8 +92,8 @@ std::vector<Vector3> rounded_path(const Thermometer& path, const std::vector<Vec
         }
         const auto start = corner + a * 0.24f;
         const auto end = corner + b * 0.24f;
-        for (int step = 0; step <= 8; ++step) {
-            const float t = step / 8.0f;
+        for (int step = 0; step <= 12; ++step) {
+            const float t = step / 12.0f;
             result.push_back(start.lerp(corner, t).lerp(corner.lerp(end, t), t));
         }
     }
@@ -105,7 +105,7 @@ Ref<ArrayMesh> tube_mesh(const std::vector<Vector3>& path, float radius, bool gl
     Ref<SurfaceTool> mesh;
     mesh.instantiate();
     mesh->begin(Mesh::PRIMITIVE_TRIANGLES);
-    constexpr int sides = 24;
+    constexpr int sides = 32;
     const auto point = [&](std::size_t ring, int side) {
         const auto next = std::min(ring + 1, path.size() - 1);
         const auto previous = ring > 0 ? ring - 1 : ring;
@@ -139,8 +139,8 @@ Ref<ArrayMesh> globe_mesh() {
     Ref<SurfaceTool> mesh;
     mesh.instantiate();
     mesh->begin(Mesh::PRIMITIVE_TRIANGLES);
-    constexpr int meridians = 32;
-    constexpr int parallels = 16;
+    constexpr int meridians = 40;
+    constexpr int parallels = 24;
     const Vector3 reflection = Vector3(-0.42f, 0.81f, -0.38f).normalized();
     const auto vertex = [&](int i, int j) {
         const float polar = pi * i / parallels;
@@ -176,7 +176,6 @@ MeshInstance3D* piece(Node3D& stage, const Ref<Mesh>& mesh, const Ref<Material>&
     return node;
 }
 
-String digit_text(int value) { return String::num_int64(value); }
 
 } // namespace
 
@@ -219,12 +218,10 @@ void GrideliumApp::update_neon_view() {
         view.thermometers.clear();
         view.tube_lights.clear();
         const auto tile = tile_mesh();
-        const std::array<Color, 7> finishes{Color{"a16cff"}, Color{"cc72ff"}, Color{"7ae5ff"}, Color{"ff839f"},
+        const std::array<Color, 7> finishes{Color{"db77ff"}, Color{"f995ff"}, Color{"8befff"}, Color{"ff839f"},
             Color{"95c9ff"}, Color{"92ffe1"}, Color{"ebb1ff"}};
         for (std::size_t i = 0; i < finishes.size(); ++i) {
-            const auto tile_surface = surface(finishes[i], true, true);
-            tile_surface->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS);
-            view.surfaces[i] = tile_surface;
+            view.surfaces[i] = surface(finishes[i], false, true);
         }
         for (int cell = 0; cell < count; ++cell) {
             view.centers[cell] = {axis(cell % size, block_columns(puzzle.format)), 0,
@@ -319,17 +316,19 @@ void GrideliumApp::update_neon_view() {
     }
     const auto* mission = campaign::find_mission(playing_mission_id);
     const int number = mission && playing_mission_id.starts_with("neon-") ? mission->number : 0;
-    if (view.mission != number) {
+    const auto& controls = player_preferences_data.controls;
+    const bool glow = !controls.reduced_effects && controls.glow > 0;
+    if (view.mission != number || view.scenery_glow != glow) {
         if (view.scenery) {
             view.pieces->remove_child(view.scenery);
             view.scenery->queue_free();
         }
         view.mission = number;
+        view.scenery_glow = glow;
         view.scenery = memnew(Node3D);
         view.pieces->add_child(view.scenery);
-        view.pulses = build_neon_environment(*view.scenery, number, view.centers.back().x + 0.46f);
+        view.pulses = build_neon_environment(*view.scenery, number, view.centers.back().x + 0.46f, glow);
     }
-    const auto& controls = player_preferences_data.controls;
     view.show(game_layout().board_view, controls.spatial_quality);
     tick_neon(0);
 }
@@ -489,8 +488,20 @@ void GrideliumApp::draw_neon_digits() {
     }
     auto& canvas = *board_canvas;
     const auto& data = session->state();
-    const auto type = data.puzzle.type;
     const auto area = game_layout().board_view;
+    const auto size = area.size;
+    constexpr float feather = 27.0f;
+    const Color fog{"110a1e"};
+    const Color clear(fog.r, fog.g, fog.b, 0);
+    const auto edge = [&](Vector2 a, Vector2 b, Vector2 inward) {
+        canvas.draw_polygon(PackedVector2Array({a, b, b + inward, a + inward}),
+            PackedColorArray({fog, fog, clear, clear}));
+    };
+    edge({}, {size.x, 0}, {0, feather});
+    edge({0, size.y}, size, {0, -feather});
+    edge({}, {0, size.y}, {feather, 0});
+    edge({size.x, 0}, size, {-feather, 0});
+
     const int aimed = cell_at(pointer);
     const bool erasing = eraser_active || (press && press->gesture == Gesture::Drag && press->target.kind == TargetKind::Erase);
     const int erase_digit = erasing && aimed >= 0 ? note_at(aimed, pointer) : 0;
@@ -520,26 +531,25 @@ void GrideliumApp::draw_neon_digits() {
             const float radius = std::clamp(box.size.y * 0.19f, 2.0f, 9.0f);
             canvas.draw_line(mark - Vector2(radius, 0), mark + Vector2(radius, 0), Color{"ffbaca"}, 2, true);
         }
-        const auto draw_digit = [&](int value, const Rect2& bounds, int size, Color tint) {
-            centered_on(canvas, digit_text(value), Rect2(bounds.position + Vector2(1, 1), bounds.size), size, Color{"0c071b"});
-            centered_on(canvas, digit_text(value), bounds, size, tint);
+        const auto draw_digit = [&](int value, const Rect2& bounds, Color tint, NumberGlyphs::Role role) {
+            number_glyphs.draw(canvas, campaign::Theme::Neon, value,
+                Rect2(bounds.position + Vector2(1, 1), bounds.size), Color{"10071d"}, role);
+            number_glyphs.draw(canvas, campaign::Theme::Neon, value, bounds, tint, role);
         };
         if (view.sums[i]) {
             const auto sum = neon_glyph_at(i, -1);
-            draw_digit(view.sums[i], sum, std::max(9, static_cast<int>(sum.size.y * 0.96f)), Color{"f2c6fd"});
+            draw_digit(view.sums[i], sum, Color{"f2c6fd"}, NumberGlyphs::Role::Small);
         }
         if (cell.value) {
-            const auto tint = data.puzzle.givens[i] ? Color{"ffffff"} : cell.confirmed ? Color{"a7ffd9"} : Color{"72edff"};
-            draw_digit(cell.value, box, std::max(11, static_cast<int>(box.size.y * (cell.value >= 10 ? 0.93f : 1.05f))), tint);
+            const bool wrong = effect == Feedback::CheckWrong && i == effect_cell && now_ms() < effect_until_ms;
+            const auto tint = data.puzzle.givens[i] ? Color{"fff5ff"} : cell.confirmed ? Color{"a7ffd9"} :
+                wrong ? Color{"ffb7ca"} : Color{"83eeff"};
+            draw_digit(cell.value, box, tint, NumberGlyphs::Role::Display);
             const auto marker = box.get_center() + Vector2(box.size.x * 0.41f, -box.size.y * 0.30f);
             const float tick = std::clamp(box.size.y * 0.15f, 2.0f, 7.0f);
             if (cell.confirmed) {
                 canvas.draw_polyline(PackedVector2Array({marker + Vector2(-tick, 0), marker + Vector2(0, tick * 0.55f),
                     marker + Vector2(tick, -tick * 0.65f)}), Color{"cbffec"}, 1.6f, true);
-            } else if (data.puzzle.givens[i]) {
-                canvas.draw_colored_polygon(PackedVector2Array({marker + Vector2(0, -tick * 0.50f),
-                    marker + Vector2(tick * 0.44f, 0), marker + Vector2(0, tick * 0.50f),
-                    marker + Vector2(-tick * 0.44f, 0)}), Color{"e5d5ed"});
             }
         } else {
             for (int digit = 1; digit <= side(data.puzzle.format); ++digit) {
@@ -553,8 +563,7 @@ void GrideliumApp::draw_neon_digits() {
                     canvas.draw_circle(slot.get_center(), std::min(slot.size.x, slot.size.y) * 0.58f,
                         Color{"237380"}, true, -1, true);
                 }
-                const float scale = digit >= 10 || type == PuzzleType::Killer ? 0.91f : 1.03f;
-                draw_digit(digit, slot, std::max(6, static_cast<int>(slot.size.y * scale)), Color{"e2d7fb"});
+                draw_digit(digit, slot, Color{"e2d7fb"}, NumberGlyphs::Role::Small);
             }
         }
     }

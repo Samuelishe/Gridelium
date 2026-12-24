@@ -1,6 +1,7 @@
 #pragma once
 
 #include "board_space.hpp"
+#include "number_glyphs.hpp"
 
 #include "../core/campaign.hpp"
 #include "../platform/books.hpp"
@@ -121,6 +122,7 @@ private:
         int mission = -1;
         godot::Node3D* scenery = nullptr;
         godot::Node3D* pulses = nullptr;
+        bool scenery_glow = false;
     };
     struct ClassicLayout {
         godot::Vector2 origin;
@@ -271,6 +273,10 @@ private:
         godot::Button* ranking = nullptr;
         godot::Label* requirement = nullptr;
         std::array<godot::SubViewport*, 22> previews{};
+        godot::Ref<godot::ImageTexture> neon_routes;
+        godot::Rect2 neon_route_layout;
+        godot::Vector2i neon_route_origin;
+        std::uint32_t neon_route_state = 0;
     };
     struct MissionRequest {
         std::string id;
@@ -367,6 +373,7 @@ private:
     bool inspect_input(const godot::Ref<godot::InputEvent>& event);
     godot::PackedStringArray pending_inspection;
     bool inspection_mode = false;
+    bool inspect_progression = false;
     void classic_victory_form();
     void layout_classic_victory();
     void draw_classic_victory();
@@ -514,11 +521,11 @@ private:
     void draw_neon_panel(const godot::Rect2& bounds, godot::Color fill, godot::Color edge, float cut = 10);
     void draw_neon_background();
     void draw_neon_illustration(const godot::Rect2& bounds, float opacity = 1.0f);
-    void draw_neon_comparator(const godot::Rect2& bounds, float opacity);
-    void draw_neon_pedestal(const godot::Rect2& bounds, float scale);
+    void draw_neon_workshop_art(const godot::Rect2& bounds, float opacity);
+    void draw_neon_pedestal(const godot::Rect2& bounds, float scale, godot::Color tint);
     void draw_neon_form(const char* heading);
     godot::Ref<godot::Texture2D> neon_illustration;
-    godot::Ref<godot::Texture2D> neon_comparator;
+    godot::Ref<godot::Texture2D> neon_workshop_art;
     godot::Ref<godot::Texture2D> neon_wordmark;
     bool uses_neon_ui() const;
     const godot::Ref<godot::Texture2D>& neon_medal(campaign::Medal medal);
@@ -527,6 +534,13 @@ private:
     void prepare_neon_map_preview(int mission);
     godot::SubViewport* make_neon_preview(int mission);
     godot::String neon_mission_name(int mission) const;
+    NumberGlyphs number_glyphs;
+    godot::Ref<godot::Font> neon_display;
+    godot::Ref<godot::Texture2D> neon_map_terraces;
+    godot::Ref<godot::Texture2D> neon_spill;
+    std::int64_t next_neon_preview_ms = 0;
+    void animate_neon_preview(std::int64_t now);
+    godot::Ref<godot::Texture2D> neon_action_icon(Command action);
     void draw_neon_tool(TargetKind kind, const godot::Rect2& bounds, const godot::String& title,
         float scale, bool enabled);
     void layout_neon_preparation();

@@ -70,6 +70,7 @@ if(GRIDELIUM_BUILD_GODOT)
         src/godot/bureau.cpp
         src/godot/bureau_controls.cpp
         src/godot/classic_board.cpp
+        src/godot/number_glyphs.cpp
         src/godot/classic_map.cpp
         src/godot/classic_preparation.cpp
         src/godot/classic_victory.cpp

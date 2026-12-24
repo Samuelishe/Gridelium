@@ -102,6 +102,9 @@ void GrideliumApp::menu_form() {
         auto* item = button(form_frame, key, action, primary);
         if (uses_neon_ui()) {
             item->set_clip_text(true);
+            item->set_button_icon(neon_action_icon(action));
+            item->set_expand_icon(true);
+            item->set_icon_alignment(HORIZONTAL_ALIGNMENT_LEFT);
             menu_items.push_back(item);
             return;
         }
@@ -177,7 +180,9 @@ void GrideliumApp::layout_menu() {
         for (std::size_t index = 0; index < menu_items.size(); ++index) {
             auto* item = menu_items[index];
             item->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
-            item->add_theme_font_size_override("font_size", p.font(33));
+            item->add_theme_font_size_override("font_size", p.font(31));
+            item->add_theme_constant_override("icon_max_width", p.font(29));
+            item->add_theme_constant_override("h_separation", p.font(22));
             item->set_custom_minimum_size({0, 0});
             place_classic_paper_control(item, p.rect(109, 303 + 82 * index, 449, index == 0 ? 76 : 66));
         }
@@ -258,12 +263,12 @@ void GrideliumApp::layout_menu() {
 void GrideliumApp::draw_menu() {
     if (uses_neon_ui()) {
         const auto p = classic_paper_layout();
-        draw_neon_illustration(p.rect(567, 107, 1119, 746));
+        draw_neon_illustration(p.rect(331, 56, 1383, 922));
         if (neon_wordmark.is_null()) {
             neon_wordmark = art("neon/wordmark.svg");
         }
         if (neon_wordmark.is_valid()) {
-            draw_texture_rect(neon_wordmark, p.rect(96, 66, 507, 91), false);
+            draw_texture_rect(neon_wordmark, p.rect(99, 80, 503, 71), false);
         }
         classic_fitted_text(chapter_name(campaign::Theme::Neon).to_upper(), p.rect(102, 165, 450, 38), p.font(29),
             Color{"c3a0dd"}, ui_theme->get_default_font(), HORIZONTAL_ALIGNMENT_LEFT);

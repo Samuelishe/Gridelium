@@ -215,8 +215,11 @@ void GrideliumApp::draw_bureau_board() {
         const auto status = !target_enabled(kind) ? BureauControl::Disabled : down ? BureauControl::Pressed :
             active ? BureauControl::Selected : hover ? BureauControl::Hover : BureauControl::Normal;
         draw_style_box(bureau_control_style(numeric ? BureauFinish::Nickel : BureauFinish::Steel, status), box);
-        say(label, box.grow(-5 * p.scale), numeric ? 47 : 31, numeric ? ink :
-            status == BureauControl::Disabled ? Color{"909da6"} : paper);
+        if (numeric) {
+            number_glyphs.draw(*this, campaign::Theme::Blueprint, digit, box, ink, NumberGlyphs::Role::Key);
+        } else {
+            say(label, box.grow(-5 * p.scale), 31, status == BureauControl::Disabled ? Color{"909da6"} : paper);
+        }
     };
     key(TargetKind::Back, 0, String::utf8("←"));
     key(TargetKind::Pause, 0, String::utf8("Ⅱ"));

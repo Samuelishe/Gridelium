@@ -12,6 +12,8 @@ using namespace godot;
 namespace gridelium::presentation {
 namespace {
 constexpr float pi = std::numbers::pi_v<float>;
+constexpr float default_yaw = 0.10f;
+constexpr float default_tilt = 1.25f;
 
 Vector3 at_plane(const Camera3D& camera, Vector2 point) {
     const auto origin = camera.project_ray_origin(point);
@@ -73,8 +75,8 @@ void BoardSpace::reset(bool frontal, float extent, bool fit) {
     half_extent = extent;
     fit_all = fit;
     default_frontal = frontal;
-    yaw = frontal ? 0.0f : 0.62f;
-    tilt = frontal ? 1.44f : 0.96f;
+    yaw = frontal ? 0.0f : default_yaw;
+    tilt = frontal ? 1.44f : default_tilt;
 }
 
 void BoardSpace::cancel_gesture() {
@@ -131,8 +133,8 @@ void BoardSpace::zoom_at(Vector2 pointer, float steps, std::span<const Vector3> 
 
 void BoardSpace::apply_camera() {
     const float aspect = area.size.x / std::max(1.0f, area.size.y);
-    const float spread = default_frontal ? 1.0f : (std::cos(0.62f) + std::sin(0.62f));
-    const float height = default_frontal ? 1.0f : std::sin(0.96f);
+    const float spread = default_frontal ? 1.0f : (std::cos(default_yaw) + std::sin(default_yaw));
+    const float height = default_frontal ? 1.0f : std::sin(default_tilt);
     const float diameter = 2 * half_extent * spread;
     const float fit = std::max(diameter * height, diameter / aspect) * 1.065f;
     const float span = fit_all ? fit : std::min(fit, area.size.y / 36.0f);

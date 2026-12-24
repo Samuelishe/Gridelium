@@ -204,7 +204,7 @@ function Get-NativeClient([IntPtr] $Window) {
     @{ X=$origin.X; Y=$origin.Y; Width=$rectangle.Right; Height=$rectangle.Bottom }
 }
 
-function Save-NativeImage([IntPtr] $Window, [string] $Path) {
+function Save-NativeImage([IntPtr] $Window, [string] $Path, [switch] $RequireContent) {
     Assert-NativeForeground $Window
     $bounds = Get-NativeClient $Window
     $bitmap = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
@@ -212,6 +212,20 @@ function Save-NativeImage([IntPtr] $Window, [string] $Path) {
     try {
         $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bitmap.Size)
         $bitmap.Save($Path, [Drawing.Imaging.ImageFormat]::Png)
+        if ($RequireContent) {
+            $colors = [Collections.Generic.HashSet[int]]::new()
+            for ($y = 1; $y -le 12; $y++) {
+                for ($x = 1; $x -le 16; $x++) {
+                    $pixel = $bitmap.GetPixel([int]($bounds.Width * $x / 17), [int]($bounds.Height * $y / 13))
+                    [void]$colors.Add($pixel.ToArgb())
+                }
+            }
+            $splashGray = [Drawing.Color]::FromArgb(36, 36, 36).ToArgb()
+            $splash = $bitmap.GetPixel(8, 8).ToArgb() -eq $splashGray -and
+                $bitmap.GetPixel($bounds.Width - 9, 8).ToArgb() -eq $splashGray -and
+                $bitmap.GetPixel(8, $bounds.Height - 9).ToArgb() -eq $splashGray
+            if ($colors.Count -lt 8 -or $splash) { throw "The client frame is blank or incomplete. See $Path." }
+        }
     } finally {
         $graphics.Dispose()
         $bitmap.Dispose()
@@ -249,7 +263,9 @@ function Scroll-NativeAt([IntPtr] $Window, [int] $X, [int] $Y, [int] $Detents) {
     [GrideliumNative]::Mouse(0x800, $delta)
 }
 
-function Drag-NativeAt([IntPtr] $Window, [int] $FromX, [int] $FromY, [int] $ToX, [int] $ToY, [switch] $Pan) {
+function Drag-NativeAt([IntPtr] $Window, [int] $FromX, [int] $FromY, [int] $ToX, [int] $ToY,
+    [switch] $Pan, [ValidateSet('none','press','release')] [string] $Ctrl = 'none',
+    [scriptblock] $BeforeModifier, [scriptblock] $AfterModifier) {
     Assert-NativeForeground $Window
     $bounds = Get-NativeClient $Window
     foreach ($point in @(@($FromX, $FromY), @($ToX, $ToY))) {
@@ -262,6 +278,7 @@ function Drag-NativeAt([IntPtr] $Window, [int] $FromX, [int] $FromY, [int] $ToX,
     $up = if ($Pan) { 0x40 } else { 4 }
     [GrideliumNative]::SetCursorPos($FromX, $FromY) | Out-Null
     Start-Sleep -Milliseconds 35
+    if ($Ctrl -eq 'release') { [GrideliumNative]::Key(17, $false) }
     [GrideliumNative]::Mouse($down, 0)
     try {
         for ($step = 1; $step -le 7; $step++) {
@@ -272,8 +289,18 @@ function Drag-NativeAt([IntPtr] $Window, [int] $FromX, [int] $FromY, [int] $ToX,
                 [int]($FromY + ($ToY - $FromY) * $step / 7)) | Out-Null
         }
         Start-Sleep -Milliseconds 40
+        if ($BeforeModifier) { & $BeforeModifier }
+        if ($Ctrl -ne 'none') {
+            [GrideliumNative]::Key(17, ($Ctrl -eq 'release'))
+            Start-Sleep -Milliseconds 50
+        }
+        if ($AfterModifier) { & $AfterModifier }
     } finally {
         [GrideliumNative]::Mouse($up, 0)
+        if ($Ctrl -ne 'none') {
+            Start-Sleep -Milliseconds 40
+            [GrideliumNative]::Key(17, $true)
+        }
     }
 }
 

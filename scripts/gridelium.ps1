@@ -271,6 +271,7 @@ try {
         }
 
         Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $notices 'Gridelium-0BSD.txt')
+        Copy-Item -LiteralPath (Join-Path $root 'game/art/neon/fonts/OFL.txt') -Destination (Join-Path $notices 'Russo-One-OFL.txt')
         Copy-Item -LiteralPath (Join-Path $local 'downloads/godot-license.txt') -Destination (Join-Path $notices 'Godot-MIT.txt')
         Copy-Item -LiteralPath (Join-Path $local 'downloads/godot-copyright.txt') -Destination (Join-Path $notices 'Godot-third-party.txt')
         Copy-Item -LiteralPath (Join-Path $local 'tools/godot-cpp-10.0.1-stable/LICENSE.md') -Destination (Join-Path $notices 'godot-cpp-MIT.md')

@@ -49,15 +49,19 @@ Bootstrap продолжает загрузки из `.local/downloads/*.partial
 .\scripts\gridelium-inspect.ps1 -Action Test -Case navigation -UsePackage
 .\scripts\gridelium-inspect.ps1 -Action Test -Case camera-zoom-clamp -UsePackage
 .\scripts\gridelium-inspect.ps1 -Action Test -Case board-drag-swap -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Test -Case board-ctrl-copy -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Test -Case exhibit-motion -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Capture -Screen prepare -Mission 14 -ReducedEffects -UsePackage
+.\scripts\gridelium-inspect.ps1 -Action Capture -Screen map -Mission 21 -Fixture locked -UsePackage
 .\scripts\gridelium-inspect.ps1 -Action Test -Case printing-glyph-centering
 .\scripts\test-native.ps1 -List
 ```
 
 `Capture` сохраняет PNG клиентской области. `Inspect` добавляет снимок видимых элементов UI Automation и состояние приложения. `-Click`, `-Key` и `-Hover` позволяют предъявить конкретное состояние реальным вводом. Для меню языка указывай видимые локализованные имена кнопок. `-Screen` принимает один экран или список. Без `-UsePackage` используется локальный Godot и собранное расширение. `-UsePackage` проверяет экспорт.
 
-Инструмент создаёт новый изолированный DEV-каталог для каждого процесса и сохраняет журналы, фикстуры и снимки в `.local/inspect/` или `-OutputDirectory`. После сигнала готовности инструмент сверяет открытый экран по ответу на F10. Для трёхмерного поля он ждёт отрисовку игрового viewport, для быстрой печати актуальный предпросмотр. При сбое остаются журнал движка, диагностический файл в DEV-каталоге и, если окно доступно, снимок. Инструмент завершает запущенный процесс и применяет тайм-ауты ожидания.
+Инструмент создаёт новый изолированный DEV-каталог для каждого процесса и сохраняет журналы, фикстуры и снимки в `.local/inspect/` или `-OutputDirectory`. После сигнала готовности инструмент сверяет открытый экран по ответу на F10. Для трёхмерного поля и экспонатов он ждёт отрисовку соответствующего SubViewport, для быстрой печати актуальный предпросмотр. Однотонный кадр и заставка Godot отклоняются. При холодной компиляции шейдеров снимок повторяется в том же окне. При сбое остаются журнал движка, диагностический файл в DEV-каталоге и, если окно доступно, снимок. Инструмент завершает запущенный процесс и применяет тайм-ауты ожидания.
 
-Рабочий стол Windows должен вмещать запрошенную клиентскую область. На рабочем столе 1920×1080 осмотр этого размера использует исключительный полноэкранный режим и проверяет размер клиентской области. Прямые переходы проверяют состояние экрана. Проверка `navigation` проверяет реальным вводом переход от меню через выбор главы и миссии к подготовке. Проверка `printing-glyph-centering` запускает один сценарий из цели `gridelium_platform_tests`. Для выборочной пересборки используй `cmake --build --preset windows --target gridelium_platform_tests` после штатной конфигурации.
+Рабочий стол Windows должен вмещать запрошенную клиентскую область. На рабочем столе 1920×1080 осмотр этого размера использует безрамочный полноэкранный режим и проверяет размер и содержимое клиентского кадра. Фикстура карты `locked` проверяет закрытые станции по обычным условиям кампании внутри изолированного DEV-запуска. Прямые переходы проверяют состояние экрана. Проверка `navigation` проверяет реальным вводом переход от меню через выбор главы и миссии к подготовке. Проверка `printing-glyph-centering` запускает один сценарий из цели `gridelium_platform_tests`. Для выборочной пересборки используй `cmake --build --preset windows --target gridelium_platform_tests` после штатной конфигурации.
 
 ## DEV-режим
 

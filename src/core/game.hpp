@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -175,6 +176,7 @@ public:
     // Проверенная сессия позволяет повторно использовать проверку только для той же задачи.
     [[nodiscard]] static std::optional<Session> restore(SessionSnapshot snapshot, const Session* verified = nullptr);
     ActionResult apply(Action action, std::int64_t now_ms);
+    [[nodiscard]] bool can_transfer(Action action) const;
     void pause(std::int64_t now_ms);
     void resume(std::int64_t now_ms);
     [[nodiscard]] bool paused() const;
@@ -188,6 +190,8 @@ public:
 private:
     [[nodiscard]] bool editable(int cell) const;
     void collect_conflicts(int cell, const Edit& edit, ActionResult& result) const;
+    [[nodiscard]] std::expected<Edit, ActionResult> plan_transfer(Action action) const;
+    [[nodiscard]] ActionResult edit_conflicts(const Edit& edit) const;
     ActionResult transfer(Action action, std::int64_t now_ms);
     ActionResult commit(Edit edit, std::int64_t now_ms);
     void freeze_linked_history(int cell);

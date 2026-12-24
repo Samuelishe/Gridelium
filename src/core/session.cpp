@@ -363,30 +363,31 @@ void Session::collect_conflicts(int cell, const Edit& edit, ActionResult& result
     }
 }
 
-ActionResult Session::transfer(Action action, std::int64_t now_ms) {
-    if (action.source == action.cell || !valid_cell(action.source, state_.puzzle.format)
+std::expected<Edit, ActionResult> Session::plan_transfer(Action action) const {
+    if ((action.kind != ActionKind::TransferValue && action.kind != ActionKind::TransferNote)
+        || action.source == action.cell || !valid_cell(action.source, state_.puzzle.format)
         || !valid_cell(action.cell, state_.puzzle.format)
         || !valid_digit(action.digit, state_.puzzle.format)) {
-        return {};
+        return std::unexpected(ActionResult{});
     }
-    if (!editable(action.source)) {
-        return {Feedback::Blocked, false, {action.source}, false, Refusal{RefusalKind::Fixed, action.digit}};
+    const bool note = action.kind == ActionKind::TransferNote;
+    if ((!action.copy || note) && !editable(action.source)) {
+        return std::unexpected(ActionResult{Feedback::Blocked, false, {action.source}, false, Refusal{RefusalKind::Fixed, action.digit}});
     }
     const Cell source = state_.cells[action.source];
     const Cell target = state_.cells[action.cell];
-    const bool note = action.kind == ActionKind::TransferNote;
     const auto mask = topology::bit(action.digit);
     if (note ? source.value != 0 || (source.notes & mask) == 0 : source.value != action.digit) {
-        return {};
+        return std::unexpected(ActionResult{});
     }
     if (!editable(action.cell)) {
-        return {Feedback::Blocked, false, {action.cell}, false, Refusal{RefusalKind::Fixed, action.digit}};
+        return std::unexpected(ActionResult{Feedback::Blocked, false, {action.cell}, false, Refusal{RefusalKind::Fixed, action.digit}});
     }
     if ((note || action.copy) && target.value != 0) {
         if (!note && target.value == source.value) {
-            return {};
+            return std::unexpected(ActionResult{});
         }
-        return {Feedback::Occupied, false, {action.cell}, false, Refusal{RefusalKind::Occupied, action.digit}};
+        return std::unexpected(ActionResult{Feedback::Occupied, false, {action.cell}, false, Refusal{RefusalKind::Occupied, action.digit}});
     }
 
     Cell next_source = source;
@@ -405,31 +406,47 @@ ActionResult Session::transfer(Action action, std::int64_t now_ms) {
 
     const CellEdit source_change{action.source, source, next_source};
     if (next_target == target) {
-        return next_source == source ? ActionResult{} : commit(Edit{source_change, {}}, now_ms);
+        if (next_source == source) {
+            return std::unexpected(ActionResult{});
+        }
+        return Edit{source_change, {}};
     }
     Edit edit{{action.cell, target, next_target}, {}};
     if (next_source != source) {
         edit.second = source_change;
     }
-    return commit(std::move(edit), now_ms);
+    return edit;
+}
+
+bool Session::can_transfer(Action action) const {
+    const auto edit = plan_transfer(action);
+    return edit && !edit_conflicts(*edit).refusal;
+}
+
+ActionResult Session::transfer(Action action, std::int64_t now_ms) {
+    auto edit = plan_transfer(action);
+    return edit ? commit(std::move(*edit), now_ms) : std::move(edit.error());
+}
+
+ActionResult Session::edit_conflicts(const Edit& edit) const {
+    ActionResult blocked{Feedback::Blocked, false, {}};
+    if (state_.assist.block_conflicts) {
+        if (edit.before.value != edit.after.value && edit.after.value) {
+            collect_conflicts(edit.cell, edit, blocked);
+        }
+        if (edit.second && edit.second->before.value != edit.second->after.value && edit.second->after.value) {
+            collect_conflicts(edit.second->cell, edit, blocked);
+        }
+    }
+    return blocked;
 }
 
 ActionResult Session::commit(Edit edit, std::int64_t now_ms) {
-    const auto value_changed = [](const CellEdit& change) { return change.before.value != change.after.value; };
-    const bool first_changed = value_changed(edit);
-    const bool second_changed = edit.second && value_changed(*edit.second);
-    if (state_.assist.block_conflicts) {
-        ActionResult blocked{Feedback::Blocked, false, {}};
-        if (first_changed && edit.after.value) {
-            collect_conflicts(edit.cell, edit, blocked);
-        }
-        if (second_changed && edit.second->after.value) {
-            collect_conflicts(edit.second->cell, edit, blocked);
-        }
-        if (blocked.refusal) {
-            return blocked;
-        }
+    if (auto blocked = edit_conflicts(edit); blocked.refusal) {
+        return blocked;
     }
+    const bool first_changed = edit.before.value != edit.after.value;
+    const bool second_changed = edit.second && edit.second->before.value != edit.second->after.value;
 
     state_.history.resize(state_.cursor);
     state_.history.push_back(edit);

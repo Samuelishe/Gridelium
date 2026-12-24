@@ -69,7 +69,7 @@ bool GrideliumApp::open_inspection(const PackedStringArray& arguments) {
     const auto camera = option("--inspect-camera", "default");
     const auto fixture = option("--inspect-fixture", "empty");
     if (!chapter || choice < 0 || choice >= static_cast<int>(campaign::presets.size()) ||
-        (lang != "ru" && lang != "en") || (fixture != "empty" && fixture != "populated")) {
+        (lang != "ru" && lang != "en") || (fixture != "empty" && fixture != "populated" && !(fixture == "locked" && destination == "map"))) {
         return false;
     }
     const campaign::Mission* mission = nullptr;
@@ -89,6 +89,7 @@ bool GrideliumApp::open_inspection(const PackedStringArray& arguments) {
     preferences.russian = lang == "ru";
     preferences.controls.frontal = camera == "frontal";
     preferences.controls.edge_pan = false;
+    preferences.controls.reduced_effects = arguments.has("--inspect-reduced-effects");
     preferences.sound = false;
     preferences.type = campaign::puzzle_type(mission->rules);
     if (!player_store->save_player_preferences(preferences)) {
@@ -158,6 +159,7 @@ bool GrideliumApp::open_inspection(const PackedStringArray& arguments) {
     }
 
     inspection_mode = true;
+    inspect_progression = fixture == "locked";
     if (destination == "board" || destination == "pause") {
         auto puzzle = fixture_puzzle(*mission, preset);
         if (!puzzle) {
@@ -255,12 +257,33 @@ bool GrideliumApp::inspect_input(const Ref<InputEvent>& event) {
     if (screen == Screen::Workshop) {
         out << ",\"quick_ready\":" << (quick_book_current() ? "true" : "false");
     }
+    SubViewport* exhibit = nullptr;
+    if (classic_map && uses_neon_ui()) {
+        const auto& map = *classic_map;
+        exhibit = map.previews[map.tiles[map.selected].mission->number];
+    } else if (classic_preparation && uses_neon_ui()) {
+        exhibit = classic_preparation->neon_preview;
+    }
+    if (exhibit) {
+        out << ",\"exhibit_draw_calls\":" << exhibit->get_render_info(Viewport::RENDER_INFO_TYPE_VISIBLE,
+            Viewport::RENDER_INFO_DRAW_CALLS_IN_FRAME);
+    }
     if (const auto* mission = campaign::find_mission(selected_mission_id)) {
         out << ",\"mission\":" << mission->number;
     }
     if (session) {
         const auto& data = session->state();
         out << ",\"history\":" << data.history.size() << ",\"cursor\":" << data.cursor;
+    }
+    if (screen == Screen::Game && session) {
+        if (press && press->gesture == Gesture::Drag) {
+            out << ",\"drop_allowed\":" << (accepts_drop(press->target.kind, cell_at(pointer)) ? "true" : "false");
+        }
+        if (refusal && now_ms() < refusal_until_ms) {
+            constexpr std::array kinds{"Row", "Column", "Block", "ThermoOrder", "ThermoLow", "ThermoHigh",
+                "ThermoSpace", "CageRepeat", "CageSum", "Fixed", "Occupied"};
+            out << ",\"refusal\":\"" << kinds.at(static_cast<std::size_t>(refusal->kind)) << '"';
+        }
     }
     if (screen == Screen::Game && uses_neon_board() && neon_board.visible()) {
         const auto& view = neon_board;
@@ -282,8 +305,10 @@ bool GrideliumApp::inspect_input(const Ref<InputEvent>& event) {
                 out << ',';
             }
             const auto p = neon_glyph_at(static_cast<int>(cell)).get_center() + area.position;
+            const auto first_note = neon_glyph_at(static_cast<int>(cell), 1).get_center() + area.position;
             out << '[' << p.x << ',' << p.y << ',' << static_cast<int>(data.cells[cell].value)
-                << ',' << static_cast<int>(data.puzzle.givens[cell]) << ']';
+                << ',' << static_cast<int>(data.puzzle.givens[cell]) << ',' << data.cells[cell].confirmed
+                << ',' << data.cells[cell].notes << ',' << first_note.x << ',' << first_note.y << ']';
         }
         out << ']';
     }

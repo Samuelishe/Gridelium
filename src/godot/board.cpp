@@ -488,8 +488,10 @@ bool GrideliumApp::accepts_drop(TargetKind kind, int cell) const {
     case TargetKind::Reveal: return true;
     case TargetKind::Digit: return destination.value == 0;
     case TargetKind::CellValue:
-        return press && cell != press->cell && (!Input::get_singleton()->is_key_pressed(KEY_CTRL) || destination.value == 0);
-    case TargetKind::CellNote: return press && cell != press->cell && destination.value == 0;
+    case TargetKind::CellNote:
+        return press && session->can_transfer(Action{
+            kind == TargetKind::CellValue ? ActionKind::TransferValue : ActionKind::TransferNote,
+            cell, press->target.digit, press->cell, Input::get_singleton()->is_key_pressed(KEY_CTRL)});
     case TargetKind::Erase: return destination.value != 0 || note_at(cell, pointer) != 0;
     default: return false;
     }
@@ -513,11 +515,31 @@ void GrideliumApp::draw_target(const Target& target, const String& title, float 
     const bool pressed = enabled && press && press->gesture == Gesture::Click && press->target.kind == target.kind &&
         press->target.digit == target.digit && hovered;
     if (uses_neon_board()) {
-        const Color edge = active || hovered ? Color{"78edff"} : !enabled ? Color{"59486b"} : Color{"ae58e4"};
-        const Color face = pressed ? Color{"1d3352"} : active || hovered ? Color{"14263e"} :
-            enabled ? Color{"1e1034"} : Color{"151120"};
-        draw_neon_panel(target.bounds, face, edge, 9 * scale);
-        draw_neon_tool(target.kind, target.bounds, title, scale, enabled);
+        const bool digit = target.kind == TargetKind::Digit;
+        const Color rim = !enabled ? Color{"51365f"} : active || hovered ? Color{"70ebff"} :
+            digit ? Color{"db58e8"} : Color{"9253ba"};
+        const Color glass = pressed ? Color{"152935"} : active || hovered ? Color{"102b43"} :
+            enabled ? Color{"1b092c"} : Color{"140d1f"};
+        auto box = target.bounds;
+        if (pressed) {
+            box.position.y += scale;
+        }
+        const auto controls = player_preferences_data.controls;
+        const bool glow = controls.glow > 0 && !controls.reduced_effects;
+        const auto a = box.position, b = box.get_end();
+        const float cut = std::min(box.size.y * 0.24f, 13.0f * scale);
+        PackedVector2Array surface({{a.x + cut, a.y}, {b.x, a.y}, {b.x, b.y - cut},
+            {b.x - cut, b.y}, {a.x, b.y}, {a.x, a.y + cut}});
+        draw_polygon(surface, PackedColorArray({glass.lightened(0.08f), glass, glass.darkened(0.32f),
+            glass, glass, glass}));
+        surface.push_back(surface[0]);
+        if (glow && (digit || hovered || active)) {
+            draw_polyline(surface, Color(rim.r, rim.g, rim.b, hovered || active ? 0.23f : 0.10f),
+                8 * scale, true);
+            draw_polyline(surface, Color(rim.r, rim.g, rim.b, 0.21f), 4 * scale, true);
+        }
+        draw_polyline(surface, rim, std::max(1.0f, (active ? 2.0f : 1.3f) * scale), true);
+        draw_neon_tool(target.kind, box, title, scale, enabled);
         return;
     }
     const auto fill = active ? Color{"7f5233"} : pressed ? Color{"301c13"} :
@@ -685,7 +707,14 @@ void GrideliumApp::draw_grid() {
             } else if (visual && visual->effect == CellEffect::Reveal) {
                 digit_color.a = std::lerp(0.15f, 1.0f, std::min(1.0f, visual_progress * 1.6f));
             }
-            centered_on(canvas, digit_string(cell.value), figure, std::max(1, static_cast<int>(step * digit_scale)), digit_color, digits);
+            if (classic || bureau) {
+                const auto ink = figure.get_center() - figure.size * digit_scale * 0.5f;
+                number_glyphs.draw(canvas, board_theme, cell.value, Rect2(ink, figure.size * digit_scale),
+                    digit_color, NumberGlyphs::Role::Display);
+            } else {
+                centered_on(canvas, digit_string(cell.value), figure, std::max(1, static_cast<int>(step * digit_scale)),
+                    digit_color, digits);
+            }
             if (cell.confirmed) {
                 auto marker = focus;
                 marker.a = digit_color.a;
@@ -705,9 +734,13 @@ void GrideliumApp::draw_grid() {
                     canvas.draw_circle(note.get_center(), std::min(note.size.x, note.size.y) * 0.43f,
                         classic ? Color{"e4ba75"} : Color{"a9d0b4"});
                 }
-                centered_on(canvas, digit_string(digit), note, note_font_size(note, digit, data.puzzle.type),
-                    bureau ? Color{"cbeaf0"} : classic ? Color{"634028"} :
-                    digit == matching ? Color{"205242"} : Color{"53655d"}, notes);
+                if (classic || bureau) {
+                    number_glyphs.draw(canvas, board_theme, digit, note, bureau ? Color{"cbeaf0"} : Color{"634028"},
+                        NumberGlyphs::Role::Small);
+                } else {
+                    centered_on(canvas, digit_string(digit), note, note_font_size(note, digit, data.puzzle.type),
+                        digit == matching ? Color{"205242"} : Color{"53655d"}, notes);
+                }
             }
         }
         if (chosen) {
@@ -880,8 +913,9 @@ void GrideliumApp::draw_board() {
                 mission_name(campaign::find_mission(playing_mission_id)->number)) + String::utf8("  ·  ") + campaign_preset_name(*playing_preset) :
             chapter_name(board_theme) + String::utf8("  ·  ") + format_name(data.puzzle.format) + String::utf8("  ·  ") +
                 difficulty_name(data.puzzle.difficulty) + String::utf8("  ·  ") + assistance_name(data.preset);
+        const auto font = neon_display.is_valid() ? neon_display : ui_theme->get_default_font();
         classic_fitted_text(heading, Rect2(82 * scale, 12 * scale, get_size().x - 330 * scale, 39 * scale),
-            scaled_font(24, scale), Color{"f6e7ff"}, ThemeDB::get_singleton()->get_fallback_font(), HORIZONTAL_ALIGNMENT_LEFT);
+            scaled_font(23, scale), Color{"f6e7ff"}, font, HORIZONTAL_ALIGNMENT_LEFT);
     } else if (playing_preset) {
         const auto* mission = campaign::find_mission(playing_mission_id);
         draw_text_at(chapter_name(board_theme) + "  /  " + mission_name(mission->number)
@@ -894,12 +928,16 @@ void GrideliumApp::draw_board() {
     }
     if (neon) {
         const Rect2 card(layout.rail.position, Vector2(layout.rail.size.x, 68 * scale));
-        draw_neon_panel(card, Color{"1a102b"}, Color{"b557eb"}, 11 * scale);
-        const auto font = ThemeDB::get_singleton()->get_fallback_font();
+        const auto bottom = card.get_end();
+        const Color accent{"c53ddc"};
+        draw_line(Vector2(card.position.x, bottom.y - 6 * scale), Vector2(bottom.x, bottom.y - 6 * scale),
+            accent, std::max(1.0f, scale * 1.6f), true);
+        const auto font = ui_theme->get_default_font();
+        const auto headline = neon_display.is_valid() ? neon_display : font;
         const bool thermo = data.puzzle.type == PuzzleType::Thermo;
         const Rect2 heading = thermo ? Rect2(card.position + Vector2(8, 3) * scale,
             Vector2(card.size.x - 16 * scale, 35 * scale)) : card.grow(-8 * scale);
-        classic_fitted_text(puzzle_type_name(data.puzzle.type), heading, scaled_font(26, scale), Color{"f8edff"}, font);
+        classic_fitted_text(puzzle_type_name(data.puzzle.type), heading, scaled_font(24, scale), Color{"f8edff"}, headline);
         if (thermo) {
             classic_fitted_text(text("THERMO_RULE"), Rect2(card.position + Vector2(9, 36) * scale,
                 Vector2(card.size.x - 18 * scale, 24 * scale)), scaled_font(16, scale), Color{"d1adf0"}, font);
@@ -1093,6 +1131,15 @@ void GrideliumApp::_input(const Ref<InputEvent>& event) {
         return;
     }
     const Ref<InputEventKey> key = event;
+    if (key.is_valid() && key->get_keycode() == KEY_CTRL && screen == Screen::Game &&
+        press && press->gesture == Gesture::Drag) {
+        queue_redraw();
+        if (classic_drag_layer) {
+            classic_drag_layer->queue_redraw();
+        }
+        get_viewport()->set_input_as_handled();
+        return;
+    }
     if (key.is_valid() && key->is_pressed() && !key->is_echo()) {
         if (screen == Screen::Settings && binding_capture && capture_binding(key)) {
             get_viewport()->set_input_as_handled();

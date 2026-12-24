@@ -129,12 +129,14 @@ void GrideliumApp::draw_workshop_chrome() {
         classic_fitted_text(text(title), Rect2(132, 9, width - 156, 58), 29, Color{"fbf0ff"},
             ui_theme->get_default_font(), HORIZONTAL_ALIGNMENT_LEFT);
         if (form_frame) {
-            draw_workshop_panel(form_frame->get_rect().grow(8), false);
+            if (screen != Screen::WorkshopHome) {
+                draw_workshop_panel(form_frame->get_rect().grow(8), false);
+            }
             if (screen == Screen::WorkshopHome || screen == Screen::BookLibrary) {
                 const auto form = form_frame->get_rect();
                 const float left = form.get_end().x + 20;
                 if (width - left > 180) {
-                    draw_neon_comparator(Rect2(left, 80, width - left - 12, get_size().y - 102), 0.95f);
+                    draw_neon_workshop_art(Rect2(left, 80, width - left - 12, get_size().y - 102), 0.95f);
                 }
             }
         }
@@ -233,9 +235,25 @@ bool GrideliumApp::handle_workshop_command(Command command) {
 
 void GrideliumApp::workshop_home() {
     column = new_column(540, true);
-    button(column, "WORK_QUICK", Command::QuickPrint, true)->grab_focus();
-    button(column, "WORK_EDITOR", Command::BookNew);
-    button(column, "WORK_LIBRARY", Command::BookLibrary);
+    auto* quick = button(column, "WORK_QUICK", Command::QuickPrint, true);
+    auto* editor = button(column, "WORK_EDITOR", Command::BookNew);
+    auto* library = button(column, "WORK_LIBRARY", Command::BookLibrary);
+    if (uses_neon_ui()) {
+        for (const auto& [item, command] : {std::pair{quick, Command::QuickPrint}, {editor, Command::BookNew},
+                                           {library, Command::BookLibrary}}) {
+            item->set_button_icon(neon_action_icon(command));
+            item->set_expand_icon(true);
+            item->set_icon_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+            item->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+            item->set_custom_minimum_size({0, 65});
+            item->add_theme_font_size_override("font_size", 24);
+            item->add_theme_constant_override("icon_max_width", 26);
+            item->add_theme_constant_override("h_separation", 19);
+        }
+        quick->grab_focus(true);
+    } else {
+        quick->grab_focus();
+    }
 }
 
 void GrideliumApp::quick_print_form() {

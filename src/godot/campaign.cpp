@@ -86,7 +86,7 @@ String GrideliumApp::gate_text(const campaign::Gate& gate, const campaign::Progr
 }
 
 campaign::ContentAccess GrideliumApp::content_access() const {
-    return dev_mode ? campaign::ContentAccess::AllContent : campaign::ContentAccess::Progression;
+    return dev_mode && !inspect_progression ? campaign::ContentAccess::AllContent : campaign::ContentAccess::Progression;
 }
 
 bool GrideliumApp::handle_campaign_command(Command command) {
@@ -217,7 +217,13 @@ void GrideliumApp::chapters_form() {
         const auto title = chapter_name(chapter.theme);
         const auto totals = number(progress.total(chapter.id)) + " / " + number(campaign::chapter_maximum(chapter));
         const bool unlocked = progress.unlocked(chapter);
-        auto* entry = action_button(column, "CAMPAIGN_MAP", unlocked);
+        auto* entry = action_button(column, "CAMPAIGN_MAP", unlocked && (!uses_neon_ui() || chapter.theme == shell_theme));
+        if (uses_neon_ui()) {
+            entry->set_custom_minimum_size({0, 55});
+            entry->set_text_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+            entry->add_theme_font_size_override("font_size", 25);
+            entry->add_theme_color_override("font_color", chapter_accent(chapter.theme).lightened(0.46f));
+        }
         entry->set_text(title + separator() + totals);
         entry->set_accessibility_name(title);
         entry->set_disabled(!unlocked);

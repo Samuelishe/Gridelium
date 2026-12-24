@@ -17,9 +17,11 @@
 #include <godot_cpp/classes/theme_db.hpp>
 #include <godot_cpp/classes/translation_server.hpp>
 #include <godot_cpp/classes/v_box_container.hpp>
+#include <godot_cpp/classes/window.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace godot;
 
@@ -29,39 +31,134 @@ namespace {
 const Color violet = Color::hex(0xab53e3ff);
 const Color cyan = Color::hex(0x72e9fbff);
 const Color white = Color::hex(0xfaf3ffff);
+const Color route_magenta = Color::hex(0xff3be9ff);
+const Color route_violet = Color::hex(0xab50ffff);
+constexpr Vector2 map_exhibit_size{605, 466};
+constexpr Vector2 preparation_exhibit_size{826, 697};
+
+void size_neon_preview(SubViewport& viewport, Vector2 bounds) {
+    // MSAA разрешает покрытие в пиксели получателя. ViewportTexture не имеет цепочки mipmaps.
+    constexpr Vector2 aspect(1008, 706);
+    const float scale = std::min(bounds.x / aspect.x, bounds.y / aspect.y);
+    const auto pixels = Vector2i((aspect * scale).round()).max({2, 2});
+    if (viewport.get_size() != pixels) {
+        viewport.set_size(pixels);
+        viewport.set_update_mode(SubViewport::UPDATE_ONCE);
+    }
+}
+
+struct NeonConduit {
+    PackedVector2Array path;
+    bool powered;
+};
+
+Ref<ImageTexture> render_neon_routes(const std::vector<NeonConduit>& conduits, float scale, bool glow,
+    Vector2i& origin) {
+    // У спаев покрытие определяется расстоянием до общего контура. Концы ветвей не складывают ореолы.
+    const float reach = (glow ? 18.0f : 7.5f) * scale + 1;
+    Rect2 bounds(conduits.front().path[0], {});
+    for (const auto& conduit : conduits) {
+        for (const auto& point : conduit.path) {
+            bounds = bounds.expand(point);
+        }
+    }
+    bounds = bounds.grow(reach);
+    origin = Vector2i(bounds.position.floor());
+    const Vector2i size = Vector2i(bounds.get_end().ceil()) - origin;
+    const float limit = reach * reach;
+    const std::size_t pixel_count = static_cast<std::size_t>(size.x) * size.y;
+    std::array distances{std::vector<float>(pixel_count, limit), std::vector<float>(pixel_count, limit)};
+    for (const auto& conduit : conduits) {
+        auto& field = distances[conduit.powered];
+        for (int i = 1; i < conduit.path.size(); ++i) {
+            const auto start = conduit.path[i - 1] - Vector2(origin);
+            const auto end = conduit.path[i] - Vector2(origin);
+            const auto step = end - start;
+            const float length_squared = step.length_squared();
+            if (length_squared < 0.001f) {
+                continue;
+            }
+            const auto low = Vector2i((start.min(end) - Vector2(reach, reach)).floor()).max({});
+            const auto high = Vector2i((start.max(end) + Vector2(reach, reach)).ceil()).min(size);
+            for (int y = low.y; y < high.y; ++y) {
+                for (int x = low.x; x < high.x; ++x) {
+                    const Vector2 delta = Vector2(x + 0.5f, y + 0.5f) - start;
+                    const float along = std::clamp(delta.dot(step) / length_squared, 0.0f, 1.0f);
+                    auto& d = field[y * size.x + x];
+                    d = std::min(d, (delta - step * along).length_squared());
+                }
+            }
+        }
+    }
+    PackedByteArray data;
+    data.resize(pixel_count * 4);
+    auto* pixels = data.ptrw();
+    for (std::size_t i = 0; i < pixel_count; ++i) {
+        Color composite{"220831"};
+        const float nearest = std::sqrt(std::min(distances[0][i], distances[1][i]));
+        composite.a = std::clamp(7.5f * scale + 0.5f - nearest, 0.0f, 1.0f);
+        for (const bool powered : {false, true}) {
+            const float squared = distances[powered][i];
+            if (squared >= limit) {
+                continue;
+            }
+            const auto tint = powered ? route_magenta : route_violet;
+            const float strength = powered ? 0.93f : 0.38f;
+            const float distance = std::sqrt(squared);
+            const auto coverage = [&](float radius) { return std::clamp(radius * scale + 0.5f - distance, 0.0f, 1.0f); };
+            auto rim = tint;
+            auto core = tint.lerp(white, 0.84f);
+            if (glow) {
+                const float falloff = std::clamp(1.0f - distance / (18.0f * scale), 0.0f, 1.0f);
+                rim.a = 0.68f * strength * falloff * falloff;
+                composite = composite.blend(rim);
+            }
+            rim.a = strength * coverage(2.85f);
+            core.a = strength * coverage(1.20f);
+            composite = composite.blend(rim).blend(core);
+        }
+        const auto rgba = composite.to_rgba32();
+        for (int channel = 0; channel < 4; ++channel) {
+            pixels[i * 4 + channel] = static_cast<std::uint8_t>(rgba >> (24 - channel * 8));
+        }
+    }
+    return ImageTexture::create_from_image(Image::create_from_data(size.x, size.y, false, Image::FORMAT_RGBA8, data));
+}
 
 PackedVector2Array chamfer(const Rect2& box, float cut) {
     const auto a = box.position;
     const auto b = box.get_end();
     cut = std::clamp(cut, 0.0f, std::min(box.size.x, box.size.y) * 0.47f);
-    return PackedVector2Array({Vector2(a.x + cut, a.y), Vector2(b.x - cut, a.y), Vector2(b.x, a.y + cut),
-        Vector2(b.x, b.y - cut), Vector2(b.x - cut, b.y), Vector2(a.x + cut, b.y),
-        Vector2(a.x, b.y - cut), Vector2(a.x, a.y + cut)});
+    return PackedVector2Array({Vector2(a.x + cut, a.y), Vector2(b.x, a.y), Vector2(b.x, b.y - cut),
+        Vector2(b.x - cut, b.y), Vector2(a.x, b.y), Vector2(a.x, a.y + cut)});
 }
 
-Ref<ImageTexture> svg_texture(const String& body, int width, int height) {
+Ref<ImageTexture> svg_texture(const String& body, int width, int height, float scale = 1.0f) {
     Ref<Image> image;
     image.instantiate();
     const auto dimensions = String(" width='") + String::num_int64(width) + "' height='" + String::num_int64(height) + "'>";
-    if (image->load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg'" + dimensions + body + "</svg>") != OK) {
+    if (image->load_svg_from_string("<svg xmlns='http://www.w3.org/2000/svg'" + dimensions + body + "</svg>", scale) != OK) {
         return {};
+    }
+    if (scale > 1.0f) {
+        image->generate_mipmaps();
     }
     return ImageTexture::create_from_image(image);
 }
 
 Ref<StyleBoxTexture> chrome(Color fill, Color edge, bool halo = true) {
     const auto rim = edge.to_html(false);
-    const auto top = fill.lightened(0.12f).to_html(false);
+    const auto top = fill.lightened(0.048f).to_html(false);
     const String shadow = fill.a > 0 ? "#050409" : "none";
     const auto body = String("<defs><linearGradient id='glass' x2='0' y2='1'>"
         "<stop stop-color='#") + top + "'/><stop offset='.48' stop-color='#" + fill.to_html(false) +
-        "'/><stop offset='1' stop-color='#" + fill.darkened(0.44f).to_html(false) + "'/></linearGradient></defs>"
-        "<path d='M13 3H35L45 13V35L35 45H13L3 35V13Z' fill='" + shadow + "' stroke='#" + rim +
-        "' stroke-opacity='" + (halo ? "0.46" : "0.31") + "' stroke-width='1.8'/>"
-        "<path d='M14 5H34L43 14V34L34 43H14L5 34V14Z' fill='url(#glass)' fill-opacity='" +
+        "'/><stop offset='1' stop-color='#" + fill.darkened(0.23f).to_html(false) + "'/></linearGradient></defs>"
+        "<path d='M14 3H45V34L34 45H3V14Z' fill='" + shadow + "' stroke='#" + rim +
+        "' stroke-opacity='" + (halo ? "0.30" : "0.12") + "' stroke-width='1.8'/>"
+        "<path d='M15 5H43V33L33 43H5V15Z' fill='url(#glass)' fill-opacity='" +
         String::num(fill.a, 3) + "' stroke='#" + rim + "' stroke-width='1.2'/>" +
-        "<path d='M7 15L15 7H33L41 15' stroke='#f5e8ff' stroke-opacity='.38' fill='none'/>"
-        "<path d='M8 34L15 41H33L40 34' stroke='#0c0715' stroke-opacity='.75' fill='none'/>";
+        "<path d='M7 15L15 7H41' stroke='#f5e8ff' stroke-opacity='.25' fill='none'/>"
+        "<path d='M7 41H33L41 33' stroke='#0c0715' stroke-opacity='.32' fill='none'/>";
     Ref<StyleBoxTexture> result;
     result.instantiate();
     result->set_texture(svg_texture(body, 48, 48));
@@ -95,17 +192,14 @@ constexpr std::array binding_names{"UNDO", "REDO", "ERASE", "PENCIL", "CHECK", "
     "CONTROL_DUPLICATE", "CONTROL_UP", "CONTROL_LEFT", "CONTROL_DOWN", "CONTROL_RIGHT", "CONTROL_CENTER", "CONTROL_VIEW"};
 
 constexpr std::array<Vector2, 21> route_nodes{{
-    {86, 440}, {229, 285}, {229, 440}, {229, 595}, {369, 361}, {369, 519},
-    {506, 237}, {506, 374}, {506, 511}, {506, 648}, {640, 296}, {640, 441}, {640, 587},
-    {774, 236}, {774, 375}, {774, 513}, {774, 650}, {908, 292}, {908, 441}, {908, 590}, {1043, 441}
+    {128, 234}, {350, 177}, {339, 235}, {328, 293}, {603, 209}, {592, 268},
+    {874, 155}, {863, 213}, {852, 271}, {841, 329},
+    {868, 411}, {856, 470}, {844, 530},
+    {532, 388}, {520, 444}, {507, 500}, {494, 556},
+    {456, 656}, {442, 715}, {429, 775}, {751, 720}
 }};
-constexpr std::array<std::pair<int, int>, 29> route_links{{
-    {1, 2}, {1, 3}, {1, 4}, {2, 5}, {3, 5}, {3, 6}, {4, 6}, {5, 7}, {5, 9},
-    {6, 8}, {6, 9}, {6, 10}, {7, 11}, {8, 11}, {9, 12}, {9, 13}, {10, 13},
-    {11, 14}, {11, 15}, {12, 15}, {12, 16}, {13, 16}, {13, 17}, {14, 18},
-    {15, 18}, {15, 19}, {16, 19}, {16, 20}, {17, 20}
-}};
-constexpr std::array<int, 7> route_sculptures{1, 5, 7, 9, 10, 15, 21};
+constexpr std::array<Color, 3> sector_lights{{Color(0.97f, 0.23f, 0.85f),
+    Color(0.68f, 0.35f, 1.0f), Color(0.34f, 0.77f, 1.0f)}};
 
 String elapsed(std::int64_t milliseconds) {
     const auto seconds = milliseconds / 1000;
@@ -119,15 +213,19 @@ bool GrideliumApp::uses_neon_ui() const {
 }
 
 void GrideliumApp::style_neon_controls() {
+    if (neon_display.is_null()) {
+        neon_display = ResourceLoader::get_singleton()->load("res://art/neon/fonts/RussoOne-Regular.ttf", "FontFile");
+    }
     Ref<SystemFont> font;
     font.instantiate();
     font->set_font_names(PackedStringArray({"Segoe UI Variable", "Segoe UI", "Arial"}));
+    font->set_font_weight(550);
     ui_theme->set_default_font(font);
     ui_theme->set_default_font_size(workshop_screen() ? 16 : 19);
     const bool halo = !player_preferences_data.controls.reduced_effects && player_preferences_data.controls.glow > 0;
-    const auto normal = chrome(Color{"261c37"}, Color{"826695"}, halo);
-    const auto hover = chrome(Color{"362849"}, Color{"c5a9dd"}, halo);
-    const auto pressed = chrome(Color{"1b3146"}, Color{"93c6d8"}, halo);
+    const auto normal = chrome(Color{"1c102d"}, Color{"9461bd"}, false);
+    const auto hover = chrome(Color{"32174b"}, Color{"de94f9"}, halo);
+    const auto pressed = chrome(Color{"142d45"}, Color{"71e3fa"}, halo);
     const auto disabled = chrome(Color{"181320"}, Color{"594868"}, false);
     const auto focus = chrome(Color(0, 0, 0, 0), Color{"f0ccff"}, false);
     for (const auto* type : {"Button", "CompactButton", "OptionButton", "MenuBadge", "NeonPrimary", "ActiveTab"}) {
@@ -143,7 +241,12 @@ void GrideliumApp::style_neon_controls() {
         ui_theme->set_color("font_disabled_color", type, Color{"a397ab"});
     }
     ui_theme->set_type_variation("NeonPrimary", "Button");
-    ui_theme->set_stylebox("normal", "NeonPrimary", chrome(Color{"203749"}, Color{"8cbfc9"}, halo));
+    ui_theme->set_stylebox("normal", "NeonPrimary", chrome(Color{"142e47"}, Color{"71e8ff"}, halo));
+    ui_theme->set_stylebox("hover", "NeonPrimary", chrome(Color{"1b3c53"}, Color{"a3f4ff"}, halo));
+    ui_theme->set_type_variation("NeonMission", "Button");
+    ui_theme->set_stylebox("normal", "NeonMission", chrome(Color{"220931"}, Color{"ffc8f7"}, halo));
+    ui_theme->set_stylebox("hover", "NeonMission", chrome(Color{"3b1254"}, Color{"fff4fe"}, halo));
+    ui_theme->set_stylebox("pressed", "NeonMission", chrome(Color{"261341"}, Color{"7be9ff"}, halo));
     ui_theme->set_stylebox("normal", "ActiveTab", pressed);
     ui_theme->set_stylebox("focus", "LinkButton", focus);
     ui_theme->set_stylebox("focus", "CheckButton", focus);
@@ -185,8 +288,8 @@ void GrideliumApp::draw_neon_panel(const Rect2& bounds, Color fill, Color edge, 
     PackedColorArray paint;
     for (int i = 0; i < points.size(); ++i) {
         const float t = (points[i].y - bounds.position.y) / bounds.size.y;
-        const auto top = fill.lightened(0.095f);
-        const auto bottom = fill.darkened(0.26f);
+        const auto top = fill.lerp(Color{"4e236f"}, 0.16f);
+        const auto bottom = fill.darkened(0.19f);
         paint.push_back(top.lerp(bottom, t));
     }
     draw_polygon(points, paint);
@@ -196,8 +299,25 @@ void GrideliumApp::draw_neon_panel(const Rect2& bounds, Color fill, Color edge, 
         const auto lip = chamfer(bounds.grow(-2.6f), std::max(1.0f, cut - 2.4f));
         auto sheen = edge.lightened(0.38f);
         sheen.a *= 0.52f;
-        draw_polyline(PackedVector2Array({lip[7], lip[0], lip[1], lip[2]}), sheen, 1.0f, true);
+        draw_polyline(PackedVector2Array({lip[5], lip[0], lip[1]}), sheen, 1.0f, true);
     }
+}
+
+Ref<Texture2D> GrideliumApp::neon_action_icon(Command action) {
+    const char* path = nullptr;
+    switch (action) {
+    case Command::Campaign: path = "M6 3l13 9-13 9z"; break;
+    case Command::Play: path = "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"; break;
+    case Command::Workshop:
+    case Command::QuickPrint: path = "M6 8V3h12v5M6 18H3V8h18v10h-3M6 14h12v8H6zM17 11h1"; break;
+    case Command::Settings: path = "M3 6h5m5 0h8M3 12h12m5 0h1M3 18h2m5 0h11M9 3v6m8 0v6M6 15v6"; break;
+    case Command::Quit: path = "M10 4H3v16h7M8 12h13m-5-5 5 5-5 5"; break;
+    case Command::BookNew: path = "M7 2h11v20H5V5zM8 8h7m-7 4h7m-7 4h4"; break;
+    case Command::BookLibrary: path = "M3 4h5v16H3zM10 3h5v17h-5zM16 6l3-1 4 14-4 1z"; break;
+    default: return {};
+    }
+    return svg_texture(String("<g transform='scale(2)' fill='none' stroke='#eaf2ff' stroke-width='1.8' "
+        "stroke-linecap='round' stroke-linejoin='round'><path d='") + path + "'/></g>", 48, 48);
 }
 
 void GrideliumApp::draw_neon_tool(TargetKind kind, const Rect2& bounds, const String& title, float scale, bool enabled) {
@@ -208,16 +328,20 @@ void GrideliumApp::draw_neon_tool(TargetKind kind, const Rect2& bounds, const St
         "<path d='M9 32L31 9q6-5 10 1l1 3-23 25-11 4z' fill='#654bbe' stroke='#d7b6fe' stroke-width='1.5'/><path d='M12 32L35 9q2-1 4 0L16 34Z' fill='#97dbe5'/><path d='M8 42l3-12 9 8z' fill='#c576d5'/><path d='M8 42l2-7 5 5z' fill='#eee3fe'/>",
         "<path d='M7 27l23-17 12 7v10L19 43 7 36z' fill='#60407f' stroke='#d3a4e5' stroke-width='1.5'/><path d='M7 27l12 7 23-17-12-7z' fill='#9a63b9'/><path d='M7 27l12 7 10-7-12-7z' fill='#db97da'/><path d='M19 34v9L7 36v-9z' fill='#af5da7'/>",
         "<path d='M18 31L7 42' stroke='#ae79d9' stroke-width='8' stroke-linecap='round'/><circle cx='28' cy='20' r='14' fill='#2e305c' stroke='#c59fea' stroke-width='2.6'/><circle cx='28' cy='20' r='10.5' fill='#162a3e' stroke='#654b99'/><path d='M22 20l4 4 8-9' fill='none' stroke='#74e1e4' stroke-width='3' stroke-linecap='round'/>",
-        "<path d='M24 3l13 8 3 18-15 16-15-8-3-16z' fill='#6c429b' stroke='#e0bafa' stroke-width='1.6'/><path d='M24 3l-5 18 18-10-12 20 15-2-15 16-6-24-9 16-3-16z' fill='#a567ce'/><path d='M24 3l-5 18 6 10 12-20z' fill='#d090e3'/>",
+        "<path d='M4 24Q24 1 44 24Q24 47 4 24Z' fill='#502a73' stroke='#ecc4ff' stroke-width='2.8'/><circle cx='24' cy='24' r='8' fill='#9deaff'/><circle cx='24' cy='24' r='3.5' fill='#142946'/>",
         "<path d='M19 10L7 22l12 9m-11-9h19c11 0 14 10 7 17' fill='none' stroke='#83d9ed' stroke-width='4.2' stroke-linecap='round' stroke-linejoin='round'/>",
         "<path d='M29 10l12 12-12 9m11-9H21C10 22 7 32 14 39' fill='none' stroke='#83d9ed' stroke-width='4.2' stroke-linecap='round' stroke-linejoin='round'/>"
     };
     const auto item = std::ranges::find(tools, kind);
     const auto font = ThemeDB::get_singleton()->get_fallback_font();
     const auto foreground = enabled ? white : Color{"a597b0"};
+    if (kind == TargetKind::Digit) {
+        number_glyphs.draw(*this, campaign::Theme::Neon, title.to_int(), bounds, foreground, NumberGlyphs::Role::Key);
+        return;
+    }
     if (item == tools.end()) {
         classic_fitted_text(title, bounds.grow(-5 * scale),
-            std::max(12, static_cast<int>((kind == TargetKind::Digit ? 34 : 22) * scale)), foreground, font);
+            std::max(12, static_cast<int>(22 * scale)), foreground, font);
         return;
     }
     const auto index = static_cast<std::size_t>(item - tools.begin());
@@ -270,16 +394,16 @@ void draw_neon_art(CanvasItem& canvas, const Ref<Texture2D>& image, const Rect2&
 
 void GrideliumApp::draw_neon_illustration(const Rect2& bounds, float opacity) {
     if (neon_illustration.is_null()) {
-        neon_illustration = ResourceLoader::get_singleton()->load("res://art/neon/optical_resonator.png", "Texture2D");
+        neon_illustration = ResourceLoader::get_singleton()->load("res://art/neon/thermo_gallery.png", "Texture2D");
     }
     draw_neon_art(*this, neon_illustration, bounds, opacity);
 }
 
-void GrideliumApp::draw_neon_comparator(const Rect2& bounds, float opacity) {
-    if (neon_comparator.is_null()) {
-        neon_comparator = ResourceLoader::get_singleton()->load("res://art/neon/optical_comparator.png", "Texture2D");
+void GrideliumApp::draw_neon_workshop_art(const Rect2& bounds, float opacity) {
+    if (neon_workshop_art.is_null()) {
+        neon_workshop_art = ResourceLoader::get_singleton()->load("res://art/neon/workshop_counter.png", "Texture2D");
     }
-    draw_neon_art(*this, neon_comparator, bounds, opacity);
+    draw_neon_art(*this, neon_workshop_art, bounds, opacity);
 }
 
 void GrideliumApp::draw_neon_background() {
@@ -290,33 +414,78 @@ void GrideliumApp::draw_neon_background() {
         return;
     }
     const auto p = classic_paper_layout();
-    const auto center = p.rect(1110, 510, 0, 0).position;
-    for (const float radius : {470.0f, 499.0f, 582.0f}) {
-        PackedVector2Array arc;
-        for (int i = 0; i <= 90; ++i) {
-            const auto angle = 6.2831853f * i / 90.0f;
-            arc.push_back(center + Vector2(std::cos(angle) * radius, std::sin(angle) * (radius * 0.57f)) * p.scale);
-        }
-        draw_polyline(arc, Color(0.39f, 0.23f, 0.55f, 0.16f), std::max(1.0f, p.scale), true);
+    if (screen == Screen::Game) {
+        draw_rect(Rect2({}, size), Color{"110a1e"});
+        const auto header = p.rect(0, 0, 1672, 62);
+        draw_rect(header, Color{"140a21"});
+        draw_line(Vector2(0, header.get_end().y), Vector2(size.x, header.get_end().y),
+            Color{"603177"}, std::max(1.0f, p.scale), true);
+        return;
     }
+    const auto point = [&](float x, float y) { return p.rect(x, y, 0, 0).position; };
+    if (screen == Screen::Mission) {
+        const auto a = p.rect(0, 415, 1672, 526);
+        draw_polygon(PackedVector2Array({a.position, {a.get_end().x, a.position.y}, a.get_end(), {0, a.get_end().y}}),
+            PackedColorArray({Color{"140622"}, Color{"13071f"}, Color{"0c0518"}, Color{"2a103f"}}));
+        return;
+    }
+    const bool stage = screen == Screen::Missions || screen == Screen::Victory ||
+        screen == Screen::Chapters || screen == Screen::Pause;
+    if (!stage) {
+        if (neon_map_terraces.is_null()) {
+            neon_map_terraces = ResourceLoader::get_singleton()->load("res://art/neon/route_terraces.webp", "Texture2D");
+        }
+        if (neon_map_terraces.is_valid()) {
+            draw_texture_rect_region(neon_map_terraces, p.rect(0, 489, 1672, 452),
+                Rect2(0, 487, 1672, 452), Color(0.43f, 0.34f, 0.54f, 0.46f));
+        }
+    }
+    const auto architectural_edge = [&](const PackedVector2Array& path, Color color) {
+        if (stage && !player_preferences_data.controls.reduced_effects && player_preferences_data.controls.glow) {
+            color.a = 0.13f;
+            draw_polyline(path, color, 15 * p.scale, true);
+            draw_polyline(path, color, 6 * p.scale, true);
+        }
+        color.a = stage ? 0.85f : 0.34f;
+        draw_polyline(path, color, std::max(1.0f, 2 * p.scale), true);
+    };
+    draw_polygon(PackedVector2Array({point(0, 147), point(532, 79), point(818, 123), point(0, 441)}),
+        PackedColorArray({Color{"24153d"}, Color{"2c154a"}, Color{"180e2b"}, Color{"10091b"}}));
+    draw_polygon(PackedVector2Array({point(1018, 246), point(1428, 107), point(1672, 196), point(1672, 563)}),
+        PackedColorArray({Color{"171128"}, Color{"25143f"}, Color{"170f2e"}, Color{"11091e"}}));
+    draw_polygon(PackedVector2Array({point(0, 785), point(244, 726), point(718, 895), point(1236, 776),
+        point(1672, 844), point(1672, 941), point(0, 941)}),
+        PackedColorArray({Color{"1c1034"}, Color{"24153c"}, Color{"180e30"}, Color{"201240"}, Color{"160b2b"},
+            Color{"0c0716"}, Color{"0e081a"}}));
+    architectural_edge(PackedVector2Array({point(0, 147), point(532, 79), point(818, 123)}), Color{"cd50e8"});
+    architectural_edge(PackedVector2Array({point(1018, 246), point(1428, 107), point(1672, 196)}), Color{"8b60df"});
+    architectural_edge(PackedVector2Array({point(0, 785), point(244, 726), point(718, 895)}), Color{"b544d3"});
+    architectural_edge(PackedVector2Array({point(1012, 826), point(1236, 776), point(1672, 844)}), Color{"55bbd6"});
 }
 
-void GrideliumApp::draw_neon_pedestal(const Rect2& bounds, float scale) {
-    const auto center = bounds.get_center() + Vector2(0, bounds.size.y * 0.29f);
-    const auto oval = [&](float x, float y, float drop, Color tint) {
-        PackedVector2Array ring;
-        for (int i = 0; i < 54; ++i) {
-            const float angle = 6.2831853f * i / 54;
-            ring.push_back(center + Vector2(std::cos(angle) * x, drop + std::sin(angle) * y));
+void GrideliumApp::draw_neon_pedestal(const Rect2& bounds, float scale, Color tint) {
+    const auto pt = [&](float x, float y) { return bounds.position + bounds.size * Vector2(x, y); };
+    const Vector2 a = pt(0.17f, 0.42f), b = pt(0.78f, 0.32f), c = pt(0.97f, 0.57f), d = pt(0.31f, 0.72f);
+    const Vector2 drop(0, 22 * scale);
+    draw_colored_polygon(PackedVector2Array({a, d, d + drop, a + drop}), Color{"1b0d32"});
+    draw_colored_polygon(PackedVector2Array({d, c, c + drop, d + drop}), Color{"281143"});
+    draw_polygon(PackedVector2Array({a, b, c, d}),
+        PackedColorArray({Color{"38215f"}, Color{"1c1034"}, Color{"302052"}, Color{"502463"}}));
+    const auto center = pt(0.51f, 0.48f);
+    for (const float radius : {68.0f, 50.0f, 31.0f}) {
+        const auto edge = [&](int step) {
+            const auto angle = step * (6.2831853f / 36);
+            return center + Vector2(std::cos(angle), std::sin(angle) * 0.31f) * radius * scale;
+        };
+        const Color dim(tint.r, tint.g, tint.b, 0);
+        const Color glow(tint.r, tint.g, tint.b, 0.17f);
+        for (int i = 0; i < 36; ++i) {
+            draw_polygon(PackedVector2Array({center, edge(i), edge(i + 1)}), PackedColorArray({glow, dim, dim}));
         }
-        draw_colored_polygon(ring, tint.darkened(0.65f));
-        ring.push_back(ring[0]);
-        draw_polyline(ring, tint, std::max(1.0f, 1.2f * scale), true);
-    };
-    const float width = bounds.size.x * 0.30f;
-    oval(width, width * 0.22f, 12 * scale, Color{"3f3059"});
-    oval(width, width * 0.22f, 2 * scale, Color{"725788"});
-    oval(width * 0.82f, width * 0.18f, 0, Color{"574272"});
+    }
+    const PackedVector2Array rim({a, d, c});
+    draw_polyline(rim, Color(tint.r, tint.g, tint.b, 0.31f), 7 * scale, true);
+    draw_polyline(rim, tint, 2 * scale, true);
 }
 
 void GrideliumApp::draw_neon_form(const char* heading) {
@@ -324,14 +493,21 @@ void GrideliumApp::draw_neon_form(const char* heading) {
     const auto width = get_size().x;
     const float top = std::max(12.0f, bounds.position.y - 65.0f);
     const auto font = ui_theme->get_default_font();
-    if (screen == Screen::Settings) {
+    if (screen == Screen::Pause) {
+        const auto p = classic_paper_layout();
+        draw_neon_illustration(p.rect(32, 1, 1693, 1128), 0.43f);
+        draw_rect(Rect2({}, get_size()), Color(0.027f, 0.010f, 0.052f, 0.55f));
+        draw_neon_panel(bounds.grow(19), Color{"211137"}, Color{"c877ed"}, 28);
+    } else if (screen == Screen::Settings) {
         draw_neon_panel(bounds.grow(16), Color{"191327"}, Color{"765e83"}, 14);
         draw_rect(Rect2(bounds.position + Vector2(-12, 47), Vector2(bounds.size.x + 24, 1)), Color{"473651"});
     } else {
         const auto right = width - bounds.get_end().x - 26;
         if (right > 182) {
-            draw_neon_comparator(Rect2(bounds.get_end().x + 4, get_size().y * 0.14f, right + 22,
-                get_size().y * 0.74f), 0.94f);
+            if (screen == Screen::Setup || screen == Screen::Chapters) {
+                draw_neon_illustration(Rect2(bounds.get_end().x - right * 0.28f, get_size().y * 0.08f,
+                    right * 1.35f, get_size().y * 0.86f), 1.0f);
+            }
         }
         draw_neon_panel(bounds.grow(16), Color{"1b132b"}, Color{"765e83"}, 15);
     }
@@ -374,7 +550,7 @@ const Ref<Texture2D>& GrideliumApp::neon_medal(campaign::Medal medal) {
         "<g transform='translate(8,6)'><path d='" + shape + "' transform='translate(1,4)' fill='#080511' opacity='.8'/>"
         "<path d='" + shape + "' fill='url(#edge)' stroke='" + edge +
         "' stroke-width='1.35'/>" + String(interiors[index]) + "</g>";
-    texture = svg_texture(body, 114, 114);
+    texture = svg_texture(body, 114, 114, 4.0f);
     return texture;
 }
 
@@ -514,7 +690,15 @@ void GrideliumApp::prepare_neon_map_preview(int mission) {
     if (preview) {
         return;
     }
+    for (auto*& previous : classic_map->previews) {
+        if (previous) {
+            previous->set_update_mode(SubViewport::UPDATE_DISABLED);
+            previous->queue_free();
+            previous = nullptr;
+        }
+    }
     preview = make_neon_preview(mission);
+    size_neon_preview(*preview, map_exhibit_size * classic_paper_layout().scale);
 }
 
 SubViewport* GrideliumApp::make_neon_preview(int mission) {
@@ -522,36 +706,67 @@ SubViewport* GrideliumApp::make_neon_preview(int mission) {
     preview->set_use_own_world_3d(true);
     preview->set_transparent_background(true);
     preview->set_disable_input(true);
-    preview->set_size({512, 358});
     preview->set_msaa_3d(static_cast<Viewport::MSAA>(player_preferences_data.controls.spatial_quality));
     form_frame->add_child(preview);
     auto* stage = memnew(Node3D);
     preview->add_child(stage);
-    build_neon_preview(*stage, mission);
+    const auto& controls = player_preferences_data.controls;
+    build_neon_preview(*stage, mission, !controls.reduced_effects && controls.glow > 0);
     auto* camera = memnew(Camera3D);
     preview->add_child(camera);
-    camera->set_orthogonal(2.15f, 0.05f, 30);
-    camera->set_position({2.2f, 2.6f, 5.8f});
-    camera->look_at({0, 0.11f, 0});
+    camera->set_orthogonal(mission == 14 || mission == 7 ? 2.87f : 2.43f, 0.05f, 30);
+    camera->set_position({3.95f, 1.72f, 6.2f});
+    camera->look_at({0, 0.20f, 0});
     camera->make_current();
     preview->set_update_mode(SubViewport::UPDATE_ONCE);
     return preview;
+}
+
+void GrideliumApp::animate_neon_preview(std::int64_t now) {
+    const auto& controls = player_preferences_data.controls;
+    if (now < next_neon_preview_ms || controls.reduced_effects || controls.glow == 0 || !get_window()->has_focus()) {
+        return;
+    }
+    SubViewport* viewport = nullptr;
+    if (classic_map) {
+        auto& map = *classic_map;
+        viewport = map.previews[map.tiles[map.selected].mission->number];
+    } else if (classic_preparation) {
+        viewport = classic_preparation->neon_preview;
+    }
+    if (viewport) {
+        if (auto* camera = viewport->get_camera_3d()) {
+            const float angle = std::sin(static_cast<float>(now % 12000) * 0.000523599f) * 0.024f;
+            camera->set_position(Vector3(3.95f, 1.72f, 6.2f).rotated(Vector3(0, 1, 0), angle));
+            camera->look_at({0, 0.20f, 0});
+        }
+        viewport->set_update_mode(SubViewport::UPDATE_ONCE);
+        if (classic_map) {
+            queue_redraw();
+        }
+        next_neon_preview_ms = now + 42;
+    }
 }
 
 void GrideliumApp::layout_neon_map() {
     auto& view = *classic_map;
     const auto p = classic_paper_layout();
     form_frame->set_size(get_size());
-    place_classic_paper_control(view.back, p.rect(35, 21, 66, 54));
-    place_classic_paper_control(view.home, p.rect(113, 21, 66, 54));
-    place_classic_paper_control(view.launch, p.rect(1150, 596, 450, 69));
-    place_classic_paper_control(view.setup, p.rect(1150, 682, 450, 64));
-    place_classic_paper_control(view.ranking, p.rect(1150, 762, 450, 60));
-    place_classic_paper_control(view.requirement, p.rect(1157, 602, 436, 210));
-    place_classic_paper_control(status, p.rect(1157, 836, 436, 45));
-    place_classic_paper_control(generation_cancel_button, p.rect(1150, 886, 450, 48));
+    place_classic_paper_control(view.home, p.rect(30, 20, 76, 52));
+    place_classic_paper_control(view.back, p.rect(117, 20, 76, 52));
+    const bool active = view.tiles[view.selected].active;
+    place_classic_paper_control(view.launch, p.rect(1123, 679, 505, 79));
+    view.launch->set_theme_type_variation("NeonMission");
+    place_classic_paper_control(view.setup, p.rect(1123, 768, 505, 61));
+    place_classic_paper_control(view.ranking, p.rect(1190, active ? 844 : 783, 369, 63));
+    place_classic_paper_control(view.requirement, p.rect(1147, 681, 447, 173));
+    place_classic_paper_control(status, p.rect(1153, 874, 442, 35));
+    place_classic_paper_control(generation_cancel_button, p.rect(1147, 900, 440, 39));
     for (auto* item : {view.launch, view.setup, view.ranking, generation_cancel_button}) {
-        item->add_theme_font_size_override("font_size", p.font(28));
+        item->add_theme_font_size_override("font_size", p.font(item == view.launch ? 34 : 26));
+        if (neon_display.is_valid()) {
+            item->add_theme_font_override("font", neon_display);
+        }
     }
     for (auto* item : {view.requirement, status}) {
         item->add_theme_font_override("font", ui_theme->get_default_font());
@@ -560,108 +775,257 @@ void GrideliumApp::layout_neon_map() {
     }
     for (const auto& tile : view.tiles) {
         const auto point = route_nodes.at(tile.mission->number - 1);
-        place_classic_paper_control(tile.button, p.rect(point.x - 41, point.y - 41, 82, 82));
-    }
-    for (const int mission : route_sculptures) {
-        prepare_neon_map_preview(mission);
+        const bool lower = tile.mission->number >= 18;
+        const float w = lower ? 146 : 131;
+        const float h = lower ? 54 : 49;
+        place_classic_paper_control(tile.button, p.rect(point.x - w / 2, point.y - h / 2, w, h));
+        if (auto* preview = view.previews[tile.mission->number]) {
+            size_neon_preview(*preview, map_exhibit_size * p.scale);
+        }
     }
     queue_redraw();
 }
 
 void GrideliumApp::draw_neon_map() {
-    draw_neon_background();
     const auto p = classic_paper_layout();
-    const auto& v = *classic_map;
-    const auto route = p.rect(36, 111, 1061, 630);
-    draw_neon_panel(route, Color(0.065f, 0.040f, 0.106f, 0.72f), Color{"544264"}, 21 * p.scale);
-    const auto exhibit = p.rect(1115, 93, 521, 748);
-    draw_neon_panel(exhibit, Color{"211532"}, Color{"82658d"}, 23 * p.scale);
-    const auto font = ui_theme->get_default_font();
+    auto& view = *classic_map;
+    const auto point = [&](Vector2 xy) { return p.rect(xy.x, xy.y, 0, 0).position; };
+    draw_rect(Rect2({}, get_size()), Color{"0c051b"});
+    if (neon_map_terraces.is_null()) {
+        neon_map_terraces = ResourceLoader::get_singleton()->load("res://art/neon/route_terraces.webp", "Texture2D");
+    }
+    if (neon_map_terraces.is_valid()) {
+        draw_texture_rect(neon_map_terraces, p.rect(0, 0, 1672, 941), false);
+    }
+    const auto magenta = route_magenta;
+    const Color live{"43defb"};
+    const bool halo = !player_preferences_data.controls.reduced_effects &&
+        player_preferences_data.controls.glow > 0;
+    const auto light = [&](const PackedVector2Array& path, Color tint, float strength, float width) {
+        if (halo) {
+            for (int pass = 8; pass > 0; --pass) {
+                const float radius = 3.3f * pass;
+                const float alpha = strength * std::lerp(0.17f, 0.023f, pass / 8.0f);
+                const Color falloff(tint.r, tint.g, tint.b, alpha);
+                const float stroke = (width + radius) * p.scale;
+                draw_polyline(path, falloff, stroke, true);
+                if (path[0] != path[path.size() - 1]) {
+                    draw_circle(path[0], stroke * 0.5f, falloff, true, -1, true);
+                    draw_circle(path[path.size() - 1], stroke * 0.5f, falloff, true, -1, true);
+                }
+            }
+        }
+        draw_polyline(path, Color(tint.r, tint.g, tint.b, strength), width * p.scale, true);
+        auto core = tint.lerp(white, 0.84f);
+        core.a = strength;
+        draw_polyline(path, core, width * 0.42f * p.scale, true);
+    };
+    const auto shade = [&](Vector2 a, Vector2 b, Vector2 c, Vector2 d, Color bright, Color dark) {
+        draw_polygon(PackedVector2Array({a, b, c, d}), PackedColorArray({bright, bright, dark, dark}));
+    };
+    const auto feather_edge = [&](Vector2 a, Vector2 b, Vector2 outside, Color start, Color end) {
+        auto clear_start = start, clear_end = end;
+        clear_start.a = clear_end.a = 0;
+        draw_polygon(PackedVector2Array({a, b, b + outside, a + outside}),
+            PackedColorArray({start, end, clear_end, clear_start}));
+    };
+    const Color header{"110421"};
+    shade(point({0, 0}), point({1672, 0}), point({1672, 89}), point({0, 89}),
+        Color(header.r, header.g, header.b, 0.89f), Color(header.r, header.g, header.b, 0.57f));
+    light(PackedVector2Array({point({0, 89}), point({543, 89})}), magenta, 0.83f, 2.2f);
+    light(PackedVector2Array({point({1145, 0}), point({1118, 75}), point({1672, 75})}), magenta, 0.83f, 2.2f);
+    const auto fallback = ui_theme->get_default_font();
+    const auto display = neon_display.is_valid() ? neon_display : fallback;
     const auto say = [&](const String& value, Rect2 box, float size, Color tint = white) {
-        classic_fitted_text(value, box, p.font(size), tint, font);
+        classic_fitted_text(value, box, p.font(size), tint, display);
     };
-    classic_fitted_text(chapter_name(campaign::Theme::Neon), p.rect(204, 18, 360, 61), p.font(42),
-        white, font, HORIZONTAL_ALIGNMENT_LEFT);
-    say(text("CLASSIC_MISSIONS_CLEARED") + "  " + String::num_int64(v.completed) + " / " +
-        String::num_int64(v.tiles.size()), p.rect(878, 20, 354, 59), 27, Color{"e5c9f3"});
-    say(String::num_int64(v.points) + " / " + String::num_int64(v.maximum), p.rect(1330, 18, 270, 61), 36, cyan);
-    const auto conduit = [&](int start, int end) {
-        const auto a = route_nodes[start - 1], b = route_nodes[end - 1];
-        const bool powered = v.tiles[start - 1].available && v.tiles[end - 1].available;
+    classic_fitted_text(chapter_name(campaign::Theme::Neon), p.rect(241, 4, 354, 73), p.font(48),
+        white, display, HORIZONTAL_ALIGNMENT_LEFT);
+    say(text("CLASSIC_MISSIONS_CLEARED") + "  " + String::num_int64(view.completed) + " / " +
+        String::num_int64(view.tiles.size()), p.rect(1136, 11, 284, 54), 23);
+    light(PackedVector2Array({point({1430, 19}), point({1430, 51})}), magenta, 0.76f, 1.9f);
+    say(String::num_int64(view.points) + " / " + String::num_int64(view.maximum), p.rect(1443, 11, 210, 54), 25);
+
+    std::vector<NeonConduit> conduits;
+    const auto unlocked = [&](int mission) { return view.tiles[mission - 1].available; };
+    const auto any_unlocked = [&](int first, int last) {
+        for (int mission = first; mission <= last; ++mission) {
+            if (unlocked(mission)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto rail = [&](std::initializer_list<Vector2> nodes, bool powered) {
+        const std::vector<Vector2> route(nodes);
         PackedVector2Array curve;
-        for (int i = 0; i <= 36; ++i) {
-            const float t = i / 36.0f;
-            const float y = std::lerp(a.y, b.y, t * t * (3 - 2 * t));
-            curve.push_back(p.rect(std::lerp(a.x, b.x, t), y, 0, 0).position);
+        curve.push_back(point(route.front()));
+        for (std::size_t i = 1; i + 1 < route.size(); ++i) {
+            const auto corner = route[i];
+            const auto before = corner + (route[i - 1] - corner).limit_length(15.0f);
+            const auto after = corner + (route[i + 1] - corner).limit_length(15.0f);
+            for (int step = 0; step <= 9; ++step) {
+                const float t = step / 9.0f;
+                curve.push_back(point(before.lerp(corner, t).lerp(corner.lerp(after, t), t)));
+            }
         }
-        draw_polyline(curve, Color{"10091c"}, 17 * p.scale, true);
-        draw_polyline(curve, powered ? Color{"563969"} : Color{"301f3e"}, 12 * p.scale, true);
-        draw_polyline(curve, powered ? Color{"906eac"} : Color{"5b456e"}, 6.5f * p.scale, true);
-        draw_polyline(curve, powered ? Color{"cab0de"} : Color{"80648e"}, 2.0f * p.scale, true);
+        curve.push_back(point(route.back()));
+        conduits.push_back({std::move(curve), powered});
     };
-    for (const auto& [start, end] : route_links) {
-        conduit(start, end);
-    }
-    for (int start = 18; start <= 20; ++start) {
-        conduit(start, 21);
-    }
-    const auto sculpture = [&](int mission, const Rect2& box, Color tint = Color(1, 1, 1)) {
-        if (auto* preview = v.previews[mission]) {
-            const Ref<Texture2D> image = preview->get_texture();
-            draw_texture_rect(image, box, false, tint);
+    const auto fan = [&](int first, int last, Vector2 junction, float side, bool linked) {
+        for (int mission = first; mission <= last; ++mission) {
+            const auto port = route_nodes[mission - 1] + Vector2(side * 45, 0);
+            const float dy = port.y - junction.y;
+            const float delta = std::abs(port.x - junction.x);
+            rail({junction, junction - Vector2(side * std::min(21.0f, delta * 0.17f), 0),
+                {port.x + side * std::min(36.0f, std::abs(dy) * 0.38f), port.y}, port}, linked && unlocked(mission));
         }
     };
-    constexpr std::array<Vector2, route_sculptures.size()> sculpture_places{{
-        {103, 330}, {369, 252}, {507, 153}, {398, 657}, {606, 682}, {774, 303}, {1032, 323},
-    }};
-    for (std::size_t i = 0; i < route_sculptures.size(); ++i) {
-        const auto point = sculpture_places[i];
-        const auto box = p.rect(point.x - 64, point.y - 45, 128, 90);
-        sculpture(route_sculptures[i], box);
+
+    // Магистрали сходятся на развязках. Каждая ветка читает доступ именно своей миссии.
+    rail({{171, 234}, {205, 234}}, unlocked(1));
+    fan(2, 4, {205, 234}, -1, unlocked(1));
+    fan(2, 4, {486, 236}, 1, any_unlocked(5, 6));
+    rail({{486, 236}, {529, 236}}, any_unlocked(2, 6));
+    fan(5, 6, {529, 236}, -1, any_unlocked(2, 4));
+    fan(5, 6, {680, 241}, 1, any_unlocked(7, 10));
+    rail({{680, 241}, {706, 241}}, any_unlocked(5, 10));
+    fan(7, 10, {706, 241}, -1, any_unlocked(5, 6));
+
+    fan(7, 10, {991, 247}, 1, any_unlocked(11, 13));
+    const bool east = any_unlocked(7, 10) && any_unlocked(11, 13);
+    rail({{991, 247}, {1060, 247}, {1060, 372}, {974, 469}}, east);
+    rail({{983, 257}, {1050, 257}, {1050, 370}, {964, 469}}, east);
+    fan(11, 13, {964, 469}, 1, any_unlocked(7, 10));
+
+    fan(11, 13, {724, 472}, -1, any_unlocked(14, 17));
+    rail({{724, 472}, {687, 472}}, any_unlocked(11, 17));
+    fan(14, 17, {687, 472}, 1, any_unlocked(11, 13));
+
+    fan(14, 17, {354, 472}, -1, any_unlocked(18, 20));
+    const bool west = any_unlocked(14, 17) && any_unlocked(18, 20);
+    rail({{354, 472}, {318, 472}, {246, 620}, {323, 715}}, west);
+    rail({{354, 483}, {324, 483}, {260, 620}, {333, 715}}, west);
+    fan(18, 20, {323, 715}, -1, any_unlocked(14, 17));
+
+    fan(18, 20, {608, 718}, 1, unlocked(21));
+    rail({{608, 718}, {708, 720}}, unlocked(21));
+    std::uint32_t route_state = halo;
+    for (const auto& tile : view.tiles) {
+        route_state = (route_state << 1) | tile.available;
     }
-    for (std::size_t index = 0; index < v.tiles.size(); ++index) {
-        const auto& tile = v.tiles[index];
-        const bool picked = index == v.selected;
-        const Color edge = picked || tile.button->has_focus() ? cyan :
-            tile.available ? violet.darkened(0.19f).lightened(tile.hover * 0.36f) : Color{"594364"};
-        const auto bounds = tile.button->get_rect().grow(-tile.pressed * 3 * p.scale);
-        draw_neon_panel(bounds, tile.available ? Color{"382647"}.lerp(Color{"224760"}, picked ? 0.78f : tile.hover * 0.35f) :
-            Color{"181120"}, edge, 18 * p.scale);
-        const auto tint = tile.available ? white : Color{"b5a5bd"};
-        say(String::num_int64(tile.mission->number).pad_zeros(2),
-            Rect2(bounds.position, Vector2(bounds.size.x, bounds.size.y * 0.69f)), 36, tint);
-        const auto base = bounds.position + Vector2(bounds.size.x * 0.5f, bounds.size.y * 0.76f);
+    const Rect2 route_layout = p.rect(0, 0, 1672, 941);
+    if (view.neon_routes.is_null() || view.neon_route_layout != route_layout || view.neon_route_state != route_state) {
+        view.neon_routes = render_neon_routes(conduits, p.scale, halo, view.neon_route_origin);
+        view.neon_route_layout = route_layout;
+        view.neon_route_state = route_state;
+    }
+    if (view.neon_routes.is_valid()) {
+        draw_texture(view.neon_routes, view.neon_route_origin);
+    }
+
+    if (halo && get_window()->has_focus()) {
+        const auto phase = static_cast<float>(now_ms() % 5400) / 5400;
+        for (std::size_t i = 0; i < conduits.size(); ++i) {
+            const auto& line = conduits[i];
+            if (!line.powered || line.path.size() < 26 || i % 4 != 0) {
+                continue;
+            }
+            const float t = std::fmod(phase + 0.19f * i, 1.0f);
+            const float sample = t * (line.path.size() - 1);
+            const int segment = std::min(static_cast<int>(line.path.size()) - 2, static_cast<int>(sample));
+            const auto position = line.path[segment].lerp(line.path[segment + 1], sample - segment);
+            const float fade = std::sin(t * 3.1415927f);
+            draw_circle(position, 7.5f * p.scale * fade, Color(1, 0.73f, 0.97f, 0.28f * fade), true, -1, true);
+            draw_circle(position, 2.15f * p.scale, Color(1, 0.96f, 1, 0.95f * fade), true, -1, true);
+        }
+    }
+    if (neon_spill.is_null()) {
+        neon_spill = svg_texture("<defs><radialGradient id='falloff'><stop stop-color='white' stop-opacity='.86'/>"
+            "<stop offset='.42' stop-color='white' stop-opacity='.46'/><stop offset='1' stop-color='white' "
+            "stop-opacity='0'/></radialGradient></defs><rect width='192' height='100' fill='url(#falloff)'/>", 192, 100);
+    }
+    for (std::size_t index = 0; index < view.tiles.size(); ++index) {
+        const auto& tile = view.tiles[index];
+        const bool picked = index == view.selected;
+        const auto edge = picked ? live : !tile.available ? Color{"806093"} :
+            tile.best ? Color{"7af3bc"} : magenta;
+        auto bounds = tile.button->get_rect();
+        bounds.position.y += tile.pressed * 4 * p.scale;
+        const auto a = bounds.position;
+        const auto b = bounds.get_end();
+        const Vector2 drop(0, (index >= 17 ? 26 : 22) * p.scale);
+        const auto skew = Vector2(bounds.size.y * 0.49f, 0);
+        const Vector2 tl = a + skew, tr(b.x, a.y), br = b - skew, bl(a.x, b.y);
+        if (halo && tile.available && neon_spill.is_valid()) {
+            const Vector2 size = bounds.size * Vector2(1.14f, 2.1f);
+            const Vector2 position = bounds.get_center() + Vector2(-6, 37) * p.scale - size * 0.5f;
+            draw_texture_rect(neon_spill, Rect2(position, size), false,
+                Color(edge.r, edge.g, edge.b, picked ? 0.63f : 0.39f));
+        }
+        shade(bl + drop, br + drop, br + drop + Vector2(0, 7) * p.scale, bl + drop + Vector2(0, 7) * p.scale,
+            Color(0.039f, 0.011f, 0.070f, 0.72f), Color(0.029f, 0.008f, 0.055f, 0));
+        const Color front{"190626"}, flank{"100419"};
+        const auto front_top = edge.darkened(0.69f), flank_top = edge.darkened(0.85f);
+        shade(bl, br, br + drop, bl + drop, front_top, front);
+        shade(tr, br, br + drop, tr + drop, flank_top, flank);
+        feather_edge(bl, bl + drop, {-1, 0}, front_top, front);
+        feather_edge(bl + drop, br + drop, {0, 1}, front, front);
+        feather_edge(tr, tr + drop, {1, 0}, flank_top, flank);
+        feather_edge(tr + drop, br + drop, Vector2(bounds.size.y, skew.x).normalized(), flank, flank);
+        const Color top = picked ? Color{"123955"} : tile.available ? Color{"420d4e"} : Color{"291735"};
+        const Color bottom = picked ? Color{"061728"} : Color{"17051f"};
+        shade(tl, tr, br, bl, top.lightened(tile.hover * 0.12f), bottom);
+        light(PackedVector2Array({tl, tr, br, bl, tl}), edge,
+            picked || tile.button->has_focus(true) ? 1.0f : tile.available ? 0.86f + 0.14f * tile.hover : 0.39f,
+            picked ? 4.7f : 3.8f);
+        const auto tint = tile.available ? white : Color{"b9a9ce"};
+        number_glyphs.draw(*this, campaign::Theme::Neon, tile.mission->number, bounds,
+            tint, NumberGlyphs::Role::Station, 2);
+        const auto badge = tr + Vector2(-15, 11) * p.scale;
         if (tile.active) {
-            draw_circle(base, 4 * p.scale, cyan, false, 2 * p.scale, true);
+            draw_circle(badge, 3.7f * p.scale, live, false, 1.8f * p.scale, true);
         } else if (!tile.available) {
-            const Rect2 lock(base - Vector2(6, 3) * p.scale, Vector2(12, 9) * p.scale);
-            draw_rect(lock, tint, false, 1.4f * p.scale);
-            draw_arc(base - Vector2(0, 3) * p.scale, 3.7f * p.scale, 3.14f, 6.28f, 12, tint, 1.4f * p.scale, true);
+            const Rect2 lock(badge - Vector2(4, 1) * p.scale, Vector2(8, 6) * p.scale);
+            draw_rect(lock, tint, false, std::max(1.0f, p.scale));
+            draw_arc(badge - Vector2(0, 1) * p.scale, 2.7f * p.scale, 3.14f, 6.28f, 12, tint, 1.2f * p.scale, true);
         } else if (tile.best || tile.archived_points) {
             const int score = tile.best ? *tile.best : *tile.archived_points;
             const auto& medal = neon_medal(campaign::medal_for_points(score));
             if (medal.is_valid()) {
-                draw_texture_rect(medal, Rect2(base - Vector2(11, 10) * p.scale, Vector2(22, 22) * p.scale), false);
+                draw_texture_rect(medal, Rect2(badge - Vector2(9, 8) * p.scale, Vector2(18, 18) * p.scale), false);
             }
         }
     }
-    say(text("NEON_GROUP_ACCESS"), p.rect(104, 782, 950, 48), 25, Color{"b3a1c7"});
-    const auto& tile = v.tiles[v.selected];
-    constexpr std::array group_names{"NEON_PERIPHERY", "NEON_TRUNKS", "NEON_CRYSTALS", "NEON_RESONANCE", "NEON_CORE_GROUP"};
-    say(text(group_names.at(tile.row)), p.rect(1150, 100, 450, 34), 23, Color{"bc9ac9"});
-    say(neon_mission_name(tile.mission->number), p.rect(1115, 137, 520, 71), 47);
-    say(puzzle_type_name(campaign::puzzle_type(tile.mission->rules)) + String::utf8(" · 9×9"),
-        p.rect(1135, 211, 480, 45), 30, Color{"d8bedf"});
+
+    if (view.launch->is_visible()) {
+        const auto rim = chamfer(view.launch->get_rect().grow(-2 * p.scale), 19 * p.scale);
+        auto outline = rim;
+        outline.push_back(outline[0]);
+        light(outline, magenta, 0.89f, 3.3f);
+    }
+    const auto& tile = view.tiles[view.selected];
+    if (auto* preview = view.previews[tile.mission->number]) {
+        draw_neon_art(*this, preview->get_texture(), p.rect(1087, 68, map_exhibit_size.x, map_exhibit_size.y), 1.0f);
+    }
+    number_glyphs.draw(*this, campaign::Theme::Neon, tile.mission->number, p.rect(1139, 486, 133, 99),
+        white, NumberGlyphs::Role::Display, 2);
+    light(PackedVector2Array({point({1283, 504}), point({1283, 578})}), magenta, 0.90f, 2.4f);
+    const auto name = neon_mission_name(tile.mission->number).substr(4);
+    classic_fitted_text(name, p.rect(1310, 475, 327, 77), p.font(48), white, display, HORIZONTAL_ALIGNMENT_LEFT);
+    classic_fitted_text(puzzle_type_name(campaign::puzzle_type(tile.mission->rules)) + String::utf8(" · 9×9"),
+        p.rect(1311, 546, 338, 47), p.font(28), Color{"ebd7f5"}, fallback, HORIZONTAL_ALIGNMENT_LEFT);
     const auto* status_key = !tile.available ? "MISSION_LOCKED" : tile.active ? "MISSION_IN_PROGRESS" :
         tile.best ? "CLASSIC_MISSION_COMPLETED" : "MISSION_AVAILABLE";
-    say(text(status_key), p.rect(1150, 264, 450, 40), 26, tile.available ? cyan : Color{"b9a2c3"});
-    const auto showcase = p.rect(1150, 310, 450, 243);
-    draw_neon_pedestal(showcase, p.scale);
-    sculpture(tile.mission->number, p.rect(1201, 313, 348, 243));
+    const Color state = tile.available ? live : Color{"ae81c9"};
+    const auto tag = p.rect(1261, 608, 223, 49);
+    draw_neon_panel(tag, Color{"100b26"}, state, 16 * p.scale);
+    say(text(status_key), tag.grow(-6 * p.scale), 24, tile.available ? Color{"a3f5ff"} : white);
     if (tile.best || tile.archived_points) {
         const int score = tile.best ? *tile.best : *tile.archived_points;
         const auto* key = tile.best ? "MISSION_BEST" : "BUREAU_ARCHIVED_BEST";
-        say(text(key).replace("{points}", String::num_int64(score)), p.rect(1170, 555, 410, 37), 27);
+        say(text(key).replace("{points}", String::num_int64(score)),
+            p.rect(1144, tile.active ? 900 : 862, 455, 38), 24);
     }
 }
 
@@ -671,27 +1035,38 @@ void GrideliumApp::layout_neon_preparation() {
     if (!v.neon_preview) {
         v.neon_preview = make_neon_preview(v.mission->number);
     }
+    size_neon_preview(*v.neon_preview, preparation_exhibit_size * p.scale);
     form_frame->set_size(get_size());
     const auto put = [&](Control* node, float x, float y, float w, float h) {
         place_classic_paper_control(node, p.rect(x, y, w, h));
     };
-    put(v.back, 35, 21, 66, 54);
-    put(v.home, 113, 21, 66, 54);
+    put(v.home, 30, 20, 76, 52);
+    put(v.back, 117, 20, 76, 52);
     for (std::size_t i = 0; i < v.cards.size(); ++i) {
-        put(v.cards[i].button, 494 + i * 273, 234, 251, 359);
+        put(v.cards[i].button, 806 + i * 197, 385, 181, 86);
     }
     if (v.resume) {
-        put(v.resume, 478, 741, 373, 69);
-        v.resume->add_theme_font_size_override("font_size", p.font(27));
+        put(v.resume, 806, 669, 376, 79);
+        v.resume->set_theme_type_variation("NeonMission");
+        v.resume->add_theme_font_size_override("font_size", p.font(29));
     }
-    put(v.start, v.resume ? 870 : 494, 741, v.resume ? 309 : 684, 69);
-    put(v.records, 1196, 741, 370, 69);
-    put(generation_cancel_button, 1201, 843, 363, 52);
-    put(status, 478, 836, 700, 65);
+    put(v.start, v.resume ? 1199 : 806, 669, v.resume ? 383 : 776, 79);
+    if (!v.resume) {
+        v.start->set_theme_type_variation("NeonMission");
+    }
+    put(v.records, 937, 777, 514, 54);
+    put(generation_cancel_button, 1241, 856, 340, 45);
+    put(status, 806, 856, 420, 48);
     status->add_theme_font_override("font", ui_theme->get_default_font());
     status->add_theme_font_size_override("font_size", p.font(24));
     for (auto* item : {v.start, v.records, generation_cancel_button}) {
-        item->add_theme_font_size_override("font_size", p.font(26));
+        item->add_theme_font_size_override("font_size", p.font(item == v.start && !v.resume ? 34 : 26));
+        if (neon_display.is_valid()) {
+            item->add_theme_font_override("font", neon_display);
+        }
+    }
+    if (v.resume && neon_display.is_valid()) {
+        v.resume->add_theme_font_override("font", neon_display);
     }
     queue_redraw();
 }
@@ -701,54 +1076,71 @@ void GrideliumApp::draw_neon_preparation() {
     const auto p = classic_paper_layout();
     const auto& v = *classic_preparation;
     const auto font = ui_theme->get_default_font();
+    const auto headline = neon_display.is_valid() ? neon_display : font;
+    const auto line = [&](float x, float y, float width, Color tint) {
+        const auto box = p.rect(x, y, width, 0);
+        draw_line(box.position, box.get_end(), tint, std::max(1.0f, p.scale * 1.7f), true);
+    };
     const auto say = [&](const String& value, Rect2 box, float size, Color tint = white) {
         classic_fitted_text(value, box, p.font(size), tint, font);
     };
-    say(chapter_name(campaign::Theme::Neon).to_upper(), p.rect(205, 18, 238, 61), 44);
-    say(text("MISSION_DETAILS"), p.rect(503, 41, 1038, 86), 50);
-    say(text("MISSION_PRESET"), p.rect(495, 150, 1070, 67), 35);
-    draw_neon_panel(p.rect(66, 169, 392, 535), Color{"180f2c"}, violet, 20 * p.scale);
-    say(neon_mission_name(v.mission->number), p.rect(89, 183, 347, 62), 38);
-    say(puzzle_type_name(campaign::puzzle_type(v.mission->rules)), p.rect(91, 255, 341, 45), 28, cyan);
-    draw_neon_pedestal(p.rect(83, 294, 355, 220), p.scale);
+    classic_fitted_text(chapter_name(campaign::Theme::Neon), p.rect(236, 11, 270, 64), p.font(44),
+        white, headline, HORIZONTAL_ALIGNMENT_LEFT);
+    line(0, 84, 1672, Color{"ba36cf"});
+    const auto exhibit = p.rect(-17, 109, preparation_exhibit_size.x, preparation_exhibit_size.y);
     if (v.neon_preview) {
-        draw_texture_rect(v.neon_preview->get_texture(), p.rect(97, 283, 327, 229), false);
+        draw_neon_art(*this, v.neon_preview->get_texture(), exhibit, 1.0f);
     }
+
+    const Color magenta{"de55ea"};
+    number_glyphs.draw(*this, campaign::Theme::Neon, v.mission->number, p.rect(800, 149, 166, 118),
+        white, NumberGlyphs::Role::Display, 2);
+    draw_rect(p.rect(975, 159, 2.6f, 89), magenta);
+    classic_fitted_text(neon_mission_name(v.mission->number).substr(4), p.rect(1010, 137, 577, 77),
+        p.font(54), white, headline, HORIZONTAL_ALIGNMENT_LEFT);
+    classic_fitted_text(puzzle_type_name(campaign::puzzle_type(v.mission->rules)) + String::utf8(" · 9×9"),
+        p.rect(1011, 219, 576, 44), p.font(29), Color{"e0d0ee"}, font, HORIZONTAL_ALIGNMENT_LEFT);
+    line(806, 307, 776, magenta);
+    classic_fitted_text(text("MISSION_PRESET"), p.rect(806, 324, 776, 46), p.font(29),
+        white, headline, HORIZONTAL_ALIGNMENT_LEFT);
+
     if (v.best) {
-        say(text("MISSION_BEST").replace("{points}", String::num_int64(v.best->points)), p.rect(89, 518, 343, 43), 27);
+        say(text("MISSION_BEST").replace("{points}", String::num_int64(v.best->points)), p.rect(114, 732, 581, 40), 26);
     }
     if (v.archived_points) {
         say(text("BUREAU_ARCHIVED_BEST").replace("{points}", String::num_int64(*v.archived_points)),
-            p.rect(86, 560, 351, 39), 23, Color{"d3b8e2"});
+            p.rect(114, 775, 581, 36), 23, Color{"d3b8e2"});
     }
     if (v.saved_preset) {
         say(text("MISSION_SAVED_PRESET").replace("{preset}", campaign_preset_name(*v.saved_preset)),
-            p.rect(86, 612, 351, 36), 22);
+            p.rect(114, 832, 581, 35), 23);
         say(puzzle_type_name(v.saved_type) + String::utf8(" · ") + v.saved_time,
-            p.rect(86, 649, 351, 33), 21, Color{"d3b8e2"});
+            p.rect(114, 875, 581, 33), 22, Color{"d3b8e2"});
     }
     for (std::size_t i = 0; i < v.cards.size(); ++i) {
         const auto& card = v.cards[i];
         const auto choice = campaign::presets[i];
         const bool chosen = choice == selected_campaign_preset;
         const auto rect = card.button->get_rect().grow(-card.press * 3 * p.scale);
-        const Color border = chosen || card.button->has_focus() ? cyan : violet.lightened(card.hover * 0.22f);
-        draw_neon_panel(rect, chosen ? Color{"12263f"} : Color{"211237"}, border, 18 * p.scale);
-        const int maximum = campaign::preset_maximum(choice);
-        const auto& medal = neon_medal(campaign::medal_for_points(maximum));
-        if (medal.is_valid()) {
-            draw_texture_rect(medal, Rect2(rect.position + Vector2(43, 36) * p.scale, Vector2(165, 165) * p.scale), false);
-        }
-        say(campaign_preset_name(choice), Rect2(rect.position + Vector2(12, 216) * p.scale,
-            Vector2(rect.size.x - 24 * p.scale, 58 * p.scale)), 33);
-        say(String::num_int64(maximum), Rect2(rect.position + Vector2(0, 282) * p.scale,
-            Vector2(rect.size.x, 58 * p.scale)), 48, chosen ? cyan : white);
+        const Color border = chosen || card.button->has_focus(true) ? cyan : Color{"9254be"}.lightened(card.hover * 0.23f);
+        draw_neon_panel(rect, chosen ? Color{"0d2039"} : Color{"1c0b31"}, border, 15 * p.scale);
+        say(campaign_preset_name(choice), Rect2(rect.position + Vector2(7, 5) * p.scale,
+            Vector2(rect.size.x - 14 * p.scale, 35 * p.scale)), 23, chosen ? Color{"b4faff"} : white);
+        number_glyphs.draw(*this, campaign::Theme::Neon, campaign::preset_maximum(choice),
+            Rect2(rect.position + Vector2(7, 37) * p.scale, Vector2(rect.size.x - 14 * p.scale, 36 * p.scale)),
+            chosen ? cyan : Color{"d8bce8"}, NumberGlyphs::Role::Key);
     }
+    line(806, 492, 776, magenta);
     const auto setup = campaign::setup(*v.mission, selected_campaign_preset);
-    const auto strip = p.rect(492, 627, 1073, 69);
-    draw_neon_panel(strip, Color{"1b102e"}, violet);
+    const auto limit = [](int count) { return count < 0 ? String::utf8("∞") : String::num_int64(count); };
+    const auto strip = p.rect(810, 517, 772, 44);
     say(campaign_puzzle_description(setup.difficulty) + String::utf8("    ·    ") +
-        text("ASSISTANCE") + "  " + assistance_name(setup.assistance), strip.grow(-9 * p.scale), 27);
+        text("ASSISTANCE") + "  " + assistance_name(setup.assistance), strip, 24, Color{"e1ccef"});
+    const auto checks = text("RECORD_CHECKS") + "  " + limit(setup.assist.checks);
+    const auto reveals = text("RECORD_REVEALS") + "  " + limit(setup.assist.reveals);
+    draw_neon_tool(TargetKind::Check, p.rect(887, 572, 245, 49), checks, p.scale * 1.25f, true);
+    draw_rect(p.rect(1189, 580, 2, 31), magenta);
+    draw_neon_tool(TargetKind::Reveal, p.rect(1230, 572, 273, 49), reveals, p.scale * 1.25f, true);
 }
 
 void GrideliumApp::layout_neon_victory() {
@@ -788,9 +1180,13 @@ void GrideliumApp::draw_neon_victory() {
     const auto& record = *mission_result;
     const auto medal = campaign::medal_for_points(record.points);
     const auto& art = neon_medal(medal);
+    constexpr std::array tiers{"JOURNAL_BRONZE", "JOURNAL_SILVER", "JOURNAL_GOLD", "JOURNAL_PLATINUM"};
+    const std::array radiance{Color{"f4a884"}, Color{"c6ceff"}, Color{"ffd375"}, Color{"9fdaff"}};
+    const auto tier = static_cast<std::size_t>(medal);
     const float progress = v.started_ms ? std::clamp((now_ms() - v.started_ms) / 620.0f, 0.0f, 1.0f) : 1.0f;
-    const auto badge = p.rect(133, 213, 426, 426);
-    draw_neon_pedestal(p.rect(84, 399, 523, 319), p.scale);
+    const auto badge = p.rect(133, 173, 426, 426);
+    draw_neon_pedestal(p.rect(79, 426, 526, 264), p.scale, radiance[tier]);
+    say(text(tiers[tier]), p.rect(114, 686, 458, 49), 34, radiance[tier]);
     if (art.is_valid()) {
         const auto fit = badge.grow(-35 * p.scale * (1 - progress));
         draw_texture_rect(art, fit, false, Color(1, 1, 1, 0.76f + progress * 0.24f));

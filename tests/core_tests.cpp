@@ -694,6 +694,83 @@ TEST_CASE("help spends separate limits and protects notes and history") {
     CHECK(restored->state().cells[second].value == puzzle.solution[second]);
 }
 
+TEST_CASE("Value transfer previews and copies fixed values without changing their source") {
+    const auto& puzzle = fixture();
+    const auto blanks = empty_cells(puzzle);
+    const int given = static_cast<int>(std::ranges::find_if(puzzle.givens,
+        [](auto value) { return value != 0; }) - puzzle.givens.begin());
+    REQUIRE(given < cell_count);
+    const int confirmed = blanks[0];
+    const int editable = blanks[1];
+    const int target = blanks[2];
+    Session game(puzzle, {false, true, 0, 1}, AssistPreset::Custom);
+    game.resume(0);
+    REQUIRE(game.apply({ActionKind::Reveal, confirmed}, 1).feedback == Feedback::Revealed);
+    REQUIRE(game.apply({ActionKind::Enter, editable, 1}, 2).changed);
+    REQUIRE(game.apply({ActionKind::AddNote, target, 9}, 3).changed);
+    for (const int source : {given, confirmed, editable}) {
+        CAPTURE(source);
+        const auto source_before = game.state().cells[source];
+        const auto target_before = game.state().cells[target];
+        const auto history_before = game.state().cursor;
+        Action transfer{ActionKind::TransferValue, target, source_before.value, source};
+        if (source != editable) {
+            CHECK_FALSE(game.can_transfer(transfer));
+            CHECK(game.apply(transfer, 4).refusal->kind == RefusalKind::Fixed);
+            auto swap = transfer;
+            swap.cell = editable;
+            CHECK(game.apply(swap, 4).refusal->kind == RefusalKind::Fixed);
+            CHECK_FALSE(game.apply({ActionKind::EraseAt, source}, 4).changed);
+        }
+        transfer.copy = true;
+        CHECK(game.can_transfer(transfer));
+        REQUIRE(game.apply(transfer, 5).changed);
+        CHECK(game.state().cursor == history_before + 1);
+        CHECK_FALSE(game.state().history.back().second.has_value());
+        CHECK(game.state().cells[source] == source_before);
+        CHECK(game.state().cells[target] == Cell{source_before.value, target_before.notes, false});
+        REQUIRE(game.apply({ActionKind::Undo}, 6).changed);
+        CHECK(game.state().cells[target] == target_before);
+        REQUIRE(game.apply({ActionKind::Redo}, 7).changed);
+        CHECK(game.state().cells[target].value == source_before.value);
+        REQUIRE(game.apply({ActionKind::Undo}, 8).changed);
+    }
+    const Action fixed_target{ActionKind::TransferValue, given, 1, editable, true};
+    CHECK_FALSE(game.can_transfer(fixed_target));
+    CHECK(game.apply(fixed_target, 9).refusal->kind == RefusalKind::Fixed);
+    const Action confirmed_target{ActionKind::TransferValue, confirmed, 1, editable, true};
+    CHECK_FALSE(game.can_transfer(confirmed_target));
+    CHECK(game.apply(confirmed_target, 9).refusal->kind == RefusalKind::Fixed);
+    const int occupied_source = puzzle.givens[given] != 1 ? given : confirmed;
+    REQUIRE(game.apply({ActionKind::Enter, target, game.state().cells[occupied_source].value % 9 + 1}, 9).changed);
+    const Action occupied{ActionKind::TransferValue, target, game.state().cells[occupied_source].value, occupied_source, true};
+    CHECK_FALSE(game.can_transfer(occupied));
+    CHECK(game.apply(occupied, 10).refusal->kind == RefusalKind::Occupied);
+}
+
+TEST_CASE("Copying a given uses the same conflict rules as direct entry") {
+    const auto& puzzle = fixture();
+    const int target = empty_cells(puzzle).front();
+    const auto row = target / 9;
+    int source = row * 9;
+    while (source < (row + 1) * 9 && !puzzle.givens[source]) {
+        ++source;
+    }
+    REQUIRE(source < (row + 1) * 9);
+    const Action copy{ActionKind::TransferValue, target, puzzle.givens[source], source, true};
+    Session game(puzzle, {true, true, 0, 0}, AssistPreset::Custom);
+    game.resume(0);
+    CHECK_FALSE(game.can_transfer(copy));
+    const auto copied = game.apply(copy, 1);
+    const auto direct = game.apply({ActionKind::Enter, target, copy.digit}, 1);
+    REQUIRE(copied.refusal.has_value());
+    REQUIRE(direct.refusal.has_value());
+    CHECK(copied.refusal->kind == RefusalKind::Row);
+    CHECK(copied.refusal->kind == direct.refusal->kind);
+    CHECK(copied.blockers == direct.blockers);
+    CHECK(game.state().history.empty());
+}
+
 TEST_CASE("pause controls the active clock and snapshot preserves redo") {
     const auto& puzzle = fixture();
     const int cell = empty_cells(puzzle).front();

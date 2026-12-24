@@ -90,6 +90,34 @@ int next_blank(const Puzzle& puzzle, int begin = 0) {
     throw std::runtime_error("Fixture is missing an editable cell");
 }
 
+TEST_CASE("A saved copy from a locked cell restores as a one-cell edit") {
+    const ScratchDirectory scratch;
+    const Storage storage(scratch.path);
+    auto puzzle = sample_puzzle();
+    const int confirmed = next_blank(puzzle);
+    const int target = next_blank(puzzle, confirmed + 1);
+    const auto value = puzzle.solution[confirmed];
+    Session game(std::move(puzzle), {false, true, 0, 1}, AssistPreset::Custom);
+    game.resume(0);
+    REQUIRE(game.apply({ActionKind::Reveal, confirmed}, 1).changed);
+    REQUIRE(game.apply({ActionKind::TransferValue, target, value, confirmed, true}, 2).changed);
+    REQUIRE(game.apply({ActionKind::Undo}, 3).changed);
+    const auto snapshot = game.snapshot(4);
+    REQUIRE(storage.save_session(snapshot));
+    auto restored = storage.load_session();
+    REQUIRE(restored.has_value());
+    REQUIRE(restored->has_value());
+    auto& loaded = **restored;
+    CHECK(loaded.state() == snapshot);
+    loaded.resume(5);
+    REQUIRE(loaded.apply({ActionKind::Redo}, 6).changed);
+    CHECK(loaded.state().cells[confirmed] == Cell{value, 0, true});
+    CHECK(loaded.state().cells[target] == Cell{value, 0, false});
+    REQUIRE(loaded.apply({ActionKind::Undo}, 7).changed);
+    CHECK(loaded.state().cells[confirmed] == Cell{value, 0, true});
+    CHECK(loaded.state().cells[target].value == 0);
+}
+
 TEST_CASE("Settings round-trip and a damaged primary falls back to its valid backup") {
     const ScratchDirectory scratch;
     const Storage storage(scratch.path);

@@ -385,6 +385,7 @@ void GrideliumApp::style_workshop_controls() {
 }
 
 void GrideliumApp::_ready() {
+    set_texture_filter(TEXTURE_FILTER_LINEAR_WITH_MIPMAPS);
     // CSV импортируется редактором. Переводы нужны при запуске сцены, после импорта.
     for (const char* path : {"res://i18n/strings.en.translation", "res://i18n/strings.ru.translation"}) {
         const Ref<Translation> translation = ResourceLoader::get_singleton()->load(path, "Translation");
@@ -459,8 +460,12 @@ void GrideliumApp::_ready() {
     add_child(audio);
     bool inspected = false;
     if (inspect_fresh && !load_error && dev_mode) {
-        if (arguments.has("--inspect-exclusive")) {
-            get_window()->set_mode(Window::MODE_EXCLUSIVE_FULLSCREEN);
+        if (arguments.has("--inspect-borderless")) {
+            auto* window = get_window();
+            window->set_mode(Window::MODE_WINDOWED);
+            window->set_flag(Window::FLAG_BORDERLESS, true);
+            window->set_position({0, 0});
+            window->set_size({1920, 1080});
         }
         // Нативное окно может получить фокус позже _ready().
         if (arguments.has("--inspect-screen=board") || arguments.has("--inspect-screen=pause")) {
@@ -525,6 +530,9 @@ void GrideliumApp::_process(double delta) {
         print_preview();
     }
     const auto now = now_ms();
+    if (uses_neon_ui() && (classic_map || classic_preparation)) {
+        animate_neon_preview(now);
+    }
     if (classic_victory && classic_victory->started_ms) {
         if (now >= classic_victory->started_ms + 620) classic_victory->started_ms = 0;
         queue_redraw();
@@ -627,7 +635,7 @@ void GrideliumApp::layout_changed() {
     const float scale = std::clamp(window.y / 720.0f, 0.92f, 1.22f);
     const float width = paper ? std::clamp(window.x * 0.33f, 336.0f, 500.0f)
         : std::min(form_width * scale, window.x - 100.0f);
-    const bool neon_side = uses_neon_ui() && !paper && screen != Screen::Settings && width < window.x * 0.72f;
+    const bool neon_side = uses_neon_ui() && !paper && screen != Screen::Settings && screen != Screen::Pause && width < window.x * 0.72f;
     const float left = paper ? 25.0f : neon_side ? std::max(34.0f, window.x * 0.12f) :
         std::max(24.0f, (window.x - width) * 0.5f);
     const float header = paper ? 84.0f : 110.0f;
@@ -636,8 +644,8 @@ void GrideliumApp::layout_changed() {
     const float content = std::max(column->get_combined_minimum_size().y + actions + 12.0f,
         screen == Screen::Settings ? 360.0f * scale : 96.0f);
     const float height = paper ? available_height : std::min(available_height, std::max(96.0f, content));
-    const bool classic_pause = screen == Screen::Pause && uses_classic_presentation();
-    const float top = classic_pause ? (window.y - height) * 0.5f :
+    const bool centered_pause = screen == Screen::Pause && (uses_classic_presentation() || uses_neon_ui());
+    const float top = centered_pause ? (window.y - height) * 0.5f :
         paper ? header : header + std::max(0.0f, (available_height - height) * 0.35f);
     form_frame->set_position({std::round(left), std::round(top)});
     form_frame->set_size({width, height});
@@ -820,24 +828,35 @@ void GrideliumApp::show(Screen next) {
     case Screen::Missions: missions_form(); break;
     case Screen::Mission: mission_form(); break;
     case Screen::Rankings: rankings_form(); break;
-    case Screen::Pause:
+    case Screen::Pause: {
         if (uses_classic_presentation()) {
             classic_pause_form();
             break;
         }
-        column = new_column(360);
-        label(column, text("PAUSED"), 48);
-        button(column, "RESUME", Command::Resume, true)->grab_focus();
+        column = new_column(uses_neon_ui() ? 448 : 360);
+        auto* pause_title = label(column, text("PAUSED"), 48);
+        auto* resume_button = button(column, "RESUME", Command::Resume, true);
+        resume_button->grab_focus(uses_neon_ui());
+        if (uses_neon_ui()) {
+            pause_title->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+            resume_button->set_custom_minimum_size({0, 54});
+        }
         if (!tutorial_playing) {
-            button(column, "COPY_CODE", Command::CopyCode);
+            auto* copy = button(column, "COPY_CODE", Command::CopyCode);
+            if (uses_neon_ui()) {
+                copy->set_custom_minimum_size({0, 47});
+            }
         }
         if (tutorial_playing || !playing_mission_id.empty()) {
             auto* leave = button(column, "LEAVE_ATTEMPT", Command::CampaignMap);
-            if (!uses_neon_ui()) {
+            if (uses_neon_ui()) {
+                leave->set_custom_minimum_size({0, 47});
+            } else {
                 leave->set_h_size_flags(Control::SIZE_SHRINK_BEGIN);
             }
         }
         break;
+    }
     case Screen::Victory: {
         if (!playing_mission_id.empty()) {
             campaign_victory();

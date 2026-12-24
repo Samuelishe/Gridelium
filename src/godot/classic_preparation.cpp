@@ -99,7 +99,11 @@ void GrideliumApp::classic_preparation_form(const campaign::Mission& mission, co
         for (const auto* state : {"normal", "hover", "pressed", "hover_pressed", "disabled"}) {
             control->add_theme_stylebox_override(state, empty);
         }
-        control->add_theme_stylebox_override("focus", focus);
+        if (uses_neon_ui()) {
+            control->add_theme_stylebox_override("focus", empty);
+        } else {
+            control->add_theme_stylebox_override("focus", focus);
+        }
         form_frame->add_child(control);
         view.cards[index].button = control;
         control->connect("pressed", callable_mp(this, &GrideliumApp::campaign_pick_preset).bind(static_cast<int>(index)));

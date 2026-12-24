@@ -1,29 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="578" height="104" viewBox="0 0 578 104">
-  <defs>
-    <linearGradient id="metal" x2="0" y2="1">
-      <stop stop-color="#fff7ff"/>
-      <stop offset=".52" stop-color="#e7ddef"/>
-      <stop offset="1" stop-color="#aca0c5"/>
-    </linearGradient>
-    <linearGradient id="glass" x2="0" y2="1">
-      <stop stop-color="#cdb4f7"/>
-      <stop offset="1" stop-color="#764ba6"/>
-    </linearGradient>
-  </defs>
-  <g transform="translate(2 4)" fill="url(#glass)" stroke="#eee0ff" stroke-width="1.1">
-    <path d="M42 1 60 15 42 29 24 15Z M20 18 38 32 20 46 2 32Z M64 18 82 32 64 46 46 32Z"/>
-    <path d="M42 36 60 50 42 64 24 50Z" fill="#a0dae7"/>
-    <path d="M20 53 38 67 20 81 2 67Z M64 53 82 67 64 81 46 67Z M42 70 60 84 42 98 24 84Z"/>
-  </g>
-  <g transform="translate(104 13)" fill="none" stroke="url(#metal)" stroke-width="8" stroke-linejoin="round" stroke-linecap="square">
-    <path d="M57 14 49 6H16L6 16v47l10 10h32l10-10V43H36"/>
-    <path d="M78 73V28m0 11 11-11h15"/>
-    <path d="M119 73V29m0-17v1"/>
-    <path d="M178 6v67m0-34-10-10h-19l-9 9v26l9 9h19l10-10"/>
-    <path d="M237 67l-6 6h-23l-10-10V39l10-10h20l9 9v12h-37"/>
-    <path d="M257 6v57l9 10h7"/>
-    <path d="M289 73V29m0-17v1"/>
-    <path d="M312 29v35l9 9h18l10-10m0-34v44"/>
-    <path d="M372 73V29m0 9 10-9h14l9 9v35m0-35 10-9h13l9 9v35"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="85" viewBox="0 0 600 85">
+  <g transform="translate(14 9) skewX(-12)" fill="#fcf4ff" fill-rule="evenodd">
+    <path d="M18 0H65L55 14H22L14 22V49L20 55H48V43H31V30H64V67H12L0 55V17Z"/>
+    <path d="M77 0H126L139 13V33L125 46L141 67H121L104 45H92V67H77ZM92 14V31H119L124 26V19L119 14Z"/>
+    <path d="M150 0H166V67H150Z"/>
+    <path d="M180 0H228L244 16V51L228 67H180ZM196 14V53H222L229 46V22L222 14Z"/>
+    <path d="M256 0H314V14H272V26H310V40H272V53H314V67H256Z"/>
+    <path d="M326 0H342V53H381V67H326Z"/>
+    <path d="M393 0H409V67H393Z"/>
+    <path d="M424 0H440V48L446 54H472L478 48V0H494V53L480 67H438L424 53Z"/>
+    <path d="M508 0H524L547 28L570 0H586V67H570V22L547 49L524 22V67H508Z"/>
+    <path d="M18 0H65L59 9H9Z" fill="#80ebff"/>
   </g>
 </svg>

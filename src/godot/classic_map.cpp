@@ -193,7 +193,11 @@ void GrideliumApp::select_classic_mission(int index) {
     const auto launch_text = text(tile.active ? "CONTINUE" : tile.best ? "MISSION_REPLAY" : "MISSION_START");
     view.launch->set_text(launch_text);
     view.launch->set_accessibility_name(launch_text);
-    if (uses_bureau_ui()) fit_bureau_button(view.launch, classic_paper_layout().font(39));
+    if (uses_neon_ui()) {
+        layout_neon_map();
+    } else if (uses_bureau_ui()) {
+        fit_bureau_button(view.launch, classic_paper_layout().font(39));
+    }
     queue_redraw();
 }
 

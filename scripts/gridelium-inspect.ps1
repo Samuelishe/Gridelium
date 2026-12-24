@@ -14,25 +14,26 @@ param(
     [string] $Preset = 'easy',
     [ValidateSet('default','frontal','orbit','zoom')]
     [string] $Camera = 'default',
-    [ValidateSet('empty','populated')]
+    [ValidateSet('empty','populated','locked')]
     [string] $Fixture = 'empty',
     [ValidateSet('ru','en')]
     [string] $Language = 'ru',
     [ValidateSet('964x541','1280x720','1920x1080')]
     [string] $Resolution = '1280x720',
-    [ValidateSet('navigation','camera-zoom-clamp','board-drag-swap','printing-glyph-centering')]
+    [ValidateSet('navigation','camera-zoom-clamp','board-drag-swap','board-ctrl-copy','exhibit-motion','printing-glyph-centering')]
     [string] $Case,
     [string] $OutputDirectory,
     [string[]] $Click,
     [string[]] $Key,
     [string] $Hover,
+    [switch] $ReducedEffects,
     [switch] $UsePackage
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 if ($Action -eq 'List') {
     'Capture, Inspect: menu chapters map prepare board pause victory settings controls journal records profiles free workshop quick-print library editor preview'
-    'Test: navigation camera-zoom-clamp board-drag-swap printing-glyph-centering'
+    'Test: navigation camera-zoom-clamp board-drag-swap board-ctrl-copy exhibit-motion printing-glyph-centering'
     'Legacy native scenarios: scripts/test-native.ps1 -List'
     return
 }
@@ -57,6 +58,7 @@ $game = Join-Path $project 'game'
 $exe = if ($UsePackage) { Join-Path $project 'out/windows-x64/Gridelium.exe' }
 else { Join-Path $project '.local/tools/godot/Godot_v4.8-stable_win64.exe' }
 if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Build or export the game first. Missing $exe" }
+if ($Fixture -eq 'locked' -and ($Screen.Count -ne 1 -or $Screen[0] -ne 'map')) { throw 'The locked fixture is for the map.' }
 if (!$OutputDirectory) {
     $OutputDirectory = Join-Path $project ('.local/inspect/' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss') + "-$PID")
 }
@@ -94,9 +96,10 @@ function Start-Inspection([string]$Page) {
     $arguments += @('--','--dev','--isolated-data', "--inspect-screen=$Page", "--inspect-theme=$Theme",
         "--inspect-lang=$Language", "--inspect-fixture=$Fixture", "--inspect-camera=$Camera",
         "--inspect-mission=$Mission", "--inspect-preset=$($presets.IndexOf($Preset))")
+    if ($ReducedEffects) { $arguments += "--inspect-reduced-effects" }
     $desktop = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     if ($Resolution -eq '1920x1080' -and $desktop.Width -eq 1920 -and $desktop.Height -eq 1080) {
-        $arguments += '--inspect-exclusive'
+        $arguments += '--inspect-borderless'
     }
     try {
         $env:GRIDELIUM_DEV_DATA_DIR = $directory
@@ -118,6 +121,12 @@ function Start-Inspection([string]$Page) {
         $limit = [DateTime]::UtcNow.AddSeconds(8)
         while (!$state.quick_ready -and [DateTime]::UtcNow -lt $limit) { $state = State }
         if (!$state.quick_ready) { throw "The print preview did not finish. See $script:diagnostic." }
+    }
+    if ($Page -in @('map','prepare') -and $Theme -eq 'neon') {
+        if ($null -eq $state.exhibit_draw_calls) { throw 'The inspected binary is missing exhibit render diagnostics.' }
+        $limit = [DateTime]::UtcNow.AddSeconds(20)
+        while ($state.exhibit_draw_calls -le 0 -and [DateTime]::UtcNow -lt $limit) { $state = State }
+        if ($state.exhibit_draw_calls -le 0) { throw "The 3D exhibit did not render. See $script:diagnostic." }
     }
     if ($Page -eq 'board' -and $Theme -eq 'neon') {
         if ($null -eq $state.draw_calls) { throw 'The inspected binary is missing 3D render diagnostics. Rebuild or export it.' }
@@ -162,8 +171,9 @@ function State {
     $prefix = 'GRIDELIUM_INSPECT_STATE '
     $count = @(Select-String -LiteralPath $script:diagnostic -SimpleMatch -Pattern $prefix).Count
     Press-NativeKey $script:window 121
-    $limit = [DateTime]::UtcNow.AddSeconds(4)
+    $limit = [DateTime]::UtcNow.AddSeconds(18)
     do {
+        if ($script:process.HasExited) { throw "The inspected process exited. See $script:log." }
         $lines = @(Select-String -LiteralPath $script:diagnostic -SimpleMatch -Pattern $prefix)
         if ($lines.Count -gt $count) {
             $line = $lines[-1].Line
@@ -186,8 +196,9 @@ function Click-Label([string]$Name) {
 
 if ($Action -eq 'Test') {
     if ($Case -eq 'navigation') { $Screen = @('menu'); $Mission = 1 }
+    elseif ($Case -eq 'exhibit-motion') { $Screen = @('map'); $Theme = 'neon'; $Mission = 14 }
     else { $Screen = @('board'); $Theme = 'neon'; $Camera = 'default' }
-    if ($Case -eq 'board-drag-swap') { $Preset = 'expert' }
+    if ($Case -in @('board-drag-swap', 'board-ctrl-copy')) { $Preset = 'expert' }
 }
 
 $missionCount = @{classic=15;blueprint=18;neon=21;space=24}
@@ -246,6 +257,71 @@ foreach ($page in $Screen) {
                 $centerTile = $center.tiles[[int][Math]::Floor($center.tiles.Count / 2)]
                 Assert-Inspection ([Math]::Abs($centerTile[0] - ($center.area[0] + $center.area[2] / 2)) -lt 10 -and
                     [Math]::Abs($centerTile[1] - ($center.area[1] + $center.area[3] / 2)) -lt 30) 'V did not center the board.'
+            } elseif ($Case -eq 'exhibit-motion') {
+                $beforePath = Join-Path $artifacts "$token-motion-a.png"
+                $afterPath = Join-Path $artifacts "$token-motion-b.png"
+                Assert-Inspection ((State).exhibit_draw_calls -gt 0) 'Exhibit must have rendered before both animation samples.'
+                Save-NativeImage $script:window $beforePath -RequireContent
+                Start-Sleep -Milliseconds 860
+                Save-NativeImage $script:window $afterPath -RequireContent
+                $before = [Drawing.Bitmap]::new($beforePath)
+                $after = [Drawing.Bitmap]::new($afterPath)
+                try {
+                    $changed = 0
+                    for ($y = [int]($before.Height * .15); $y -lt $before.Height * .48; $y += 3) {
+                        for ($x = [int]($before.Width * .69); $x -lt $before.Width * .98; $x += 3) {
+                            $a = $before.GetPixel($x, $y); $b = $after.GetPixel($x, $y)
+                            $difference = [Math]::Abs([int]$a.R - $b.R) + [Math]::Abs([int]$a.G - $b.G) + [Math]::Abs([int]$a.B - $b.B)
+                            if ($difference -ge 12) { $changed++ }
+                        }
+                    }
+                    Assert-Inspection ($changed -ge 20) "The rendered exhibit did not visibly change ($changed sampled pixels)."
+                } finally {
+                    $before.Dispose()
+                    $after.Dispose()
+                }
+            } elseif ($Case -eq 'board-ctrl-copy') {
+                $initial = State
+                $given = @(0..($initial.tiles.Count - 1) | Where-Object { $initial.tiles[$_][3] -ne 0 })[0]
+                $blank = @(0..($initial.tiles.Count - 1) | Where-Object { $initial.tiles[$_][3] -eq 0 })[0]
+                $a = P $initial.tiles[$given][0] $initial.tiles[$given][1]
+                $b = P $initial.tiles[$blank][0] $initial.tiles[$blank][1]
+                $allowed = { Assert-Inspection ((State).drop_allowed -eq $true) 'Copy target should be highlighted.' }
+                $blocked = { Assert-Inspection ((State).drop_allowed -eq $false) 'Fixed source should block a move.' }
+                Drag-NativeAt $script:window $a[0] $a[1] $b[0] $b[1] -Ctrl release -BeforeModifier $allowed -AfterModifier $blocked
+                $rejected = State
+                Assert-Inspection ($rejected.history -eq $initial.history -and $rejected.tiles[$blank][2] -eq 0 -and
+                    $rejected.refusal -eq 'Fixed') 'Releasing Ctrl should refuse the move.'
+                Drag-NativeAt $script:window $a[0] $a[1] $b[0] $b[1] -Ctrl press -BeforeModifier $blocked -AfterModifier $allowed
+                $copied = State
+                $value = $initial.tiles[$given][2]
+                Assert-Inspection ($copied.tiles[$given][2] -eq $value -and $copied.tiles[$blank][2] -eq $value -and
+                    $copied.history -eq ($initial.history + 1) -and !$copied.tiles[$blank][4]) 'Copy should insert one editable value.'
+                Press-NativeKey $script:window 90 17
+                $undo = State
+                Assert-Inspection ($undo.tiles[$given][2] -eq $value -and $undo.tiles[$blank][2] -eq 0) 'Undo should remove only the copy.'
+                Press-NativeKey $script:window 89 17
+                $redo = State
+                Assert-Inspection ($redo.tiles[$given][2] -eq $value -and $redo.tiles[$blank][2] -eq $value -and
+                    $redo.cursor -eq $copied.cursor) 'Redo should restore the copy.'
+                $spare = @(0..($redo.tiles.Count - 1) | Where-Object { $redo.tiles[$_][2] -eq 0 })
+                Assert-Inspection ($spare.Count -ge 2) 'Candidate check requires two empty cells.'
+                $source = $spare[0]; $target = $spare[1]
+                $center = P $redo.tiles[$source][0] $redo.tiles[$source][1]
+                $fromNote = P $redo.tiles[$source][6] $redo.tiles[$source][7]
+                $toCell = P $redo.tiles[$target][0] $redo.tiles[$target][1]
+                Click-NativePoint $script:window $center[0] $center[1]
+                Press-NativeKey $script:window 49 17
+                Press-NativeKey $script:window 50 17
+                $notes = State
+                Assert-Inspection ($notes.tiles[$source][5] -eq 6) 'Candidate fixture should contain two notes.'
+                Drag-NativeAt $script:window $fromNote[0] $fromNote[1] $toCell[0] $toCell[1]
+                $move = State
+                Assert-Inspection ($move.tiles[$source][5] -eq 4 -and $move.tiles[$target][5] -eq 2 -and
+                    $move.history -eq ($notes.history + 1)) 'Drag should move only the grabbed candidate.'
+                Press-NativeKey $script:window 90 17
+                $notesUndo = State
+                Assert-Inspection ($notesUndo.tiles[$source][5] -eq 6 -and $notesUndo.tiles[$target][5] -eq 0) 'Undo should restore both candidate slots.'
             } elseif ($Case -eq 'board-drag-swap') {
                 $initial = State
                 $open = @(0..($initial.tiles.Count - 1) | Where-Object { $initial.tiles[$_][3] -eq 0 })
@@ -283,7 +359,16 @@ foreach ($page in $Screen) {
             [GrideliumNative]::SetCursorPos([int]($bounds.X + $bounds.Width/2), [int]($bounds.Y + $bounds.Height/2)) | Out-Null
         }
         if ($Click -or $Key -or $Hover) { Start-Sleep -Milliseconds 260 }
-        Save-NativeImage $script:window (Join-Path $artifacts "$token.png")
+        $imagePath = Join-Path $artifacts "$token.png"
+        for ($capture = 0; ; $capture++) {
+            try {
+                Save-NativeImage $script:window $imagePath -RequireContent
+                break
+            } catch {
+                if ($capture -ge 14 -or $_.Exception.Message -notlike 'The client frame is blank*') { throw }
+                Start-Sleep -Milliseconds 200
+            }
+        }
         if ($Action -eq 'Inspect' -or $Action -eq 'Test') {
             Save-Elements (Join-Path $artifacts "$token.uia.json")
             State | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $artifacts "$token.state.json") -Encoding utf8
